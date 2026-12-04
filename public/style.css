@@ -114,3 +114,9 @@ body.logged-out .topbar nav, body.logged-out .search, body.logged-out .user-box 
 button.danger-outline { color: var(--danger); border-color: var(--danger); }
 [hidden] { display: none !important; }
 .mono { text-align: right; }
+
+.star { color: #e0a800; font-size: 1.25em; line-height: 1; text-shadow: 0 0 1px #8a6a00; cursor: help; }
+.pending-mark { font-size: 1em; opacity: .75; cursor: help; }
+.confirm-text { margin-inline-start: 6px; font-size: .9rem; color: var(--muted); }
+.badge.confirm { background: #fff3c4; color: #7a5b00; }
+.warn-box { background: #fff3c4; border: 1px solid #e8c547; border-radius: 8px; padding: 10px; font-size: .9rem; }

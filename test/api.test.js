@@ -140,3 +140,52 @@ test('admin sees everyone in audit; deactivated user loses access immediately', 
   const adminRow = users.find((u) => u.role === 'admin');
   assert.equal((await admin(`/users/${adminRow.id}`, { method: 'PUT', body: { active: false } })).status, 409);
 });
+
+test('soldier confirms equipment via the link in the message; star status follows', async () => {
+  await admin(`/users/${(await admin('/users')).data.find((u) => u.username === 'david').id}`, { method: 'PUT', body: { active: true } });
+  await operator('/auth/login', { method: 'POST', body: { username: 'david', password: 'david-pass' } });
+  const items = (await operator('/items')).data;
+  const canteen = items.find((i) => i.name === 'מימייה');
+
+  sent.length = 0;
+  const first = await operator('/soldiers/5/sign', { method: 'POST', body: { lines: [{ item_id: canteen.id, quantity: 1 }] } });
+  const url1 = sent[0].body.match(/http\S+\/c\/\S+/)[0];
+  assert.equal(first.data.message.confirm_url, url1);
+  assert.equal(first.data.soldier.confirm_status, 'pending');
+
+  // חתימה נוספת לפני אישור: הקישור הקודם מוחלף בחדש
+  sent.length = 0;
+  await operator('/soldiers/5/sign', { method: 'POST', body: { lines: [{ item_id: canteen.id, quantity: 1 }] } });
+  const url2 = sent[0].body.match(/http\S+\/c\/\S+/)[0];
+  assert.notEqual(url1, url2);
+  const pageOld = await (await fetch(url1)).text();
+  assert.match(pageOld, /הודעה חדשה יותר/);
+
+  const page = await (await fetch(url2)).text();
+  assert.match(page, /מימייה/);
+  assert.match(page, /אני מאשר/);
+
+  // עמוד האישור ציבורי, אבל רק עם קישור תקף
+  assert.match(await (await fetch(url2.replace(/\/c\/.*/, '/c/not-a-real-token'))).text(), /אינו תקף/);
+
+  const post = await fetch(url2, { method: 'POST', redirect: 'manual' });
+  assert.equal(post.status, 303);
+  assert.match(await (await fetch(url2)).text(), /אישרת את קבלת הציוד/);
+
+  const soldier = (await operator('/soldiers/5')).data;
+  assert.equal(soldier.confirm_status, 'confirmed');
+  assert.ok(soldier.confirmed_at);
+  const entry = soldier.journal.find((j) => j.action === 'confirm');
+  assert.equal(entry.user_name, null);
+  assert.match(entry.details, /מימייה × 2/);
+  const row = (await operator(`/platoons/${soldier.platoon_id}`)).data.soldiers.find((x) => x.id === 5);
+  assert.equal(row.confirm_status, 'confirmed');
+
+  // אישור כפול לא יוצר רשומה נוספת
+  await fetch(url2, { method: 'POST', redirect: 'manual' });
+  assert.equal((await operator('/soldiers/5')).data.journal.filter((j) => j.action === 'confirm').length, 1);
+
+  // חתימה חדשה מחזירה את החייל למצב "ממתין"
+  await operator('/soldiers/5/sign', { method: 'POST', body: { lines: [{ item_id: canteen.id, quantity: 1 }] } });
+  assert.equal((await operator('/soldiers/5')).data.confirm_status, 'pending');
+});

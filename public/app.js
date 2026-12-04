@@ -70,11 +70,32 @@ const ACTION_LABEL = {
   sign: ['חתימה', 'sign'], return: ['זיכוי', 'return'], stock: ['עדכון מלאי', 'stock'],
   soldier_create: ['הוספת חייל', ''], soldier_update: ['עדכון פרטים', ''], soldier_delete: ['מחיקת חייל', 'low'],
   item_create: ['פריט חדש', 'stock'], message: ['הודעה', ''], login: ['כניסה', ''],
+  confirm: ['אישור החייל', 'confirm'],
   user_create: ['הגדרת משתמש', ''], user_update: ['עדכון משתמש', ''], password_change: ['שינוי סיסמה', ''],
 };
 const actionBadge = (a) => html`<span class="badge ${(ACTION_LABEL[a] ?? [])[1] ?? ''}">${(ACTION_LABEL[a] ?? [a])[0]}</span>`;
 let currentUser = null;
-const STATUS_LABEL = { sent: 'נשלחה ב-SMS', simulated: 'הדמיה', failed: 'נכשלה' };
+const STATUS_LABEL = { sent: 'נשלחה', simulated: 'הדמיה', failed: 'נכשלה' };
+
+/** כוכב צהוב = החייל אישר את הציוד; שעון חול = ממתין לאישור החייל. */
+function confirmMark(s, withText = false) {
+  if (s.confirm_status === 'confirmed') {
+    const t = `החייל אישר את הציוד ב-${fmtDate(s.confirmed_at)}`;
+    return html`<span class="star" title="${t}" aria-label="${t}">★</span>${withText ? html`<span class="confirm-text">${t}</span>` : ''}`;
+  }
+  if (s.confirm_status === 'pending') {
+    const t = `ממתין לאישור החייל${s.pending_since ? ` (נשלח ${fmtDate(s.pending_since)})` : ''}`;
+    return html`<span class="pending-mark" title="${t}" aria-label="${t}">⏳</span>${withText ? html`<span class="confirm-text">${t}</span>` : ''}`;
+  }
+  return '';
+}
+
+// רענון תקופתי של סימוני האישור, כדי שהכוכב יופיע מיד כשהחייל מאשר.
+let pollTimer;
+function startPoll(fn, ms = 8000) {
+  clearInterval(pollTimer);
+  pollTimer = setInterval(() => { if (!document.hidden) fn().catch(() => {}); }, ms);
+}
 
 function formData(form) {
   return Object.fromEntries(new FormData(form).entries());
@@ -100,6 +121,7 @@ async function router() {
     const m = hash.match(re);
     if (!m) continue;
     document.querySelectorAll('[data-nav]').forEach((a) => a.classList.toggle('active', a.dataset.nav === nav));
+    clearInterval(pollTimer);
     try {
       await fn(...m.slice(1));
     } catch (err) {
@@ -135,6 +157,7 @@ async function renderHome() {
         <a class="panel card" href="#/platoon/${p.id}">
           <div class="title">${p.name}</div>
           <div class="meta">${p.soldier_count} חיילים · ${p.items_signed} פריטים בחתימה</div>
+          ${p.pending_confirmations ? html`<div class="meta">⏳ ${p.pending_confirmations} ממתינים לאישור</div>` : ''}
         </a>`)}
     </div>
     ${summary.low_stock.length ? html`
@@ -180,10 +203,11 @@ async function renderPlatoon(platoonId) {
     <div class="panel">
       ${p.soldiers.length ? html`
       <table>
-        <thead><tr><th>שם פרטי</th><th>שם משפחה</th><th>מספר אישי</th><th>תעודת זהות</th><th>טלפון</th><th class="num">פריטים בחתימה</th></tr></thead>
+        <thead><tr><th style="width:34px" title="אישור החייל"></th><th>שם פרטי</th><th>שם משפחה</th><th>מספר אישי</th><th>תעודת זהות</th><th>טלפון</th><th class="num">פריטים בחתימה</th></tr></thead>
         <tbody>
         ${p.soldiers.map((s) => html`
           <tr class="clickable" data-href="#/soldier/${s.id}">
+            <td class="num" data-confirm="${s.id}">${confirmMark(s)}</td>
             <td>${s.first_name}</td><td>${s.last_name}</td>
             <td class="mono">${s.personal_number}</td><td class="mono">${s.id_number}</td>
             <td class="mono">${fmtPhone(s.phone)}</td><td class="num">${s.items_signed}</td>
@@ -199,6 +223,13 @@ async function renderPlatoon(platoonId) {
       </form>
     </div>`;
   bindRowLinks();
+  startPoll(async () => {
+    const fresh = await api('/platoons/' + platoonId);
+    for (const x of fresh.soldiers) {
+      const cell = view.querySelector(`[data-confirm="${x.id}"]`);
+      if (cell) cell.innerHTML = confirmMark(x);
+    }
+  });
   document.getElementById('add-soldier').addEventListener('submit', async (e) => {
     e.preventDefault();
     try {
@@ -217,7 +248,7 @@ async function renderSoldier(soldierId) {
   view.innerHTML = html`
     <div class="crumbs"><a href="#/">מחלקות</a> / <a href="#/platoon/${s.platoon_id}">${s.platoon_name}</a> / ${fullName(s)}</div>
     <div class="actions" style="justify-content:space-between">
-      <h1>${fullName(s)}</h1>
+      <h1>${fullName(s)} <span id="name-mark">${confirmMark(s)}</span></h1>
       <div class="actions">
         <button class="secondary" id="edit-soldier">עריכת פרטים</button>
         <button class="secondary danger-outline" id="delete-soldier" ${s.equipment.length ? raw('disabled title="יש לזכות את כל הציוד לפני מחיקה"') : ''}>מחיקה</button>
@@ -232,6 +263,7 @@ async function renderSoldier(soldierId) {
           <dt>תעודת זהות</dt><dd class="mono">${s.id_number}</dd>
           <dt>טלפון</dt><dd class="mono">${fmtPhone(s.phone)}</dd>
           <dt>פריטים בחתימה</dt><dd>${s.equipment.reduce((n, e) => n + e.quantity, 0)}</dd>
+          <dt>אישור החייל</dt><dd id="confirm-box">${confirmMark(s, true) || 'אין ציוד בחתימה'}</dd>
         </dl>
       </div>
       <div class="panel">
@@ -286,7 +318,7 @@ async function renderSoldier(soldierId) {
         <h2>יומן החייל</h2>
         ${s.journal.length ? html`
         <table><thead><tr><th>תאריך ושעה</th><th>בוצע ע"י</th><th>פעולה</th><th>פירוט</th></tr></thead><tbody>
-        ${s.journal.map((j) => html`<tr><td class="when">${fmtDate(j.created_at)}</td><td class="who">${j.user_name ?? '—'}</td>
+        ${s.journal.map((j) => html`<tr><td class="when">${fmtDate(j.created_at)}</td><td class="who">${j.user_name ?? (j.action === 'confirm' ? 'החייל' : '—')}</td>
           <td>${actionBadge(j.action)}</td><td>${j.details}</td></tr>`)}
         </tbody></table>` : raw('<div class="empty">אין פעולות</div>')}
       </div>
@@ -299,6 +331,15 @@ async function renderSoldier(soldierId) {
           </details>`) : raw('<div class="empty">לא נשלחו הודעות</div>')}
       </div>
     </div>`;
+
+  startPoll(async () => {
+    const fresh = await api('/soldiers/' + soldierId);
+    if (fresh.confirm_status === s.confirm_status && fresh.confirmed_at === s.confirmed_at) return;
+    Object.assign(s, fresh);
+    document.getElementById('name-mark').innerHTML = confirmMark(fresh);
+    document.getElementById('confirm-box').innerHTML = confirmMark(fresh, true) || 'אין ציוד בחתימה';
+    if (fresh.confirm_status === 'confirmed') toast(`${fullName(fresh)} אישר/ה את קבלת הציוד ★`);
+  });
 
   // --- רשימת החתמה ---
   const lineForm = document.getElementById('add-line');
@@ -429,14 +470,17 @@ async function renderSoldier(soldierId) {
 function showMessageResult(title, message) {
   if (!message) return toast(title);
   const statusText = {
-    sent: 'ההודעה נשלחה לחייל ב-SMS.',
-    simulated: 'מצב הדמיה: ההודעה נשמרה ביומן. אפשר לשלוח אותה עכשיו בוואטסאפ.',
-    failed: `שליחת ה-SMS נכשלה (${message.error ?? ''}). אפשר לשלוח בוואטסאפ.`,
+    sent: message.channel === 'whatsapp' ? 'ההודעה נשלחה לחייל בוואטסאפ.' : 'ההודעה נשלחה לחייל ב-SMS.',
+    simulated: 'לחצו על "שליחה בוואטסאפ" כדי לשלוח לחייל את ההודעה עם קישור האישור.',
+    failed: `השליחה האוטומטית נכשלה (${message.error ?? ''}). אפשר לשלוח בוואטסאפ.`,
   }[message.status];
+  const localLink = message.confirm_url && /\/\/(localhost|127\.|\[::1\])/.test(message.confirm_url);
   openModal(html`
     <h2>${title}</h2>
     <p>${statusText} <span class="mono">${fmtPhone(message.phone)}</span></p>
     <div class="msg-preview">${message.body}</div>
+    ${localLink ? html`<p class="warn-box">שימו לב: קישור האישור מפנה לכתובת מקומית (${new URL(message.confirm_url).host}) ולא ייפתח בטלפון של החייל.
+      יש להגדיר PUBLIC_URL לכתובת שנגישה מהטלפון (ראו README).</p>` : ''}
     <div class="actions" style="margin-top:14px">
       ${message.status !== 'sent' ? html`<a class="btn" target="_blank" rel="noopener" href="${message.whatsapp_url}">שליחה בוואטסאפ</a>` : ''}
       <button class="secondary" data-close>סגירה</button>
@@ -566,7 +610,7 @@ async function renderLog() {
       ${rows.length ? html`
       <table><thead><tr><th>תאריך ושעה</th><th>בוצע ע"י</th><th>פעולה</th><th>חייל</th><th>פירוט</th></tr></thead><tbody>
       ${rows.map((j) => html`<tr ${raw(j.first_name ? `class="clickable" data-href="#/soldier/${j.soldier_id}"` : j.item_id ? `class="clickable" data-href="#/item/${j.item_id}"` : '')}>
-        <td class="when">${fmtDate(j.created_at)}</td><td class="who">${j.user_name ?? '—'}</td><td>${actionBadge(j.action)}</td>
+        <td class="when">${fmtDate(j.created_at)}</td><td class="who">${j.user_name ?? (j.action === 'confirm' ? 'החייל' : '—')}</td><td>${actionBadge(j.action)}</td>
         <td>${j.first_name ? `${j.first_name} ${j.last_name}` : '—'}</td><td>${j.details}</td></tr>`)}
       </tbody></table>` : raw('<div class="empty">אין פעולות עדיין</div>')}
     </div>`;
@@ -600,7 +644,7 @@ async function renderSearch(q) {
     <div class="panel">
       ${rows.length ? html`
       <table><thead><tr><th>שם</th><th>מחלקה</th><th>מספר אישי</th><th>תעודת זהות</th><th>טלפון</th></tr></thead><tbody>
-      ${rows.map((s) => html`<tr class="clickable" data-href="#/soldier/${s.id}"><td>${fullName(s)}</td><td>${s.platoon_name}</td>
+      ${rows.map((s) => html`<tr class="clickable" data-href="#/soldier/${s.id}"><td>${fullName(s)} ${confirmMark(s)}</td><td>${s.platoon_name}</td>
         <td class="mono">${s.personal_number}</td><td class="mono">${s.id_number}</td><td class="mono">${fmtPhone(s.phone)}</td></tr>`)}
       </tbody></table>` : raw('<div class="empty">לא נמצאו חיילים</div>')}
     </div>`;

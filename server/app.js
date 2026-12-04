@@ -8,7 +8,7 @@ import { ValidationError } from './validate.js';
 
 const PUBLIC_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'public');
 
-export function createApp({ db, notifier, secureCookies = false }) {
+export function createApp({ db, notifier, secureCookies = false, publicUrl = '' }) {
   const store = createStore(db);
   const auth = createAuth(db, createAudit(db));
   const app = express();
@@ -30,9 +30,14 @@ export function createApp({ db, notifier, secureCookies = false }) {
   };
 
   /** שולח לחייל הודעה עם כלל הציוד שבחתימתו ושומר אותה ביומן ההודעות. */
-  async function notifySoldier(actor, soldierId, type, result) {
+  // כתובת הבסיס לקישורי האישור. עדיף להגדיר PUBLIC_URL לכתובת שנגישה מהטלפון של החייל.
+  const baseUrl = (req) => (publicUrl || `${req.protocol}://${req.get('host')}`).replace(/\/+$/, '');
+
+  async function notifySoldier(req, soldierId, type, result) {
+    const actor = req.user;
     const soldier = store.getSoldier(soldierId);
-    const body = buildEquipmentMessage(soldier, { type, lines: result.lines }, soldier.equipment);
+    const confirmUrl = soldier.pending_token ? `${baseUrl(req)}/c/${soldier.pending_token}` : null;
+    const body = buildEquipmentMessage(soldier, { type, lines: result.lines }, soldier.equipment, confirmUrl);
     let outcome;
     try {
       outcome = await notifier.send(soldier.phone, body);
@@ -43,7 +48,7 @@ export function createApp({ db, notifier, secureCookies = false }) {
       soldier_id: soldierId, transaction_id: result.transaction_id, phone: soldier.phone, body,
       channel: notifier.channel, status: outcome.status, error: outcome.error,
     });
-    return { ...message, whatsapp_url: whatsappLink(soldier.phone, body) };
+    return { ...message, whatsapp_url: whatsappLink(soldier.phone, body), confirm_url: confirmUrl };
   }
 
   const api = express.Router();
@@ -111,14 +116,14 @@ export function createApp({ db, notifier, secureCookies = false }) {
   api.post('/soldiers/:id/sign', async (req, res) => {
     const soldierId = id(req);
     const result = store.sign(req.user, soldierId, req.body.lines, req.body.note);
-    const message = await notifySoldier(req.user, soldierId, 'sign', result);
+    const message = await notifySoldier(req, soldierId, 'sign', result);
     res.status(201).json({ ...result, message, soldier: store.getSoldier(soldierId) });
   });
 
   api.post('/soldiers/:id/return', async (req, res) => {
     const soldierId = id(req);
     const result = store.returnItems(req.user, soldierId, req.body.lines, req.body.note);
-    const message = req.body.notify === false ? null : await notifySoldier(req.user, soldierId, 'return', result);
+    const message = req.body.notify === false ? null : await notifySoldier(req, soldierId, 'return', result);
     res.status(201).json({ ...result, message, soldier: store.getSoldier(soldierId) });
   });
 
@@ -131,7 +136,7 @@ export function createApp({ db, notifier, secureCookies = false }) {
   api.get('/transactions', (req, res) => res.json(store.listTransactions(Math.min(Number(req.query.limit) || 100, 500))));
   api.post('/soldiers/:id/notify', async (req, res) => {
     const soldierId = id(req);
-    const message = await notifySoldier(req.user, soldierId, 'status', { transaction_id: null, lines: [] });
+    const message = await notifySoldier(req, soldierId, 'status', { transaction_id: null, lines: [] });
     res.status(201).json({ message });
   });
   api.get('/messages', (req, res) => res.json(store.listMessages(Math.min(Number(req.query.limit) || 100, 500))));
@@ -139,6 +144,16 @@ export function createApp({ db, notifier, secureCookies = false }) {
   api.use((req, res) => res.status(404).json({ error: 'נתיב לא קיים' }));
 
   app.use('/api', api);
+
+  // ---------- עמוד האישור של החייל (ציבורי, נפתח מהקישור בהודעה) ----------
+  app.get('/c/:token', (req, res) => {
+    res.set('Cache-Control', 'no-store').type('html').send(confirmationHtml(store.confirmationPage(req.params.token)));
+  });
+  app.post('/c/:token', (req, res) => {
+    const page = store.confirmationPage(req.params.token);
+    if (page) store.confirm(req.params.token);
+    res.redirect(303, `/c/${encodeURIComponent(req.params.token)}`);
+  });
   app.use(express.static(PUBLIC_DIR));
 
   // eslint-disable-next-line no-unused-vars
@@ -150,4 +165,43 @@ export function createApp({ db, notifier, secureCookies = false }) {
   });
 
   return app;
+}
+
+const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const fmtIsrael = (s) => new Date(s.replace(' ', 'T') + 'Z').toLocaleString('he-IL', {
+  timeZone: 'Asia/Jerusalem', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false,
+});
+
+/** עמוד פשוט לטלפון, ללא JavaScript, שבו החייל מאשר את רשימת הציוד. */
+function confirmationHtml(page) {
+  let content;
+  if (!page) {
+    content = '<h1>הקישור אינו תקף</h1><p>יש לפנות למחסן הפלוגה.</p>';
+  } else {
+    const s = page.soldier;
+    const list = page.equipment.length
+      ? `<ul>${page.equipment.map((e) => `<li>${esc(e.item_name)}${e.serial ? ` <span class="ltr">(צ' ${esc(e.serial)})</span>` : ''}${e.quantity > 1 ? ` × ${e.quantity}` : ''}</li>`).join('')}</ul>`
+      : '<p>אין ציוד בחתימתך כעת.</p>';
+    const head = `<h1>שלום ${esc(s.first_name)} ${esc(s.last_name)}</h1><p class="muted">מ.א. ${esc(s.personal_number)}</p>`;
+    if (page.state === 'confirmed') {
+      content = `${head}<div class="ok">★ אישרת את קבלת הציוד<br><small>${esc(fmtIsrael(page.confirmed_at))}</small></div><h2>הציוד שבחתימתך</h2>${list}`;
+    } else if (page.state === 'superseded') {
+      content = `${head}<p class="warn">נשלחה אליך הודעה חדשה יותר. יש לאשר דרך הקישור שבהודעה האחרונה.</p>`;
+    } else {
+      content = `${head}<h2>הציוד שבחתימתך</h2>${list}
+        <form method="post"><button type="submit">אני מאשר/ת שקיבלתי את הציוד</button></form>
+        <p class="muted">במקרה של אי-התאמה אין לאשר, ויש לפנות למחסן הפלוגה.</p>`;
+    }
+  }
+  return `<!DOCTYPE html><html lang="he" dir="rtl"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex">
+<title>אישור קבלת ציוד</title><style>
+body{font-family:system-ui,Arial,sans-serif;background:#f4f5f0;color:#1f2a1f;margin:0;padding:20px}
+main{max-width:480px;margin:0 auto;background:#fff;border:1px solid #d9ddd2;border-radius:10px;padding:20px}
+h1{font-size:1.3rem;margin:0 0 4px}h2{font-size:1.05rem;margin:18px 0 8px}ul{padding-inline-start:20px;line-height:1.8}
+.muted{color:#5d6b5d;font-size:.9rem}.ltr{direction:ltr;unicode-bidi:isolate}
+button{width:100%;font:inherit;font-size:1.1rem;padding:14px;border:0;border-radius:8px;background:#4b5d3a;color:#fff;margin-top:12px}
+.ok{background:#fff6cc;border:1px solid #e8c547;border-radius:8px;padding:14px;font-size:1.1rem;font-weight:600;text-align:center;margin-top:14px}
+.warn{background:#efe8da;padding:12px;border-radius:8px}
+</style></head><body><main><p class="muted">מחסן הפלוגה – אישור קבלת ציוד</p>${content}</main></body></html>`;
 }

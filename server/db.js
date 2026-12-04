@@ -72,7 +72,10 @@ CREATE TABLE IF NOT EXISTS transactions (
   soldier_id  INTEGER REFERENCES soldiers(id),
   user_id     INTEGER REFERENCES users(id),
   note        TEXT,
-  created_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%d %H:%M:%f', 'now'))
+  created_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%d %H:%M:%f', 'now')),
+  -- אישור החייל על קבלת הציוד (רק לחתימות): קוד הקישור שנשלח אליו ומועד האישור.
+  confirm_token  TEXT,
+  confirmed_at   TEXT
 );
 
 CREATE TABLE IF NOT EXISTS transaction_lines (
@@ -116,7 +119,16 @@ export function openDb(file) {
   const db = new DatabaseSync(file);
   db.exec('PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL;');
   db.exec(SCHEMA);
+  migrate(db);
   return db;
+}
+
+/** עדכון מסדי נתונים שנוצרו בגרסה קודמת. */
+function migrate(db) {
+  const cols = db.prepare('PRAGMA table_info(transactions)').all().map((c) => c.name);
+  if (!cols.includes('confirm_token')) db.exec('ALTER TABLE transactions ADD COLUMN confirm_token TEXT');
+  if (!cols.includes('confirmed_at')) db.exec('ALTER TABLE transactions ADD COLUMN confirmed_at TEXT');
+  db.exec('CREATE UNIQUE INDEX IF NOT EXISTS ux_transactions_token ON transactions(confirm_token) WHERE confirm_token IS NOT NULL');
 }
 
 /** מריץ פונקציה בתוך טרנזקציה: הכל או כלום. */

@@ -1,7 +1,22 @@
+import crypto from 'node:crypto';
 import { tx } from './db.js';
 import { ValidationError, validateSoldier, positiveInt } from './validate.js';
 
 const SOLDIER_COLS = 's.id, s.platoon_id, s.first_name, s.last_name, s.personal_number, s.id_number, s.phone';
+
+/**
+ * מצב אישור הציוד של חייל:
+ *   none      – אין ציוד בחתימתו
+ *   pending   – יש חתימה שהחייל עוד לא אישר
+ *   confirmed – החייל אישר את כל החתימות שלו (מוצג ככוכב צהוב)
+ */
+const CONFIRM_COLS = `
+  CASE
+    WHEN NOT EXISTS (SELECT 1 FROM assignments a WHERE a.soldier_id = s.id) THEN 'none'
+    WHEN EXISTS (SELECT 1 FROM transactions t WHERE t.soldier_id = s.id AND t.type = 'sign' AND t.confirmed_at IS NULL) THEN 'pending'
+    ELSE 'confirmed'
+  END AS confirm_status,
+  (SELECT MAX(t.confirmed_at) FROM transactions t WHERE t.soldier_id = s.id AND t.type = 'sign') AS confirmed_at`;
 
 const lineText = (r) => `${r.item_name}${r.serial ? ` (צ' ${r.serial})` : ''}${r.quantity > 1 ? ` × ${r.quantity}` : ''}`;
 const soldierText = (s) => `${s.first_name} ${s.last_name} (מ.א. ${s.personal_number})`;
@@ -69,14 +84,17 @@ export function createStore(db) {
         SELECT p.id, p.name,
                (SELECT COUNT(*) FROM soldiers s WHERE s.platoon_id = p.id) AS soldier_count,
                (SELECT COALESCE(SUM(a.quantity), 0) FROM assignments a
-                  JOIN soldiers s ON s.id = a.soldier_id WHERE s.platoon_id = p.id) AS items_signed
+                  JOIN soldiers s ON s.id = a.soldier_id WHERE s.platoon_id = p.id) AS items_signed,
+               (SELECT COUNT(DISTINCT t.soldier_id) FROM transactions t JOIN soldiers s ON s.id = t.soldier_id
+                  WHERE s.platoon_id = p.id AND t.type = 'sign' AND t.confirmed_at IS NULL
+                  AND EXISTS (SELECT 1 FROM assignments a WHERE a.soldier_id = s.id)) AS pending_confirmations
         FROM platoons p ORDER BY p.id`).all();
     },
 
     getPlatoon(id) {
       const platoon = requirePlatoon(id);
       const soldiers = q(`
-        SELECT ${SOLDIER_COLS},
+        SELECT ${SOLDIER_COLS}, ${CONFIRM_COLS},
                COALESCE((SELECT SUM(a.quantity) FROM assignments a WHERE a.soldier_id = s.id), 0) AS items_signed
         FROM soldiers s WHERE s.platoon_id = ? ORDER BY s.last_name, s.first_name`).all(id);
       return { ...platoon, soldiers };
@@ -87,6 +105,7 @@ export function createStore(db) {
       const soldier = requireSoldier(id);
       return {
         ...soldier,
+        ...store.confirmationStatus(id),
         equipment: store.soldierEquipment(id),
         journal: q(`${journalSql} WHERE l.soldier_id = ? ORDER BY l.id DESC`).all(id),
         messages: q(`SELECT m.*, u.display_name AS user_name FROM messages m LEFT JOIN users u ON u.id = m.user_id
@@ -104,10 +123,48 @@ export function createStore(db) {
         .map((r) => ({ ...r, serialized: !!r.serialized }));
     },
 
+    confirmationStatus(soldierId) {
+      const row = q(`SELECT ${CONFIRM_COLS} FROM soldiers s WHERE s.id = ?`).get(soldierId);
+      const pending = q(`SELECT confirm_token, created_at FROM transactions
+                         WHERE soldier_id = ? AND type = 'sign' AND confirmed_at IS NULL ORDER BY id DESC LIMIT 1`).get(soldierId);
+      return {
+        confirm_status: row.confirm_status,
+        confirmed_at: row.confirmed_at,
+        pending_since: row.confirm_status === 'pending' ? pending?.created_at ?? null : null,
+        pending_token: row.confirm_status === 'pending' ? pending?.confirm_token ?? null : null,
+      };
+    },
+
+    /** פרטי עמוד האישור שהחייל פותח מהקישור. */
+    confirmationPage(token) {
+      const t = token && q("SELECT * FROM transactions WHERE confirm_token = ? AND type = 'sign'").get(String(token));
+      if (!t || !t.soldier_id) return null;
+      const soldier = q('SELECT id, first_name, last_name, personal_number FROM soldiers WHERE id = ?').get(t.soldier_id);
+      const newer = q("SELECT 1 FROM transactions WHERE soldier_id = ? AND type = 'sign' AND id > ? AND confirmed_at IS NULL")
+        .get(t.soldier_id, t.id);
+      const state = t.confirmed_at ? 'confirmed' : newer ? 'superseded' : 'pending';
+      return { state, confirmed_at: t.confirmed_at, soldier, equipment: store.soldierEquipment(t.soldier_id) };
+    },
+
+    /** החייל מאשר את רשימת הציוד המלאה שבחתימתו. מאשר גם חתימות קודמות שטרם אושרו. */
+    confirm(token) {
+      const page = store.confirmationPage(token);
+      if (!page) throw new ValidationError('קישור האישור אינו תקף', 404);
+      if (page.state !== 'pending') return page;
+      return tx(db, () => {
+        const t = q('SELECT id, soldier_id FROM transactions WHERE confirm_token = ?').get(String(token));
+        q(`UPDATE transactions SET confirmed_at = strftime('%Y-%m-%d %H:%M:%f', 'now')
+           WHERE soldier_id = ? AND type = 'sign' AND confirmed_at IS NULL AND id <= ?`).run(t.soldier_id, t.id);
+        audit(null, 'confirm', { soldier_id: t.soldier_id,
+          details: `החייל אישר בקישור את קבלת הציוד: ${page.equipment.map(lineText).join(', ')}` });
+        return store.confirmationPage(token);
+      });
+    },
+
     searchSoldiers(term) {
       const like = `%${String(term).trim()}%`;
       return q(`
-        SELECT ${SOLDIER_COLS}, p.name AS platoon_name
+        SELECT ${SOLDIER_COLS}, ${CONFIRM_COLS}, p.name AS platoon_name
         FROM soldiers s JOIN platoons p ON p.id = s.platoon_id
         WHERE s.first_name || ' ' || s.last_name LIKE ? OR s.personal_number LIKE ?
            OR s.id_number LIKE ? OR s.phone LIKE ?
@@ -266,8 +323,9 @@ export function createStore(db) {
       if (!Array.isArray(lines) || lines.length === 0) throw new ValidationError('לא נבחר ציוד לחתימה');
 
       return tx(db, () => {
-        const trx = Number(q("INSERT INTO transactions (type, soldier_id, user_id, note) VALUES ('sign', ?, ?, ?)")
-          .run(soldierId, actor?.id ?? null, note || null).lastInsertRowid);
+        const token = crypto.randomBytes(16).toString('base64url');
+        const trx = Number(q("INSERT INTO transactions (type, soldier_id, user_id, note, confirm_token) VALUES ('sign', ?, ?, ?, ?)")
+          .run(soldierId, actor?.id ?? null, note || null, token).lastInsertRowid);
         const lineStmt = q('INSERT INTO transaction_lines (transaction_id, item_id, quantity, serial) VALUES (?, ?, ?, ?)');
         const signed = [];
 
@@ -391,7 +449,7 @@ function normalizeSerials(value) {
 }
 
 /** בונה את נוסח ההודעה הנשלחת לחייל לאחר חתימה / זיכוי. */
-export function buildEquipmentMessage(soldier, action, equipment) {
+export function buildEquipmentMessage(soldier, action, equipment, confirmUrl) {
   const fmt = (r) => `• ${r.item_name}${r.serial ? ` (צ' ${r.serial})` : ''}${r.quantity > 1 ? ` × ${r.quantity}` : ''}`;
   const head = `שלום ${soldier.first_name} ${soldier.last_name} (מ.א. ${soldier.personal_number}),`;
   const actionText = {
@@ -401,5 +459,6 @@ export function buildEquipmentMessage(soldier, action, equipment) {
   const all = equipment.length
     ? `כלל הציוד החתום עליך כעת:\n${equipment.map(fmt).join('\n')}`
     : 'אין ציוד החתום עליך כעת.';
-  return `${head}\n${actionText}\n${all}\n\nבמקרה של אי-התאמה יש לפנות למחסן הפלוגה.`;
+  const confirm = confirmUrl ? `\n\nלאישור קבלת הציוד יש ללחוץ על הקישור:\n${confirmUrl}` : '';
+  return `${head}\n${actionText}\n${all}${confirm}\n\nבמקרה של אי-התאמה יש לפנות למחסן הפלוגה.`;
 }
