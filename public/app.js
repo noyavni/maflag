@@ -1,4 +1,5 @@
 // ממשק מחסן הפלוגה – אפליקציית עמוד יחיד ללא תלויות.
+import { platoonArt } from './art.js';
 
 const view = document.getElementById('view');
 const modal = document.getElementById('modal');
@@ -185,8 +186,9 @@ async function renderHome() {
     </div>
     <div class="grid cards">
       ${platoons.map((p) => html`
-        <a class="panel card" href="#/platoon/${p.id}">
-          <div class="title">${p.name}</div>
+        <a class="panel card unit-card" href="#/platoon/${p.id}">
+          ${raw(platoonArt(p.name))}
+          <div class="unit-name">${p.name}</div>
           <div class="meta">${p.soldier_count} חיילים · ${p.items_signed} פריטים בחתימה</div>
           ${p.pending_confirmations ? html`<div class="meta">⏳ ${p.pending_confirmations} ממתינים לאישור</div>` : ''}
         </a>`)}
@@ -229,7 +231,7 @@ async function renderPlatoon(platoonId) {
   const p = await api('/platoons/' + platoonId);
   view.innerHTML = html`
     <div class="crumbs"><a href="#/">מחלקות</a> / ${p.name}</div>
-    <h1>${p.name}</h1>
+    <h1 class="unit-head">${raw(platoonArt(p.name, 'unit-art small'))}${p.name}</h1>
     <p class="sub">${p.soldiers.length} חיילים. לחץ על חייל כדי להחתים אותו על ציוד או לזכות אותו.</p>
     <div class="panel">
       ${p.soldiers.length ? html`

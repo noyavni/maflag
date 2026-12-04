@@ -133,3 +133,24 @@ button.danger-outline { color: var(--danger); border-color: var(--danger); }
 .combo-list li[aria-disabled="true"] { color: var(--muted); cursor: not-allowed; opacity: .6; }
 .combo-list .opt-meta { color: var(--muted); font-size: .85rem; white-space: nowrap; }
 .combo-list .combo-empty { color: var(--muted); cursor: default; }
+
+:root { --art-fill: #e3ead9; --bg-card: #ffffff; --accent-red: #a33a2c; }
+.unit-card { text-align: center; display: flex; flex-direction: column; align-items: center; gap: 4px; padding-top: 22px; }
+.unit-art { width: 100%; max-width: 150px; height: auto; aspect-ratio: 3 / 2; color: var(--brand); }
+.unit-card:hover .unit-art { color: var(--accent); }
+.unit-card .unit-name { font-weight: 700; font-size: 1.05rem; }
+.unit-card .meta { font-size: .85rem; }
+.unit-head { display: flex; align-items: center; gap: 12px; }
+.unit-art.small { width: 72px; max-width: 72px; flex: none; }
+@media (max-width: 600px) {
+  main { padding: 16px; }
+  .topbar { padding: 10px 14px; gap: 10px; }
+  .topbar nav { overflow-x: auto; max-width: 100%; flex-wrap: nowrap; }
+  .topbar nav a { white-space: nowrap; }
+  .search { margin-inline-start: 0; flex: 1 1 100%; }
+  .search input { width: 100%; }
+  .cards { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .unit-card { padding: 14px 8px; }
+  .unit-card .meta { font-size: .78rem; }
+  .unit-art.small { width: 56px; }
+}
