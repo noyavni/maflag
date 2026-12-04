@@ -453,12 +453,12 @@ export function buildEquipmentMessage(soldier, action, equipment, confirmUrl) {
   const fmt = (r) => `• ${r.item_name}${r.serial ? ` (צ' ${r.serial})` : ''}${r.quantity > 1 ? ` × ${r.quantity}` : ''}`;
   const head = `שלום ${soldier.first_name} ${soldier.last_name} (מ.א. ${soldier.personal_number}),`;
   const actionText = {
-    sign: `חתמת כעת במחסן הפלוגה על:\n${action.lines.map(fmt).join('\n')}\n`,
-    return: `זוכית כעת במחסן הפלוגה על:\n${action.lines.map(fmt).join('\n')}\n`,
+    sign: `חתמת כעת בימ"ח מסייעת על:\n${action.lines.map(fmt).join('\n')}\n`,
+    return: `זוכית כעת בימ"ח מסייעת על:\n${action.lines.map(fmt).join('\n')}\n`,
   }[action.type] ?? '';
   const all = equipment.length
     ? `כלל הציוד החתום עליך כעת:\n${equipment.map(fmt).join('\n')}`
     : 'אין ציוד החתום עליך כעת.';
   const confirm = confirmUrl ? `\n\nלאישור קבלת הציוד יש ללחוץ על הקישור:\n${confirmUrl}` : '';
-  return `${head}\n${actionText}\n${all}${confirm}\n\nבמקרה של אי-התאמה יש לפנות למחסן הפלוגה.`;
+  return `${head}\n${actionText}\n${all}${confirm}\n\nבמקרה של אי-התאמה יש לפנות לימ"ח מסייעת.`;
 }

@@ -8,7 +8,7 @@ const fmtIsrael = (s) => new Date(s.replace(' ', 'T') + 'Z').toLocaleString('he-
 export function confirmationHtml(page) {
   let content;
   if (!page) {
-    content = '<h1>הקישור אינו תקף</h1><p>יש לפנות למחסן הפלוגה.</p>';
+    content = '<h1>הקישור אינו תקף</h1><p>יש לפנות לימ"ח מסייעת.</p>';
   } else {
     const s = page.soldier;
     const list = page.equipment.length
@@ -22,7 +22,7 @@ export function confirmationHtml(page) {
     } else {
       content = `${head}<h2>הציוד שבחתימתך</h2>${list}
         <form method="post"><button type="submit">אני מאשר/ת שקיבלתי את הציוד</button></form>
-        <p class="muted">במקרה של אי-התאמה אין לאשר, ויש לפנות למחסן הפלוגה.</p>`;
+        <p class="muted">במקרה של אי-התאמה אין לאשר, ויש לפנות לימ"ח מסייעת.</p>`;
     }
   }
   return `<!DOCTYPE html><html lang="he" dir="rtl"><head><meta charset="utf-8">
@@ -35,5 +35,5 @@ h1{font-size:1.3rem;margin:0 0 4px}h2{font-size:1.05rem;margin:18px 0 8px}ul{pad
 button{width:100%;font:inherit;font-size:1.1rem;padding:14px;border:0;border-radius:8px;background:#4b5d3a;color:#fff;margin-top:12px}
 .ok{background:#fff6cc;border:1px solid #e8c547;border-radius:8px;padding:14px;font-size:1.1rem;font-weight:600;text-align:center;margin-top:14px}
 .warn{background:#efe8da;padding:12px;border-radius:8px}
-</style></head><body><main><p class="muted">מחסן הפלוגה – אישור קבלת ציוד</p>${content}</main></body></html>`;
+</style></head><body><main><p class="muted">ימ"ח מסייעת – אישור קבלת ציוד</p>${content}</main></body></html>`;
 }

@@ -1,4 +1,4 @@
-// ממשק מחסן הפלוגה – אפליקציית עמוד יחיד ללא תלויות.
+// ממשק ימ"ח מסייעת – אפליקציית עמוד יחיד ללא תלויות.
 import { platoonArt } from './art.js';
 
 const view = document.getElementById('view');
@@ -176,7 +176,7 @@ document.getElementById('search').addEventListener('submit', (e) => {
 async function renderHome() {
   const [summary, platoons] = await Promise.all([api('/summary'), api('/platoons')]);
   view.innerHTML = html`
-    <h1>מחסן הפלוגה</h1>
+    <h1>ימ"ח מסייעת</h1>
     <p class="sub">בחר מחלקה כדי לנהל את החיילים ואת הציוד שבחתימתם.</p>
     <div class="stats">
       <div class="stat"><div class="v">${summary.soldiers}</div><div class="l">חיילים</div></div>
@@ -864,7 +864,7 @@ async function showAuth() {
   view.innerHTML = html`
     <div class="panel auth-box">
       <h1>${setup ? 'הגדרת מנהל מרכזי' : 'כניסה למערכת'}</h1>
-      <p class="sub">${setup ? 'זוהי הפעלה ראשונה. המשתמש שייווצר כאן יהיה המנהל המרכזי, והוא יגדיר מי מורשה לגשת לתוכנה.' : 'מחסן הפלוגה – גישה למורשים בלבד.'}</p>
+      <p class="sub">${setup ? 'זוהי הפעלה ראשונה. המשתמש שייווצר כאן יהיה המנהל המרכזי, והוא יגדיר מי מורשה לגשת לתוכנה.' : 'ימ"ח מסייעת – גישה למורשים בלבד.'}</p>
       <form id="auth-form" class="stack">
         ${setup ? raw('<label>שם מלא (יופיע ביומן)<input name="display_name" required></label>') : ''}
         <label>שם משתמש<input name="username" required autocomplete="username" dir="ltr"></label>
