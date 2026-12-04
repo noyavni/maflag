@@ -54,6 +54,32 @@ function openModal(content) {
 }
 
 // כל הזמנים נשמרים ב-UTC ומוצגים בשעון ישראל, כולל שניות.
+/** חלון אישור בתוך הדף (במקום confirm של הדפדפן). */
+function askConfirm(text, okLabel = 'אישור') {
+  return new Promise((resolve) => {
+    openModal(html`<p style="font-size:1.05rem">${text}</p>
+      <div class="actions"><button class="danger" id="ask-ok">${okLabel}</button><button class="secondary" id="ask-cancel">ביטול</button></div>`);
+    const done = (v) => { modal.close(); resolve(v); };
+    document.getElementById('ask-ok').onclick = () => done(true);
+    document.getElementById('ask-cancel').onclick = () => done(false);
+    modal.addEventListener('cancel', () => resolve(false), { once: true });
+  });
+}
+
+/** חלון קלט בתוך הדף (במקום prompt של הדפדפן). */
+function askText(title, label, type = 'text') {
+  return new Promise((resolve) => {
+    openModal(html`<h2>${title}</h2><form id="ask-form" class="stack">
+      <label>${label}<input name="v" type="${type}" required autocomplete="new-password"></label>
+      <div class="actions"><button type="submit">שמירה</button><button type="button" class="secondary" id="ask-cancel">ביטול</button></div></form>`);
+    const form = document.getElementById('ask-form');
+    form.v.focus();
+    form.onsubmit = (e) => { e.preventDefault(); modal.close(); resolve(form.v.value); };
+    document.getElementById('ask-cancel').onclick = () => { modal.close(); resolve(null); };
+    modal.addEventListener('cancel', () => resolve(null), { once: true });
+  });
+}
+
 const fmtDate = (s) => {
   if (!s) return '';
   const d = new Date(s.replace(' ', 'T') + 'Z');
@@ -112,6 +138,7 @@ const routes = [
   [/^#\/messages$/, renderMessages, 'messages'],
   [/^#\/users$/, renderUsers, 'users'],
   [/^#\/search\/(.*)$/, renderSearch, ''],
+  [/^#\/c\//, async () => {}, ''], // קישור אישור של חייל (בהדגמה מוצג מעל המערכת)
 ];
 
 async function router() {
@@ -458,7 +485,7 @@ async function renderSoldier(soldierId) {
   });
 
   document.getElementById('delete-soldier').addEventListener('click', async () => {
-    if (!confirm(`למחוק את ${fullName(s)} מהמערכת?`)) return;
+    if (!(await askConfirm(`למחוק את ${fullName(s)} מהמערכת?`, 'מחיקה'))) return;
     try {
       await api('/soldiers/' + soldierId, { method: 'DELETE' });
       toast('החייל נמחק');
@@ -471,10 +498,12 @@ function showMessageResult(title, message) {
   if (!message) return toast(title);
   const statusText = {
     sent: message.channel === 'whatsapp' ? 'ההודעה נשלחה לחייל בוואטסאפ.' : 'ההודעה נשלחה לחייל ב-SMS.',
-    simulated: 'לחצו על "שליחה בוואטסאפ" כדי לשלוח לחייל את ההודעה עם קישור האישור.',
+    simulated: window.MAFLAG_DEMO
+      ? 'בגרסת ההדגמה לא נשלחות הודעות אמיתיות. אפשר לפתוח את ההודעה כאילו הייתם החייל ולאשר.'
+      : 'לחצו על "שליחה בוואטסאפ" כדי לשלוח לחייל את ההודעה עם קישור האישור.',
     failed: `השליחה האוטומטית נכשלה (${message.error ?? ''}). אפשר לשלוח בוואטסאפ.`,
   }[message.status];
-  const localLink = message.confirm_url && /\/\/(localhost|127\.|\[::1\])/.test(message.confirm_url);
+  const localLink = !window.MAFLAG_DEMO && message.confirm_url && /\/\/(localhost|127\.|\[::1\])/.test(message.confirm_url);
   openModal(html`
     <h2>${title}</h2>
     <p>${statusText} <span class="mono">${fmtPhone(message.phone)}</span></p>
@@ -482,7 +511,9 @@ function showMessageResult(title, message) {
     ${localLink ? html`<p class="warn-box">שימו לב: קישור האישור מפנה לכתובת מקומית (${new URL(message.confirm_url).host}) ולא ייפתח בטלפון של החייל.
       יש להגדיר PUBLIC_URL לכתובת שנגישה מהטלפון (ראו README).</p>` : ''}
     <div class="actions" style="margin-top:14px">
-      ${message.status !== 'sent' ? html`<a class="btn" target="_blank" rel="noopener" href="${message.whatsapp_url}">שליחה בוואטסאפ</a>` : ''}
+      ${window.MAFLAG_DEMO && message.confirm_url
+        ? html`<a class="btn" href="#/c/${message.confirm_url.split('/c/')[1]}" data-close>פתיחת ההודעה בטלפון של החייל (הדגמה)</a>`
+        : message.status !== 'sent' ? html`<a class="btn" target="_blank" rel="noopener" href="${message.whatsapp_url}">שליחה בוואטסאפ</a>` : ''}
       <button class="secondary" data-close>סגירה</button>
     </div>`);
 }
@@ -694,12 +725,12 @@ async function renderUsers() {
   });
   view.querySelectorAll('[data-toggle]').forEach((b) => b.addEventListener('click', async () => {
     const activate = b.dataset.active !== '1';
-    if (!activate && !confirm('להשבית את המשתמש? הגישה שלו לתוכנה תבוטל מיד.')) return;
+    if (!activate && !(await askConfirm('להשבית את המשתמש? הגישה שלו לתוכנה תבוטל מיד.', 'השבתה'))) return;
     try { await api('/users/' + b.dataset.toggle, { method: 'PUT', body: { active: activate } }); renderUsers(); }
     catch (err) { toast(err.message, true); }
   }));
   view.querySelectorAll('[data-reset]').forEach((b) => b.addEventListener('click', async () => {
-    const password = prompt('סיסמה חדשה (לפחות 8 תווים):');
+    const password = await askText('איפוס סיסמה', 'סיסמה חדשה (לפחות 8 תווים)', 'password');
     if (!password) return;
     try { await api('/users/' + b.dataset.reset, { method: 'PUT', body: { password } }); toast('הסיסמה אופסה'); }
     catch (err) { toast(err.message, true); }

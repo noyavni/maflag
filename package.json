@@ -7,12 +7,17 @@
   "scripts": {
     "start": "node --no-warnings=ExperimentalWarning server/index.js",
     "seed": "node --no-warnings=ExperimentalWarning server/seed-cli.js",
-    "test": "node --no-warnings=ExperimentalWarning --test test/*.test.js"
+    "test": "node --no-warnings=ExperimentalWarning --test test/*.test.js",
+    "build:demo": "node demo/build.mjs"
   },
   "engines": {
     "node": ">=22.13"
   },
   "dependencies": {
     "express": "^5.1.0"
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.12",
+    "sql.js": "1.12"
   }
 }

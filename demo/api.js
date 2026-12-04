@@ -1,0 +1,128 @@
+// "שרת" שרץ בתוך הדפדפן: אותם נתיבי API כמו server/app.js, מעל אותה לוגיקה (store / auth).
+import { openDb } from '../server/db.js';
+import { seedDatabase } from '../server/seed.js';
+import { createStore, createAudit, buildEquipmentMessage } from '../server/store.js';
+import { createAuth } from '../server/auth.js';
+import { ValidationError } from '../server/validate.js';
+
+const TOKEN_KEY = 'maflag-demo-session';
+const storage = (() => { try { localStorage.setItem('__t', '1'); localStorage.removeItem('__t'); return localStorage; } catch { return null; } })();
+const memory = {};
+const getItem = (k) => (storage ? storage.getItem(k) : memory[k] ?? null);
+const setItem = (k, v) => { try { storage ? storage.setItem(k, v) : (memory[k] = v); } catch { memory[k] = v; } };
+const removeItem = (k) => { try { storage?.removeItem(k); } catch { /* ignore */ } delete memory[k]; };
+
+export function createDemoApi({ confirmBase }) {
+  const db = openDb(':memory:');
+  seedDatabase(db);
+  const store = createStore(db);
+  const auth = createAuth(db, createAudit(db));
+
+  function persist() {
+    try {
+      const bytes = globalThis.__DEMO_DB.export();
+      let bin = '';
+      for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+      setItem('maflag-demo-db', btoa(bin));
+    } catch { /* אם האחסון מלא או חסום, ההדגמה ממשיכה לעבוד בזיכרון */ }
+  }
+
+  function notify(actor, soldierId, type, result) {
+    const soldier = store.getSoldier(soldierId);
+    const confirmUrl = soldier.pending_token ? `${confirmBase}/c/${soldier.pending_token}` : null;
+    const body = buildEquipmentMessage(soldier, { type, lines: result.lines }, soldier.equipment, confirmUrl);
+    const message = store.logMessage(actor, {
+      soldier_id: soldierId, transaction_id: result.transaction_id, phone: soldier.phone, body,
+      channel: 'simulated', status: 'simulated',
+    });
+    return { ...message, confirm_url: confirmUrl, whatsapp_url: '#' };
+  }
+
+  const routes = [];
+  const add = (method, pattern, handler, { open = false, admin = false } = {}) =>
+    routes.push({ method, re: new RegExp('^' + pattern.replace(/:id/g, '(\\d+)') + '$'), handler, open, admin });
+
+  add('GET', '/auth/status', (ctx) => ({ needs_setup: !auth.hasUsers(), user: ctx.user }), { open: true });
+  add('POST', '/auth/setup', (ctx, b) => { auth.setupAdmin(b); const r = auth.login(b.username, b.password); setItem(TOKEN_KEY, r.token); return [201, { user: r.user }]; }, { open: true });
+  add('POST', '/auth/login', (ctx, b) => { const r = auth.login(b.username, b.password); setItem(TOKEN_KEY, r.token); return { user: r.user }; }, { open: true });
+  add('POST', '/auth/logout', (ctx) => { auth.logout(ctx.token); removeItem(TOKEN_KEY); return [204, null]; }, { open: true });
+  add('POST', '/auth/password', (ctx, b) => { auth.changeOwnPassword(ctx.user, b.current_password, b.new_password); return [204, null]; });
+
+  add('GET', '/users', () => auth.listUsers(), { admin: true });
+  add('POST', '/users', (ctx, b) => [201, auth.createUser(ctx.user, b)], { admin: true });
+  add('PUT', '/users/:id', (ctx, b, id) => auth.updateUser(ctx.user, id, b), { admin: true });
+  add('GET', '/audit', (ctx, b, _, qs) => {
+    const userId = ctx.user.role === 'admin' ? (Number(qs.get('user_id')) || undefined) : ctx.user.id;
+    return store.listAudit({ limit: Math.min(Number(qs.get('limit')) || 200, 1000), userId });
+  });
+
+  add('GET', '/summary', () => ({ ...store.summary(), message_channel: 'simulated' }));
+  add('GET', '/platoons', () => store.listPlatoons());
+  add('GET', '/platoons/:id', (ctx, b, id) => store.getPlatoon(id));
+  add('GET', '/soldiers', (ctx, b, _, qs) => store.searchSoldiers(qs.get('q') ?? ''));
+  add('POST', '/soldiers', (ctx, b) => [201, store.createSoldier(ctx.user, b)]);
+  add('GET', '/soldiers/:id', (ctx, b, id) => store.getSoldier(id));
+  add('PUT', '/soldiers/:id', (ctx, b, id) => store.updateSoldier(ctx.user, id, b));
+  add('DELETE', '/soldiers/:id', (ctx, b, id) => { store.deleteSoldier(ctx.user, id); return [204, null]; });
+  add('POST', '/soldiers/:id/sign', (ctx, b, id) => {
+    const result = store.sign(ctx.user, id, b.lines, b.note);
+    return [201, { ...result, message: notify(ctx.user, id, 'sign', result), soldier: store.getSoldier(id) }];
+  });
+  add('POST', '/soldiers/:id/return', (ctx, b, id) => {
+    const result = store.returnItems(ctx.user, id, b.lines, b.note);
+    return [201, { ...result, message: notify(ctx.user, id, 'return', result), soldier: store.getSoldier(id) }];
+  });
+  add('POST', '/soldiers/:id/notify', (ctx, b, id) => [201, { message: notify(ctx.user, id, 'status', { transaction_id: null, lines: [] }) }]);
+
+  add('GET', '/items', () => store.listItems());
+  add('POST', '/items', (ctx, b) => [201, store.createItem(ctx.user, b)]);
+  add('GET', '/items/:id', (ctx, b, id) => store.getItem(id));
+  add('GET', '/items/:id/available-serials', (ctx, b, id) => store.availableSerials(id));
+  add('POST', '/items/:id/stock', (ctx, b, id) => store.adjustStock(ctx.user, id, b));
+  add('GET', '/transactions', (ctx, b, _, qs) => store.listTransactions(Math.min(Number(qs.get('limit')) || 100, 500)));
+  add('GET', '/messages', (ctx, b, _, qs) => store.listMessages(Math.min(Number(qs.get('limit')) || 100, 500)));
+
+  /** מטפל בבקשה בדיוק כמו השרת: מחזיר [status, data]. */
+  function handle(method, url, body) {
+    const [path, query = ''] = url.split('?');
+    const qs = new URLSearchParams(query);
+    const token = getItem(TOKEN_KEY);
+    const user = auth.userForToken(token);
+    for (const r of routes) {
+      const m = r.method === method && path.match(r.re);
+      if (!m) continue;
+      if (!r.open && !user) return [401, { error: 'נדרשת התחברות' }];
+      if (r.admin && user.role !== 'admin') return [403, { error: 'פעולה זו מותרת למנהל המרכזי בלבד' }];
+      try {
+        const out = r.handler({ user, token }, body ?? {}, m[1] ? Number(m[1]) : undefined, qs);
+        if (method !== 'GET') persist();
+        return Array.isArray(out) && out.length === 2 && typeof out[0] === 'number' ? out : [200, out];
+      } catch (err) {
+        if (err instanceof ValidationError) return [err.status, { error: err.message }];
+        console.error(err);
+        return [500, { error: 'שגיאה' }];
+      }
+    }
+    return [404, { error: 'נתיב לא קיים' }];
+  }
+
+  return {
+    handle,
+    confirmationPage: (t) => store.confirmationPage(t),
+    confirm: (t) => { const r = store.confirm(t); persist(); return r; },
+  };
+}
+
+export function loadSavedDb() {
+  const saved = getItem('maflag-demo-db');
+  if (!saved) return null;
+  const bin = atob(saved);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return bytes;
+}
+
+export function resetDemo() {
+  removeItem('maflag-demo-db');
+  removeItem(TOKEN_KEY);
+}
