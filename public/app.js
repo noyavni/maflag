@@ -181,8 +181,6 @@ async function renderHome() {
     <div class="stats">
       <div class="stat"><div class="v">${summary.soldiers}</div><div class="l">חיילים</div></div>
       <div class="stat"><div class="v">${summary.item_types}</div><div class="l">סוגי פריטים</div></div>
-      <div class="stat"><div class="v">${summary.available_units}</div><div class="l">יחידות זמינות במחסן</div></div>
-      <div class="stat"><div class="v">${summary.assigned_units}</div><div class="l">יחידות בחתימה</div></div>
     </div>
     <div class="grid cards">
       ${platoons.map((p) => html`
