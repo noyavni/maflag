@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import { tx } from './db.js';
 import { ValidationError, validateSoldier, positiveInt } from './validate.js';
 
-const SOLDIER_COLS = 's.id, s.platoon_id, s.first_name, s.last_name, s.personal_number, s.id_number, s.phone';
+const SOLDIER_COLS = 's.id, s.platoon_id, s.first_name, s.last_name, s.personal_number, s.id_number, s.phone, s.role';
 
 /**
  * מצב אישור הציוד של חייל:
@@ -98,7 +98,7 @@ export function createStore(db) {
       const soldiers = q(`
         SELECT ${SOLDIER_COLS}, ${CONFIRM_COLS},
                COALESCE((SELECT SUM(a.quantity) FROM assignments a WHERE a.soldier_id = s.id), 0) AS items_signed
-        FROM soldiers s WHERE s.platoon_id = ? ORDER BY s.last_name, s.first_name`).all(id);
+        FROM soldiers s WHERE s.platoon_id = ? ORDER BY s.id`).all(id);
       const equipment = q('SELECT id FROM items WHERE platoon_id = ? ORDER BY category, name').all(id)
         .map((r) => withAvailable(itemStock(r.id)));
       return { ...platoon, soldiers, equipment };
@@ -171,8 +171,8 @@ export function createStore(db) {
         SELECT ${SOLDIER_COLS}, ${CONFIRM_COLS}, p.name AS platoon_name
         FROM soldiers s JOIN platoons p ON p.id = s.platoon_id
         WHERE s.first_name || ' ' || s.last_name LIKE ? OR s.personal_number LIKE ?
-           OR s.id_number LIKE ? OR s.phone LIKE ?
-        ORDER BY s.last_name LIMIT 30`).all(like, like, like, like);
+           OR s.id_number LIKE ? OR s.phone LIKE ? OR s.role LIKE ?
+        ORDER BY s.last_name LIMIT 30`).all(like, like, like, like, like);
     },
 
     createSoldier(actor, input) {
@@ -180,12 +180,12 @@ export function createStore(db) {
       requirePlatoon(platoon_id);
       const s = validateSoldier(input);
       try {
-        const r = q(`INSERT INTO soldiers (platoon_id, first_name, last_name, personal_number, id_number, phone)
-                     VALUES (?, ?, ?, ?, ?, ?)`)
-          .run(platoon_id, s.first_name, s.last_name, s.personal_number, s.id_number, s.phone);
+        const r = q(`INSERT INTO soldiers (platoon_id, first_name, last_name, personal_number, id_number, phone, role)
+                     VALUES (?, ?, ?, ?, ?, ?, ?)`)
+          .run(platoon_id, s.first_name, s.last_name, s.personal_number, s.id_number, s.phone, s.role);
         const created = requireSoldier(Number(r.lastInsertRowid));
         audit(actor, 'soldier_create', { soldier_id: created.id,
-          details: `נוסף חייל ל${created.platoon_name}: ${soldierText(created)}, ת.ז. ${created.id_number}, טל' ${created.phone}` });
+          details: `נוסף חייל ל${created.platoon_name}: ${soldierText(created)}, ת.ז. ${created.id_number}, טל' ${created.phone}${created.role ? `, תפקיד: ${created.role}` : ''}` });
         return created;
       } catch (err) {
         throw uniqueConflict(err);
@@ -200,15 +200,15 @@ export function createStore(db) {
       const s = validateSoldier(merged);
       try {
         q(`UPDATE soldiers SET platoon_id = ?, first_name = ?, last_name = ?, personal_number = ?,
-             id_number = ?, phone = ? WHERE id = ?`)
-          .run(platoon_id, s.first_name, s.last_name, s.personal_number, s.id_number, s.phone, id);
+             id_number = ?, phone = ?, role = ? WHERE id = ?`)
+          .run(platoon_id, s.first_name, s.last_name, s.personal_number, s.id_number, s.phone, s.role, id);
       } catch (err) {
         throw uniqueConflict(err);
       }
       const updated = requireSoldier(id);
-      const labels = { platoon_name: 'מחלקה', first_name: 'שם פרטי', last_name: 'שם משפחה', personal_number: 'מספר אישי', id_number: 'ת.ז.', phone: 'טלפון' };
+      const labels = { platoon_name: 'מחלקה', first_name: 'שם פרטי', last_name: 'שם משפחה', personal_number: 'מספר אישי', id_number: 'ת.ז.', phone: 'טלפון', role: 'תפקיד' };
       const diff = Object.entries(labels).filter(([k]) => current[k] !== updated[k])
-        .map(([k, label]) => `${label}: ${current[k]} ← ${updated[k]}`);
+        .map(([k, label]) => `${label}: ${current[k] || '—'} ← ${updated[k] || '—'}`);
       if (diff.length) audit(actor, 'soldier_update', { soldier_id: id, details: `עדכון פרטים: ${diff.join('; ')}` });
       return updated;
     },
@@ -475,11 +475,12 @@ export function buildEquipmentMessage(soldier, action, equipment, confirmUrl) {
   const head = `שלום ${soldier.first_name} ${soldier.last_name} (מ.א. ${soldier.personal_number}),`;
   const actionText = {
     sign: `חתמת כעת בימ"ח מסייעת על:\n${action.lines.map(fmt).join('\n')}\n`,
-    return: `זוכית כעת בימ"ח מסייעת על:\n${action.lines.map(fmt).join('\n')}\n`,
+    return: `זוכית כעת בימ"ח מסייעת על הציוד הבא, והוא הוחזר למחסן:\n${action.lines.map(fmt).join('\n')}\n`,
   }[action.type] ?? '';
   const all = equipment.length
     ? `כלל הציוד החתום עליך כעת:\n${equipment.map(fmt).join('\n')}`
     : 'אין ציוד החתום עליך כעת.';
-  const confirm = confirmUrl ? `\n\nלאישור קבלת הציוד יש ללחוץ על הקישור:\n${confirmUrl}` : '';
+  const confirm = confirmUrl ? `\n\nלאישור קבלת הציוד יש ללחוץ על הקישור:\n${confirmUrl}`
+    : action.type === 'return' ? '\n\nהודעה זו לידיעתך בלבד, אין צורך באישור.' : '';
   return `${head}\n${actionText}\n${all}${confirm}\n\nבמקרה של אי-התאמה יש לפנות לימ"ח מסייעת.`;
 }

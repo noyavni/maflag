@@ -223,7 +223,48 @@ function soldierFields(s = {}) {
       <label>מספר אישי<input name="personal_number" required inputmode="numeric" pattern="\\d{7}" maxlength="7" value="${s.personal_number ?? ''}"></label>
       <label>תעודת זהות<input name="id_number" required inputmode="numeric" pattern="\\d{5,9}" maxlength="9" value="${s.id_number ?? ''}"></label>
       <label>טלפון נייד<input name="phone" required inputmode="tel" placeholder="05X-XXXXXXX" value="${s.phone ? fmtPhone(s.phone) : ''}"></label>
-    </div>`;
+    </div>
+    <label>תפקיד<input name="role" list="roles" maxlength="40" placeholder="לדוגמה: מ&quot;כ, צלף, מפעיל רחפן" value="${s.role ?? ''}"></label>
+    <datalist id="roles">${ROLE_SUGGESTIONS.map((r) => html`<option value="${r}">`)}</datalist>`;
+}
+
+const ROLE_SUGGESTIONS = ['מפקד מחלקה', 'סמל', 'מ"כ', 'לוחם', 'קשר', 'חובש', 'נהג', 'מקלען', 'נגביסט', 'צלף', 'מכוון צלף',
+  'מפעיל רחפן', 'טכנאי רחפנים', 'תצפיתן', 'מפקד צוות', 'כוונן', 'טען', 'יורה גיל', 'עוזר יורה', 'מפקד רכב', 'אפסנאי', 'רס"פ', 'סמב"צ'];
+const roleText = (s) => s.role || '—';
+
+/** החתמה ישירה של פריט ייעודי מעמוד היחידה על אחד מחיילי היחידה. */
+async function signDedicated(p, item) {
+  const serials = item.serialized ? await api(`/items/${item.id}/available-serials`) : [];
+  openModal(html`
+    <h2>החתמה: ${item.name}</h2>
+    <p class="sub" style="margin-bottom:12px">ציוד ייעודי של ${p.name} · זמין: ${item.available}</p>
+    <form id="ded-sign" class="stack">
+      <label>חייל
+        <select name="soldier_id" required>
+          <option value="">בחרו חייל מ${p.name}</option>
+          ${p.soldiers.map((x) => html`<option value="${x.id}">${fullName(x)}${x.role ? ` – ${x.role}` : ''}</option>`)}
+        </select></label>
+      ${item.serialized
+        ? html`<label>מספר סידורי<select name="serial" required>${serials.map((x) => html`<option value="${x}">${x}</option>`)}</select></label>`
+        : html`<label>כמות<input name="quantity" type="number" min="1" max="${item.available}" value="1" required></label>`}
+      <label>הערה (לא חובה)<input name="note" maxlength="200"></label>
+      <div class="actions"><button type="submit">החתם</button><button type="button" class="secondary" data-close>ביטול</button></div>
+    </form>`);
+  document.getElementById('ded-sign').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const d = formData(e.target);
+    const line = item.serialized ? { item_id: item.id, serial: d.serial } : { item_id: item.id, quantity: Number(d.quantity) };
+    e.target.querySelector('button[type=submit]').disabled = true;
+    try {
+      const result = await api(`/soldiers/${d.soldier_id}/sign`, { method: 'POST', body: { lines: [line], note: d.note } });
+      modal.close();
+      await renderPlatoon(p.id);
+      showMessageResult(`${item.name} נחתם על ${fullName(result.soldier)}`, result.message);
+    } catch (err) {
+      toast(err.message, true);
+      e.target.querySelector('button[type=submit]').disabled = false;
+    }
+  });
 }
 
 async function renderPlatoon(platoonId) {
@@ -235,12 +276,12 @@ async function renderPlatoon(platoonId) {
     <div class="panel">
       ${p.soldiers.length ? html`
       <table>
-        <thead><tr><th style="width:34px" title="אישור החייל"></th><th>שם פרטי</th><th>שם משפחה</th><th>מספר אישי</th><th>תעודת זהות</th><th>טלפון</th><th class="num">פריטים בחתימה</th></tr></thead>
+        <thead><tr><th style="width:34px" title="אישור החייל"></th><th>שם פרטי</th><th>שם משפחה</th><th>תפקיד</th><th>מספר אישי</th><th>תעודת זהות</th><th>טלפון</th><th class="num">פריטים בחתימה</th></tr></thead>
         <tbody>
         ${p.soldiers.map((s) => html`
           <tr class="clickable" data-href="#/soldier/${s.id}">
             <td class="num" data-confirm="${s.id}">${confirmMark(s)}</td>
-            <td>${s.first_name}</td><td>${s.last_name}</td>
+            <td>${s.first_name}</td><td>${s.last_name}</td><td>${roleText(s)}</td>
             <td class="mono">${s.personal_number}</td><td class="mono">${s.id_number}</td>
             <td class="mono">${fmtPhone(s.phone)}</td><td class="num">${s.items_signed}</td>
           </tr>`)}
@@ -249,16 +290,17 @@ async function renderPlatoon(platoonId) {
     </div>
     <div class="panel" style="margin-top:16px">
       <h2>ציוד ייעודי של ${p.name}</h2>
-      <p class="sub" style="margin-bottom:12px">ציוד ששייך ל${p.name} בלבד: רק חיילי היחידה יכולים לחתום עליו.</p>
+      <p class="sub" style="margin-bottom:12px">ציוד ששייך ל${p.name} בלבד: רק חיילי היחידה יכולים לחתום עליו. לחצו "החתמה" כדי להחתים פריט על חייל מהיחידה.</p>
       ${p.equipment.length ? html`
       <table id="unit-equipment">
-        <thead><tr><th>פריט</th><th>קטגוריה</th><th>ניהול</th><th class="num">סה"כ</th><th class="num">בחתימה</th><th class="num">זמין</th></tr></thead>
+        <thead><tr><th>פריט</th><th>קטגוריה</th><th>ניהול</th><th class="num">סה"כ</th><th class="num">בחתימה</th><th class="num">זמין</th><th></th></tr></thead>
         <tbody>
         ${p.equipment.map((i) => html`
           <tr class="clickable" data-href="#/item/${i.id}">
             <td>${i.name}</td><td>${i.category}</td><td>${i.serialized ? 'לפי מספר סידורי' : 'כמותי'}</td>
             <td class="num">${i.total}</td><td class="num">${i.assigned}</td>
             <td class="num">${i.total && i.available / i.total < 0.15 ? html`<span class="badge low">${i.available}</span>` : i.available}</td>
+            <td class="num"><button class="small" data-sign-item="${i.id}" ${i.available && p.soldiers.length ? '' : raw('disabled title="אין מלאי זמין"')}>החתמה</button></td>
           </tr>`)}
         </tbody>
       </table>` : raw('<div class="empty">עדיין אין ציוד ייעודי ליחידה</div>')}
@@ -285,6 +327,8 @@ async function renderPlatoon(platoonId) {
       if (cell) cell.innerHTML = confirmMark(x);
     }
   });
+  view.querySelectorAll('[data-sign-item]').forEach((b) => b.addEventListener('click', () =>
+    signDedicated(p, p.equipment.find((i) => i.id === Number(b.dataset.signItem))).catch((err) => toast(err.message, true))));
   bindNewItemForm(document.getElementById('add-unit-item'), { platoon_id: Number(platoonId) }, () => renderPlatoon(platoonId));
   document.getElementById('add-soldier').addEventListener('submit', async (e) => {
     e.preventDefault();
@@ -315,6 +359,7 @@ async function renderSoldier(soldierId) {
         <h2>פרטים אישיים</h2>
         <dl class="info-list">
           <dt>מחלקה</dt><dd>${s.platoon_name}</dd>
+          <dt>תפקיד</dt><dd>${roleText(s)}</dd>
           <dt>מספר אישי</dt><dd class="mono">${s.personal_number}</dd>
           <dt>תעודת זהות</dt><dd class="mono">${s.id_number}</dd>
           <dt>טלפון</dt><dd class="mono">${fmtPhone(s.phone)}</dd>
@@ -366,6 +411,7 @@ async function renderSoldier(soldierId) {
         <div class="actions" style="margin-top:12px">
           <button type="button" class="secondary small" id="select-all">סמן הכל</button>
           <button type="submit">זיכוי הפריטים המסומנים</button>
+          <button type="button" class="secondary danger-outline" id="return-all">זיכוי כל הציוד</button>
           <button type="button" class="secondary" id="resend">שלח שוב הודעה עם רשימת הציוד</button>
         </div>
       </form>` : raw('<div class="empty">אין ציוד בחתימת החייל</div>')}
@@ -568,6 +614,13 @@ async function renderSoldier(soldierId) {
       const all = [...boxes].every((b) => b.checked);
       boxes.forEach((b) => (b.checked = !all));
     });
+    const doReturn = async (lines, title) => {
+      try {
+        const result = await api(`/soldiers/${soldierId}/return`, { method: 'POST', body: { lines } });
+        await renderSoldier(soldierId);
+        showMessageResult(title, result.message);
+      } catch (err) { toast(err.message, true); }
+    };
     returnForm.addEventListener('submit', async (e) => {
       e.preventDefault();
       const lines = [...returnForm.querySelectorAll('input[name=ret]:checked')].map((b) => {
@@ -575,11 +628,12 @@ async function renderSoldier(soldierId) {
         return { assignment_id: Number(b.value), ...(qInput ? { quantity: Number(qInput.value) } : {}) };
       });
       if (!lines.length) return toast('לא סומנו פריטים לזיכוי', true);
-      try {
-        const result = await api(`/soldiers/${soldierId}/return`, { method: 'POST', body: { lines } });
-        showMessageResult('הזיכוי בוצע והציוד הוחזר למלאי', result.message);
-        renderSoldier(soldierId);
-      } catch (err) { toast(err.message, true); }
+      doReturn(lines, 'הזיכוי בוצע והציוד הוחזר למלאי');
+    });
+    document.getElementById('return-all').addEventListener('click', async () => {
+      const ok = await askConfirm(`לזכות את ${fullName(s)} על כל הציוד שבחתימתו (${s.equipment.length} שורות)? תישלח אליו הודעה על הזיכוי.`, 'זיכוי כל הציוד');
+      if (!ok) return;
+      doReturn(s.equipment.map((e) => ({ assignment_id: e.assignment_id, quantity: e.quantity })), 'כל הציוד זוכה והוחזר למלאי');
     });
     document.getElementById('resend').addEventListener('click', async () => {
       try {
@@ -625,8 +679,10 @@ function showMessageResult(title, message) {
   const statusText = {
     sent: message.channel === 'whatsapp' ? 'ההודעה נשלחה לחייל בוואטסאפ.' : 'ההודעה נשלחה לחייל ב-SMS.',
     simulated: window.MAFLAG_DEMO
-      ? 'בגרסת ההדגמה לא נשלחות הודעות אמיתיות. אפשר לפתוח את ההודעה כאילו הייתם החייל ולאשר.'
-      : 'לחצו על "שליחה בוואטסאפ" כדי לשלוח לחייל את ההודעה עם קישור האישור.',
+      ? (message.confirm_url ? 'בגרסת ההדגמה לא נשלחות הודעות אמיתיות. אפשר לפתוח את ההודעה כאילו הייתם החייל ולאשר.'
+        : 'בגרסת ההדגמה לא נשלחות הודעות אמיתיות. זו ההודעה שהחייל יקבל.')
+      : message.confirm_url ? 'לחצו על "שליחה בוואטסאפ" כדי לשלוח לחייל את ההודעה עם קישור האישור.'
+        : 'לחצו על "שליחה בוואטסאפ" כדי לשלוח לחייל את ההודעה.',
     failed: `השליחה האוטומטית נכשלה (${message.error ?? ''}). אפשר לשלוח בוואטסאפ.`,
   }[message.status];
   const localLink = !window.MAFLAG_DEMO && message.confirm_url && /\/\/(localhost|127\.|\[::1\])/.test(message.confirm_url);
@@ -639,7 +695,7 @@ function showMessageResult(title, message) {
     <div class="actions" style="margin-top:14px">
       ${window.MAFLAG_DEMO && message.confirm_url
         ? html`<a class="btn" href="#/c/${message.confirm_url.split('/c/')[1]}" data-close>פתיחת ההודעה בטלפון של החייל (הדגמה)</a>`
-        : message.status !== 'sent' ? html`<a class="btn" target="_blank" rel="noopener" href="${message.whatsapp_url}">שליחה בוואטסאפ</a>` : ''}
+        : message.status !== 'sent' && !window.MAFLAG_DEMO ? html`<a class="btn" target="_blank" rel="noopener" href="${message.whatsapp_url}">שליחה בוואטסאפ</a>` : ''}
       <button class="secondary" data-close>סגירה</button>
     </div>`);
 }
@@ -853,8 +909,8 @@ async function renderSearch(q) {
     <h1>תוצאות חיפוש: ${term}</h1>
     <div class="panel">
       ${rows.length ? html`
-      <table><thead><tr><th>שם</th><th>מחלקה</th><th>מספר אישי</th><th>תעודת זהות</th><th>טלפון</th></tr></thead><tbody>
-      ${rows.map((s) => html`<tr class="clickable" data-href="#/soldier/${s.id}"><td>${fullName(s)} ${confirmMark(s)}</td><td>${s.platoon_name}</td>
+      <table><thead><tr><th>שם</th><th>מחלקה</th><th>תפקיד</th><th>מספר אישי</th><th>תעודת זהות</th><th>טלפון</th></tr></thead><tbody>
+      ${rows.map((s) => html`<tr class="clickable" data-href="#/soldier/${s.id}"><td>${fullName(s)} ${confirmMark(s)}</td><td>${s.platoon_name}</td><td>${roleText(s)}</td>
         <td class="mono">${s.personal_number}</td><td class="mono">${s.id_number}</td><td class="mono">${fmtPhone(s.phone)}</td></tr>`)}
       </tbody></table>` : raw('<div class="empty">לא נמצאו חיילים</div>')}
     </div>`;

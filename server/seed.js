@@ -16,6 +16,18 @@ const LAST_NAMES = [
 /** המחלקות והיחידות בפלוגה, לפי הסדר. */
 export const PLATOON_NAMES = ['חפ"ק', 'מפל"ג', 'רחפנים', 'האמרים', 'מרגמות', 'גיל', 'צלפים'];
 
+/** תפקידים לדוגמה בכל יחידה, לפי הסדר (החייל הראשון הוא המפקד). */
+const ROLES = {
+  'חפ"ק': ['מ"פ', 'סמ"פ', 'רס"פ', 'מש"ק אג"ם', 'קשר מ"פ', 'קשר', 'חובש פלוגתי', 'נהג', 'סמב"צ', 'לוחם'],
+  'מפל"ג': ['מפקד מפל"ג', 'סמל מפל"ג', 'מש"ק לוגיסטיקה', 'אפסנאי', 'נשקיה', 'חשמלאי', 'נהג', 'נהג', 'טבח', 'לוחם'],
+  'רחפנים': ['מפקד רחפנים', 'סמל', 'מ"כ', 'מפעיל רחפן', 'מפעיל רחפן', 'מפעיל רחפן', 'מפעיל רחפן', 'טכנאי רחפנים', 'תצפיתן', 'לוחם'],
+  'האמרים': ['מפקד האמרים', 'סמל', 'מפקד רכב', 'מפקד רכב', 'נהג האמר', 'נהג האמר', 'מקלען', 'מקלען', 'קשר', 'לוחם'],
+  'מרגמות': ['מפקד מרגמות', 'סמל', 'מפקד צוות', 'מפקד צוות', 'כוונן', 'כוונן', 'טען', 'טען', 'מכוון אש', 'לוחם'],
+  'גיל': ['מפקד גיל', 'סמל', 'מפקד צוות', 'מפקד צוות', 'יורה גיל', 'יורה גיל', 'עוזר יורה', 'עוזר יורה', 'תצפיתן', 'לוחם'],
+  'צלפים': ['מפקד צלפים', 'סמל', 'צלף', 'צלף', 'צלף', 'צלף', 'מכוון צלף', 'מכוון צלף', 'תצפיתן', 'לוחם'],
+};
+const roleFor = (unit, i) => (ROLES[unit] ?? ['מפקד מחלקה', 'סמל', 'מ"כ', 'מ"כ'])[i] ?? 'לוחם';
+
 /** פריטי מלאי התחלתיים. פריט עם serial_prefix מנוהל לפי מספרי צ'. */
 const ITEMS = [
   // ציוד כללי של הפלוגה – כל חייל יכול לחתום עליו
@@ -84,8 +96,8 @@ export function seedDatabase(db, { platoons = PLATOON_NAMES, soldiersPerPlatoon 
   db.exec('BEGIN');
   try {
     const insPlatoon = db.prepare('INSERT INTO platoons (id, name) VALUES (?, ?)');
-    const insSoldier = db.prepare(`INSERT INTO soldiers (platoon_id, first_name, last_name, personal_number, id_number, phone)
-                                   VALUES (?, ?, ?, ?, ?, ?)`);
+    const insSoldier = db.prepare(`INSERT INTO soldiers (platoon_id, first_name, last_name, personal_number, id_number, phone, role)
+                                   VALUES (?, ?, ?, ?, ?, ?, ?)`);
     for (let p = 1; p <= platoons.length; p++) {
       insPlatoon.run(p, platoons[p - 1]);
       for (let i = 0; i < soldiersPerPlatoon; i++) {
@@ -96,7 +108,7 @@ export function seedDatabase(db, { platoons = PLATOON_NAMES, soldiersPerPlatoon 
         do { const f = String(2 + Math.floor(rand() * 2)) + digits(7); id = f + israeliIdCheckDigit(f); } while (usedId.has(id));
         usedId.add(id);
         const phone = '05' + pick(['0', '2', '3', '4', '8']) + digits(7);
-        insSoldier.run(p, pick(FIRST_NAMES), pick(LAST_NAMES), pn, id, phone);
+        insSoldier.run(p, pick(FIRST_NAMES), pick(LAST_NAMES), pn, id, phone, roleFor(platoons[p - 1], i));
       }
     }
 

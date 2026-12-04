@@ -45,14 +45,16 @@ export function validateSoldier(input) {
   const personal_number = String(input.personal_number ?? '').trim();
   const id_number = String(input.id_number ?? '').trim().padStart(9, '0');
   const phone = normalizePhone(input.phone);
+  const role = String(input.role ?? '').trim().replace(/\s+/g, ' ');
 
   if (!first_name) throw new ValidationError('חסר שם פרטי');
   if (!last_name) throw new ValidationError('חסר שם משפחה');
   if (!/^\d{7}$/.test(personal_number)) throw new ValidationError('מספר אישי חייב להכיל 7 ספרות');
   if (!isValidIsraeliId(id_number)) throw new ValidationError('תעודת זהות אינה תקינה');
   if (!phone) throw new ValidationError('מספר טלפון נייד אינו תקין (05X-XXXXXXX)');
+  if (role.length > 40) throw new ValidationError('תפקיד: עד 40 תווים');
 
-  return { first_name, last_name, personal_number, id_number, phone };
+  return { first_name, last_name, personal_number, id_number, phone, role };
 }
 
 export function positiveInt(value, field) {

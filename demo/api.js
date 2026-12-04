@@ -6,7 +6,7 @@ import { createAuth } from '../server/auth.js';
 import { ValidationError } from '../server/validate.js';
 
 const TOKEN_KEY = 'maflag-demo-session';
-const DB_KEY = 'maflag-demo-db-v4'; // גרסה חדשה של נתוני הדוגמה: 7 יחידות עם ציוד ייעודי
+const DB_KEY = 'maflag-demo-db-v5'; // גרסה חדשה של נתוני הדוגמה: תפקידים לחיילים
 const storage = (() => { try { localStorage.setItem('__t', '1'); localStorage.removeItem('__t'); return localStorage; } catch { return null; } })();
 const memory = {};
 const getItem = (k) => (storage ? storage.getItem(k) : memory[k] ?? null);
@@ -30,7 +30,7 @@ export function createDemoApi({ confirmBase }) {
 
   function notify(actor, soldierId, type, result) {
     const soldier = store.getSoldier(soldierId);
-    const confirmUrl = soldier.pending_token ? `${confirmBase}/c/${soldier.pending_token}` : null;
+    const confirmUrl = type !== 'return' && soldier.pending_token ? `${confirmBase}/c/${soldier.pending_token}` : null;
     const body = buildEquipmentMessage(soldier, { type, lines: result.lines }, soldier.equipment, confirmUrl);
     const message = store.logMessage(actor, {
       soldier_id: soldierId, transaction_id: result.transaction_id, phone: soldier.phone, body,

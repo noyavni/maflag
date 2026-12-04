@@ -45,6 +45,7 @@ CREATE TABLE IF NOT EXISTS soldiers (
   personal_number TEXT NOT NULL UNIQUE,
   id_number       TEXT NOT NULL UNIQUE,
   phone           TEXT NOT NULL,
+  role            TEXT NOT NULL DEFAULT '',  -- תפקיד ביחידה (מ"מ, צלף, מפעיל רחפן...)
   created_at      TEXT NOT NULL DEFAULT (strftime('%Y-%m-%d %H:%M:%f', 'now'))
 );
 
@@ -130,6 +131,8 @@ function migrate(db) {
   const cols = db.prepare('PRAGMA table_info(transactions)').all().map((c) => c.name);
   if (!cols.includes('confirm_token')) db.exec('ALTER TABLE transactions ADD COLUMN confirm_token TEXT');
   if (!cols.includes('confirmed_at')) db.exec('ALTER TABLE transactions ADD COLUMN confirmed_at TEXT');
+  const soldierCols = db.prepare('PRAGMA table_info(soldiers)').all().map((c) => c.name);
+  if (!soldierCols.includes('role')) db.exec("ALTER TABLE soldiers ADD COLUMN role TEXT NOT NULL DEFAULT ''");
   const itemCols = db.prepare('PRAGMA table_info(items)').all().map((c) => c.name);
   if (!itemCols.includes('platoon_id')) db.exec('ALTER TABLE items ADD COLUMN platoon_id INTEGER REFERENCES platoons(id)');
   db.exec('CREATE UNIQUE INDEX IF NOT EXISTS ux_transactions_token ON transactions(confirm_token) WHERE confirm_token IS NOT NULL');

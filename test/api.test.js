@@ -222,3 +222,51 @@ test('dedicated equipment belongs to one unit and only its soldiers can sign it'
   assert.equal(nowGeneral.status, 201);
   assert.ok((await admin('/audit')).data.some((a) => a.action === 'item_update'));
 });
+
+test('soldiers have a role: seeded, created, edited, journaled and searchable', async () => {
+  const unit = (await admin('/platoons')).data.find((p) => p.name === 'צלפים');
+  const page = (await admin(`/platoons/${unit.id}`)).data;
+  assert.equal(page.soldiers[0].role, 'מפקד צלפים');
+  assert.ok(page.soldiers.every((s) => s.role));
+
+  const created = await admin('/soldiers', { method: 'POST', body: {
+    platoon_id: unit.id, first_name: 'יואב', last_name: 'שגיא', personal_number: '7654321', id_number: '000000018', phone: '0529876543', role: 'צלף',
+  } });
+  assert.equal(created.status, 201);
+  assert.equal(created.data.role, 'צלף');
+  const edited = await admin(`/soldiers/${created.data.id}`, { method: 'PUT', body: { role: 'מכוון צלף' } });
+  assert.equal(edited.data.role, 'מכוון צלף');
+  const journal = (await admin(`/soldiers/${created.data.id}`)).data.journal;
+  assert.ok(journal.some((j) => j.action === 'soldier_update' && /תפקיד: צלף ← מכוון צלף/.test(j.details)));
+  assert.ok((await admin('/soldiers?q=' + encodeURIComponent('מכוון צלף'))).data.some((s) => s.id === created.data.id));
+  assert.equal((await admin('/soldiers', { method: 'POST', body: { ...created.data, personal_number: '7654322', id_number: '000000026', role: 'x'.repeat(41) } })).status, 400);
+
+  // החתמת ציוד ייעודי של היחידה על החייל
+  const rifle = page.equipment.find((i) => i.name === 'רובה צלפים');
+  const [serial] = (await admin(`/items/${rifle.id}/available-serials`)).data;
+  const signed = await admin(`/soldiers/${created.data.id}/sign`, { method: 'POST', body: { lines: [{ item_id: rifle.id, serial }] } });
+  assert.equal(signed.status, 201);
+  assert.ok(signed.data.soldier.equipment.some((e) => e.item_name === 'רובה צלפים' && e.serial === serial));
+});
+
+test('return sends an informational message without a confirmation link', async () => {
+  const soldier = (await admin('/soldiers/5')).data;
+  assert.equal(soldier.confirm_status, 'pending');
+  sent.length = 0;
+  const partial = await admin('/soldiers/5/return', { method: 'POST', body: { lines: [{ assignment_id: soldier.equipment[0].assignment_id, quantity: 1 }] } });
+  assert.equal(partial.status, 201);
+  assert.equal(sent.length, 1);
+  assert.match(sent[0].body, /זוכית כעת/);
+  assert.match(sent[0].body, /אין צורך באישור/);
+  assert.doesNotMatch(sent[0].body, /\/c\//);
+  assert.equal(partial.data.message.confirm_url, null);
+
+  // זיכוי כל הציוד
+  sent.length = 0;
+  const left = partial.data.soldier.equipment;
+  const all = await admin('/soldiers/5/return', { method: 'POST', body: { lines: left.map((e) => ({ assignment_id: e.assignment_id, quantity: e.quantity })) } });
+  assert.equal(all.data.soldier.equipment.length, 0);
+  assert.equal(all.data.soldier.confirm_status, 'none');
+  assert.match(sent[0].body, /אין ציוד החתום עליך כעת/);
+  assert.doesNotMatch(sent[0].body, /\/c\//);
+});

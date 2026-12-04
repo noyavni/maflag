@@ -37,7 +37,8 @@ export function createApp({ db, notifier, secureCookies = false, publicUrl = '' 
   async function notifySoldier(req, soldierId, type, result) {
     const actor = req.user;
     const soldier = store.getSoldier(soldierId);
-    const confirmUrl = soldier.pending_token ? `${baseUrl(req)}/c/${soldier.pending_token}` : null;
+    // בזיכוי נשלחת הודעה לידיעה בלבד, בלי קישור אישור
+    const confirmUrl = type !== 'return' && soldier.pending_token ? `${baseUrl(req)}/c/${soldier.pending_token}` : null;
     const body = buildEquipmentMessage(soldier, { type, lines: result.lines }, soldier.equipment, confirmUrl);
     let outcome;
     try {
