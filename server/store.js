@@ -39,7 +39,8 @@ export function createStore(db) {
 
   function itemStock(itemId) {
     return q(`
-      SELECT i.id, i.name, i.category, i.serialized,
+      SELECT i.id, i.name, i.category, i.serialized, i.platoon_id,
+             (SELECT name FROM platoons p WHERE p.id = i.platoon_id) AS platoon_name,
              CASE WHEN i.serialized = 1 THEN (SELECT COUNT(*) FROM item_units u WHERE u.item_id = i.id)
                   ELSE i.total_qty END AS total,
              COALESCE((SELECT SUM(a.quantity) FROM assignments a WHERE a.item_id = i.id), 0) AS assigned
@@ -87,7 +88,8 @@ export function createStore(db) {
                   JOIN soldiers s ON s.id = a.soldier_id WHERE s.platoon_id = p.id) AS items_signed,
                (SELECT COUNT(DISTINCT t.soldier_id) FROM transactions t JOIN soldiers s ON s.id = t.soldier_id
                   WHERE s.platoon_id = p.id AND t.type = 'sign' AND t.confirmed_at IS NULL
-                  AND EXISTS (SELECT 1 FROM assignments a WHERE a.soldier_id = s.id)) AS pending_confirmations
+                  AND EXISTS (SELECT 1 FROM assignments a WHERE a.soldier_id = s.id)) AS pending_confirmations,
+               (SELECT COUNT(*) FROM items i WHERE i.platoon_id = p.id) AS dedicated_items
         FROM platoons p ORDER BY p.id`).all();
     },
 
@@ -97,7 +99,9 @@ export function createStore(db) {
         SELECT ${SOLDIER_COLS}, ${CONFIRM_COLS},
                COALESCE((SELECT SUM(a.quantity) FROM assignments a WHERE a.soldier_id = s.id), 0) AS items_signed
         FROM soldiers s WHERE s.platoon_id = ? ORDER BY s.last_name, s.first_name`).all(id);
-      return { ...platoon, soldiers };
+      const equipment = q('SELECT id FROM items WHERE platoon_id = ? ORDER BY category, name').all(id)
+        .map((r) => withAvailable(itemStock(r.id)));
+      return { ...platoon, soldiers, equipment };
     },
 
     // ---------- חיילים ----------
@@ -254,15 +258,30 @@ export function createStore(db) {
       const name = String(input.name ?? '').trim();
       const category = String(input.category ?? '').trim() || 'כללי';
       const serialized = !!input.serialized;
+      const platoonId = input.platoon_id ? Number(input.platoon_id) : null;
+      const platoon = platoonId ? requirePlatoon(platoonId) : null;
       if (!name) throw new ValidationError('חסר שם פריט');
       if (q('SELECT 1 FROM items WHERE name = ?').get(name)) throw new ValidationError('פריט בשם זה כבר קיים', 409);
       return tx(db, () => {
-        const id = Number(q('INSERT INTO items (name, category, serialized, total_qty) VALUES (?, ?, ?, 0)')
-          .run(name, category, serialized ? 1 : 0).lastInsertRowid);
-        audit(actor, 'item_create', { item_id: id, details: `נוסף פריט למלאי: ${name} (${category}${serialized ? ', לפי מספר סידורי' : ''})` });
+        const id = Number(q('INSERT INTO items (name, category, serialized, total_qty, platoon_id) VALUES (?, ?, ?, 0, ?)')
+          .run(name, category, serialized ? 1 : 0, platoonId).lastInsertRowid);
+        audit(actor, 'item_create', { item_id: id,
+          details: `נוסף פריט למלאי: ${name} (${category}${serialized ? ', לפי מספר סידורי' : ''})${platoon ? ` – ציוד ייעודי של ${platoon.name}` : ''}` });
         if (serialized ? normalizeSerials(input.serials).length : Number(input.quantity)) store._addStock(actor, id, input);
         return requireItem(id);
       });
+    },
+
+    /** שיוך פריט ליחידה (ציוד ייעודי) או החזרתו לציוד הכללי (platoon_id ריק). */
+    setItemPlatoon(actor, id, platoonId) {
+      const item = requireItem(id);
+      const newId = platoonId ? Number(platoonId) : null;
+      const platoon = newId ? requirePlatoon(newId) : null;
+      if ((item.platoon_id ?? null) === newId) return item;
+      q('UPDATE items SET platoon_id = ? WHERE id = ?').run(newId, id);
+      audit(actor, 'item_update', { item_id: id,
+        details: `${item.name}: שיוך ${item.platoon_name ? `ייעודי ל${item.platoon_name}` : 'כללי'} ← ${platoon ? `ייעודי ל${platoon.name}` : 'כללי'}` });
+      return requireItem(id);
     },
 
     /** הוספה / הורדה של מלאי. פריט כמותי: { delta } ; פריט סריאלי: { add_serials, remove_serials } */
@@ -331,6 +350,8 @@ export function createStore(db) {
 
         for (const raw of lines) {
           const item = requireItem(Number(raw.item_id));
+          if (item.platoon_id && item.platoon_id !== soldier.platoon_id)
+            throw new ValidationError(`${item.name} הוא ציוד ייעודי של ${item.platoon_name} ולא ניתן להחתים עליו חייל מ${soldier.platoon_name}`, 409);
           if (item.serialized) {
             const serial = String(raw.serial ?? '').trim();
             if (!serial) throw new ValidationError(`יש לבחור מספר סידורי עבור ${item.name}`);

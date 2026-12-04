@@ -55,7 +55,9 @@ CREATE TABLE IF NOT EXISTS items (
   name        TEXT NOT NULL UNIQUE,
   category    TEXT NOT NULL DEFAULT 'כללי',
   serialized  INTEGER NOT NULL DEFAULT 0,
-  total_qty   INTEGER NOT NULL DEFAULT 0 CHECK (total_qty >= 0)
+  total_qty   INTEGER NOT NULL DEFAULT 0 CHECK (total_qty >= 0),
+  -- ציוד ייעודי: שייך ליחידה אחת ורק חייליה יכולים לחתום עליו. NULL = ציוד כללי של הפלוגה.
+  platoon_id  INTEGER REFERENCES platoons(id)
 );
 
 CREATE TABLE IF NOT EXISTS item_units (
@@ -128,6 +130,8 @@ function migrate(db) {
   const cols = db.prepare('PRAGMA table_info(transactions)').all().map((c) => c.name);
   if (!cols.includes('confirm_token')) db.exec('ALTER TABLE transactions ADD COLUMN confirm_token TEXT');
   if (!cols.includes('confirmed_at')) db.exec('ALTER TABLE transactions ADD COLUMN confirmed_at TEXT');
+  const itemCols = db.prepare('PRAGMA table_info(items)').all().map((c) => c.name);
+  if (!itemCols.includes('platoon_id')) db.exec('ALTER TABLE items ADD COLUMN platoon_id INTEGER REFERENCES platoons(id)');
   db.exec('CREATE UNIQUE INDEX IF NOT EXISTS ux_transactions_token ON transactions(confirm_token) WHERE confirm_token IS NOT NULL');
 }
 

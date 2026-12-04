@@ -132,6 +132,7 @@ export function createApp({ db, notifier, secureCookies = false, publicUrl = '' 
   api.post('/items', (req, res) => res.status(201).json(store.createItem(req.user, req.body)));
   api.get('/items/:id', (req, res) => res.json(store.getItem(id(req))));
   api.get('/items/:id/available-serials', (req, res) => res.json(store.availableSerials(id(req))));
+  api.put('/items/:id', adminOnly, (req, res) => res.json(store.setItemPlatoon(req.user, id(req), req.body.platoon_id)));
   api.post('/items/:id/stock', (req, res) => res.json(store.adjustStock(req.user, id(req), req.body)));
 
   api.get('/transactions', (req, res) => res.json(store.listTransactions(Math.min(Number(req.query.limit) || 100, 500))));

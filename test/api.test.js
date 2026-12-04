@@ -189,3 +189,36 @@ test('soldier confirms equipment via the link in the message; star status follow
   await operator('/soldiers/5/sign', { method: 'POST', body: { lines: [{ item_id: canteen.id, quantity: 1 }] } });
   assert.equal((await operator('/soldiers/5')).data.confirm_status, 'pending');
 });
+
+test('dedicated equipment belongs to one unit and only its soldiers can sign it', async () => {
+  const { data: units } = await admin('/platoons');
+  const drones = units.find((p) => p.name === 'רחפנים');
+  const snipers = units.find((p) => p.name === 'צלפים');
+  assert.ok(drones.dedicated_items >= 1);
+
+  const page = (await operator(`/platoons/${drones.id}`)).data;
+  assert.ok(page.equipment.some((i) => i.name === 'רחפן'));
+  assert.ok(page.equipment.every((i) => i.platoon_id === drones.id));
+
+  const battery = page.equipment.find((i) => i.name === 'סוללת רחפן');
+  const droneSoldier = page.soldiers[0];
+  const sniperSoldier = (await operator(`/platoons/${snipers.id}`)).data.soldiers[0];
+
+  const wrong = await operator(`/soldiers/${sniperSoldier.id}/sign`, { method: 'POST', body: { lines: [{ item_id: battery.id, quantity: 1 }] } });
+  assert.equal(wrong.status, 409);
+  assert.match(wrong.data.error, /ציוד ייעודי של רחפנים/);
+  const ok = await operator(`/soldiers/${droneSoldier.id}/sign`, { method: 'POST', body: { lines: [{ item_id: battery.id, quantity: 2 }] } });
+  assert.equal(ok.status, 201);
+
+  // הוספת ציוד ייעודי חדש מתוך היחידה
+  const created = await operator('/items', { method: 'POST', body: { name: 'מצלמה תרמית לרחפן', category: 'רחפנים', quantity: 3, platoon_id: drones.id } });
+  assert.equal(created.status, 201);
+  assert.ok((await operator(`/platoons/${drones.id}`)).data.equipment.some((i) => i.name === 'מצלמה תרמית לרחפן'));
+
+  // רק המנהל משנה שיוך; פריט כללי פתוח לכולם
+  assert.equal((await operator(`/items/${battery.id}`, { method: 'PUT', body: { platoon_id: null } })).status, 403);
+  assert.equal((await admin(`/items/${battery.id}`, { method: 'PUT', body: { platoon_id: null } })).status, 200);
+  const nowGeneral = await operator(`/soldiers/${sniperSoldier.id}/sign`, { method: 'POST', body: { lines: [{ item_id: battery.id, quantity: 1 }] } });
+  assert.equal(nowGeneral.status, 201);
+  assert.ok((await admin('/audit')).data.some((a) => a.action === 'item_update'));
+});

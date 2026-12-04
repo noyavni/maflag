@@ -99,7 +99,7 @@ const TYPE_LABEL = { sign: 'חתימה', return: 'זיכוי', stock: 'מלאי'
 const ACTION_LABEL = {
   sign: ['חתימה', 'sign'], return: ['זיכוי', 'return'], stock: ['עדכון מלאי', 'stock'],
   soldier_create: ['הוספת חייל', ''], soldier_update: ['עדכון פרטים', ''], soldier_delete: ['מחיקת חייל', 'low'],
-  item_create: ['פריט חדש', 'stock'], message: ['הודעה', ''], login: ['כניסה', ''],
+  item_create: ['פריט חדש', 'stock'], item_update: ['שיוך פריט', 'stock'], message: ['הודעה', ''], login: ['כניסה', ''],
   confirm: ['אישור החייל', 'confirm'],
   user_create: ['הגדרת משתמש', ''], user_update: ['עדכון משתמש', ''], password_change: ['שינוי סיסמה', ''],
 };
@@ -190,6 +190,7 @@ async function renderHome() {
           ${raw(platoonArt(p.name))}
           <div class="unit-name">${p.name}</div>
           <div class="meta">${p.soldier_count} חיילים · ${p.items_signed} פריטים בחתימה</div>
+          ${p.dedicated_items ? html`<div class="meta">${p.dedicated_items} סוגי ציוד ייעודי</div>` : ''}
           ${p.pending_confirmations ? html`<div class="meta">⏳ ${p.pending_confirmations} ממתינים לאישור</div>` : ''}
         </a>`)}
     </div>
@@ -249,6 +250,29 @@ async function renderPlatoon(platoonId) {
       </table>` : raw('<div class="empty">אין חיילים במחלקה</div>')}
     </div>
     <div class="panel" style="margin-top:16px">
+      <h2>ציוד ייעודי של ${p.name}</h2>
+      <p class="sub" style="margin-bottom:12px">ציוד ששייך ל${p.name} בלבד: רק חיילי היחידה יכולים לחתום עליו.</p>
+      ${p.equipment.length ? html`
+      <table id="unit-equipment">
+        <thead><tr><th>פריט</th><th>קטגוריה</th><th>ניהול</th><th class="num">סה"כ</th><th class="num">בחתימה</th><th class="num">זמין</th></tr></thead>
+        <tbody>
+        ${p.equipment.map((i) => html`
+          <tr class="clickable" data-href="#/item/${i.id}">
+            <td>${i.name}</td><td>${i.category}</td><td>${i.serialized ? 'לפי מספר סידורי' : 'כמותי'}</td>
+            <td class="num">${i.total}</td><td class="num">${i.assigned}</td>
+            <td class="num">${i.total && i.available / i.total < 0.15 ? html`<span class="badge low">${i.available}</span>` : i.available}</td>
+          </tr>`)}
+        </tbody>
+      </table>` : raw('<div class="empty">עדיין אין ציוד ייעודי ליחידה</div>')}
+      <details style="margin-top:14px" ${p.equipment.length ? '' : raw('open')}>
+        <summary class="btn secondary" style="display:inline-block">הוספת ציוד ייעודי</summary>
+        <form id="add-unit-item" class="stack" style="margin-top:12px">
+          ${newItemFields([...new Set(p.equipment.map((i) => i.category))], '', p.name)}
+          <div class="actions"><button type="submit">הוסף ל${p.name}</button></div>
+        </form>
+      </details>
+    </div>
+    <div class="panel" style="margin-top:16px">
       <h2>הוספת חייל ל${p.name}</h2>
       <form id="add-soldier" class="stack">
         ${raw(soldierFields())}
@@ -263,6 +287,7 @@ async function renderPlatoon(platoonId) {
       if (cell) cell.innerHTML = confirmMark(x);
     }
   });
+  bindNewItemForm(document.getElementById('add-unit-item'), { platoon_id: Number(platoonId) }, () => renderPlatoon(platoonId));
   document.getElementById('add-soldier').addEventListener('submit', async (e) => {
     e.preventDefault();
     try {
@@ -398,6 +423,8 @@ async function renderSoldier(soldierId) {
   });
 
   // --- חיפוש פריט בהקלדה ---
+  // חייל יכול לחתום על ציוד כללי ועל הציוד הייעודי של היחידה שלו
+  const signable = items.filter((i) => !i.platoon_id || i.platoon_id === s.platoon_id);
   const serialCache = {};
   const serialsOf = (id) => (serialCache[id] ??= api(`/items/${id}/available-serials`));
   const search = document.getElementById('item-search');
@@ -410,13 +437,14 @@ async function renderSoldier(soldierId) {
     const seq = ++searchSeq;
     const q = normalize(search.value);
     const inCart = new Set(cart.filter((c) => c.serial).map((c) => c.serial));
-    options = items
-      .filter((i) => !q || q.split(' ').every((w) => normalize(`${i.name} ${i.category}`).includes(w)))
-      .sort((a, b) => (b.available > 0) - (a.available > 0) || normalize(b.name).startsWith(q) - normalize(a.name).startsWith(q))
+    options = signable
+      .filter((i) => !q || q.split(' ').every((w) => normalize(`${i.name} ${i.category} ${i.platoon_name ?? ''}`).includes(w)))
+      .sort((a, b) => (b.available > 0) - (a.available > 0) || !!b.platoon_id - !!a.platoon_id
+        || normalize(b.name).startsWith(q) - normalize(a.name).startsWith(q))
       .map((i) => ({ item: i }));
     // חיפוש לפי מספר סידורי (מ-2 תווים)
     if (q.length >= 2) {
-      const serialized = items.filter((i) => i.serialized && i.available > 0);
+      const serialized = signable.filter((i) => i.serialized && i.available > 0);
       const lists = await Promise.all(serialized.map((i) => serialsOf(i.id)));
       if (seq !== searchSeq || document.activeElement !== search) return; // בוטל בינתיים
       serialized.forEach((i, k) => lists[k]
@@ -432,7 +460,7 @@ async function renderSoldier(soldierId) {
   function drawList() {
     list.innerHTML = options.length ? options.map((o, k) => html`
       <li role="option" id="opt-${k}" data-k="${k}" aria-selected="${k === active}" aria-disabled="${o.item.available <= 0}">
-        <span class="opt-name">${o.item.name}${o.serial ? html` · צ' <bdi class="mono">${o.serial}</bdi>` : ''}</span>
+        <span class="opt-name">${o.item.platoon_id ? html`<span class="badge dedicated">ייעודי</span> ` : ''}${o.item.name}${o.serial ? html` · צ' <bdi class="mono">${o.serial}</bdi>` : ''}</span>
         <span class="opt-meta">${o.item.category} · ${o.item.available > 0 ? `זמין: ${o.item.available}` : 'אזל מהמלאי'}</span>
       </li>`).join('') : '<li class="combo-empty">לא נמצא פריט מתאים</li>';
     list.hidden = false;
@@ -618,25 +646,60 @@ function showMessageResult(title, message) {
     </div>`);
 }
 
+// ---------- טופס פריט חדש (משותף לעמוד המלאי ולעמוד היחידה) ----------
+function newItemFields(categories, platoonSelect = '', defaultCategory = 'כללי') {
+  return html`
+    <div class="row">
+      <label style="flex:2">שם הפריט<input name="name" required></label>
+      <label>קטגוריה<input name="category" list="cats" placeholder="${defaultCategory}"></label>
+      <label>אופן ניהול<select name="serialized"><option value="">כמותי</option><option value="1">לפי מספר סידורי</option></select></label>
+      ${raw(platoonSelect)}
+    </div>
+    <datalist id="cats">${categories.map((c) => html`<option value="${c}">`)}</datalist>
+    <label data-new="qty">כמות התחלתית<input name="quantity" type="number" min="0" value="0"></label>
+    <label data-new="serials" hidden>מספרים סידוריים (מופרדים בפסיק, רווח או שורה חדשה)<textarea name="serials" rows="3"></textarea></label>`;
+}
+
+function bindNewItemForm(form, fixed, done) {
+  form.serialized.addEventListener('change', () => {
+    form.querySelector('[data-new=qty]').hidden = !!form.serialized.value;
+    form.querySelector('[data-new=serials]').hidden = !form.serialized.value;
+  });
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const d = formData(form);
+    try {
+      await api('/items', { method: 'POST', body: {
+        name: d.name, category: d.category || form.category.placeholder, serialized: !!d.serialized, quantity: Number(d.quantity) || 0, serials: d.serials,
+        platoon_id: Number(d.platoon_id) || null, ...fixed,
+      } });
+      toast(`הפריט ${d.name} נוסף`);
+      done();
+    } catch (err) { toast(err.message, true); }
+  });
+}
+
+const assignLabel = (i) => (i.platoon_name ? html`<span class="badge dedicated">ייעודי · ${i.platoon_name}</span>` : html`<span class="badge">כללי</span>`);
+
 // ---------- מלאי ----------
 async function renderInventory() {
-  const items = await api('/items');
+  const [items, platoons] = await Promise.all([api('/items'), api('/platoons')]);
   view.innerHTML = html`
     <h1>מלאי המחסן</h1>
     <p class="sub">המלאי הזמין מתעדכן אוטומטית בכל חתימה וזיכוי.</p>
     <div class="panel">
       <div class="actions" style="margin-bottom:12px">
         <label style="flex:1 1 320px">חיפוש פריט
-          <input id="inv-search" type="search" placeholder="הקלידו שם פריט או קטגוריה" autocomplete="off">
+          <input id="inv-search" type="search" placeholder="הקלידו שם פריט, קטגוריה או יחידה" autocomplete="off">
         </label>
         <span class="sub" id="inv-count" style="margin:0;align-self:end"></span>
       </div>
       <table id="inv-table">
-        <thead><tr><th>פריט</th><th>קטגוריה</th><th>ניהול</th><th class="num">סה"כ</th><th class="num">בחתימה</th><th class="num">זמין</th></tr></thead>
+        <thead><tr><th>פריט</th><th>קטגוריה</th><th>שיוך</th><th>ניהול</th><th class="num">סה"כ</th><th class="num">בחתימה</th><th class="num">זמין</th></tr></thead>
         <tbody>
         ${items.map((i) => html`
-          <tr class="clickable" data-href="#/item/${i.id}" data-text="${normalize(`${i.name} ${i.category}`)}">
-            <td>${i.name}</td><td>${i.category}</td><td>${i.serialized ? 'לפי מספר סידורי' : 'כמותי'}</td>
+          <tr class="clickable" data-href="#/item/${i.id}" data-text="${normalize(`${i.name} ${i.category} ${i.platoon_name ?? 'כללי'}`)}">
+            <td>${i.name}</td><td>${i.category}</td><td>${assignLabel(i)}</td><td>${i.serialized ? 'לפי מספר סידורי' : 'כמותי'}</td>
             <td class="num">${i.total}</td><td class="num">${i.assigned}</td>
             <td class="num">${i.total && i.available / i.total < 0.15 ? html`<span class="badge low">${i.available}</span>` : i.available}</td>
           </tr>`)}
@@ -646,14 +709,9 @@ async function renderInventory() {
     <div class="panel" style="margin-top:16px">
       <h2>הוספת פריט חדש</h2>
       <form id="add-item" class="stack">
-        <div class="row">
-          <label style="flex:2">שם הפריט<input name="name" required></label>
-          <label>קטגוריה<input name="category" list="cats" placeholder="כללי"></label>
-          <label>אופן ניהול<select name="serialized"><option value="">כמותי</option><option value="1">לפי מספר סידורי</option></select></label>
-        </div>
-        <datalist id="cats">${[...new Set(items.map((i) => i.category))].map((c) => html`<option value="${c}">`)}</datalist>
-        <label id="new-qty">כמות התחלתית<input name="quantity" type="number" min="0" value="0"></label>
-        <label id="new-serials" hidden>מספרים סידוריים (מופרדים בפסיק, רווח או שורה חדשה)<textarea name="serials" rows="3"></textarea></label>
+        ${newItemFields([...new Set(items.map((i) => i.category))], html`<label>שיוך<select name="platoon_id">
+          <option value="">ציוד כללי (כל היחידות)</option>
+          ${platoons.map((p) => html`<option value="${p.id}">ייעודי ל${p.name}</option>`)}</select></label>`)}
         <div class="actions"><button type="submit">הוסף פריט</button></div>
       </form>
     </div>`;
@@ -671,28 +729,24 @@ async function renderInventory() {
   };
   invSearch.addEventListener('input', filterInventory);
   filterInventory();
-  const form = document.getElementById('add-item');
-  form.serialized.addEventListener('change', () => {
-    document.getElementById('new-qty').hidden = !!form.serialized.value;
-    document.getElementById('new-serials').hidden = !form.serialized.value;
-  });
-  form.addEventListener('submit', async (e) => {
-    e.preventDefault();
-    const d = formData(form);
-    try {
-      await api('/items', { method: 'POST', body: { name: d.name, category: d.category, serialized: !!d.serialized, quantity: Number(d.quantity) || 0, serials: d.serials } });
-      toast(`הפריט ${d.name} נוסף`);
-      renderInventory();
-    } catch (err) { toast(err.message, true); }
-  });
+  bindNewItemForm(document.getElementById('add-item'), {}, renderInventory);
 }
 
 async function renderItem(itemId) {
-  const item = await api('/items/' + itemId);
+  const [item, platoons] = await Promise.all([api('/items/' + itemId), api('/platoons')]);
   view.innerHTML = html`
     <div class="crumbs"><a href="#/inventory">מלאי</a> / ${item.name}</div>
     <h1>${item.name}</h1>
-    <p class="sub">${item.category} · ${item.serialized ? 'מנוהל לפי מספר סידורי' : 'פריט כמותי'}</p>
+    <p class="sub">${item.category} · ${item.serialized ? 'מנוהל לפי מספר סידורי' : 'פריט כמותי'} · ${assignLabel(item)}</p>
+    ${currentUser.role === 'admin' ? html`
+    <form id="assign" class="actions" style="margin-bottom:16px">
+      <label style="flex:0 1 300px">שיוך הפריט
+        <select name="platoon_id">
+          <option value="">ציוד כללי – כל היחידות יכולות לחתום</option>
+          ${platoons.map((p) => html`<option value="${p.id}" ${p.id === item.platoon_id ? 'selected' : ''}>ייעודי ל${p.name} בלבד</option>`)}
+        </select></label>
+      <button type="submit" class="secondary" style="align-self:end">שמירת שיוך</button>
+    </form>` : ''}
     <div class="stats">
       <div class="stat"><div class="v">${item.total}</div><div class="l">סה"כ במלאי</div></div>
       <div class="stat"><div class="v">${item.assigned}</div><div class="l">בחתימה</div></div>
@@ -726,6 +780,14 @@ async function renderItem(itemId) {
       <div class="mono" style="line-height:1.9">${item.units.filter((u) => !u.soldier_id).map((u) => u.serial).join(' · ') || '—'}</div>
     </div>` : ''}`;
   bindRowLinks();
+  document.getElementById('assign')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    try {
+      await api('/items/' + itemId, { method: 'PUT', body: { platoon_id: Number(e.target.platoon_id.value) || null } });
+      toast('השיוך עודכן');
+      renderItem(itemId);
+    } catch (err) { toast(err.message, true); }
+  });
   document.getElementById('stock').addEventListener('submit', async (e) => {
     e.preventDefault();
     const d = formData(e.target);

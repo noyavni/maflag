@@ -6,7 +6,7 @@ import { createAuth } from '../server/auth.js';
 import { ValidationError } from '../server/validate.js';
 
 const TOKEN_KEY = 'maflag-demo-session';
-const DB_KEY = 'maflag-demo-db-v3'; // גרסה חדשה של נתוני הדוגמה: 7 יחידות
+const DB_KEY = 'maflag-demo-db-v4'; // גרסה חדשה של נתוני הדוגמה: 7 יחידות עם ציוד ייעודי
 const storage = (() => { try { localStorage.setItem('__t', '1'); localStorage.removeItem('__t'); return localStorage; } catch { return null; } })();
 const memory = {};
 const getItem = (k) => (storage ? storage.getItem(k) : memory[k] ?? null);
@@ -79,6 +79,7 @@ export function createDemoApi({ confirmBase }) {
   add('POST', '/items', (ctx, b) => [201, store.createItem(ctx.user, b)]);
   add('GET', '/items/:id', (ctx, b, id) => store.getItem(id));
   add('GET', '/items/:id/available-serials', (ctx, b, id) => store.availableSerials(id));
+  add('PUT', '/items/:id', (ctx, b, id) => store.setItemPlatoon(ctx.user, id, b.platoon_id), { admin: true });
   add('POST', '/items/:id/stock', (ctx, b, id) => store.adjustStock(ctx.user, id, b));
   add('GET', '/transactions', (ctx, b, _, qs) => store.listTransactions(Math.min(Number(qs.get('limit')) || 100, 500)));
   add('GET', '/messages', (ctx, b, _, qs) => store.listMessages(Math.min(Number(qs.get('limit')) || 100, 500)));

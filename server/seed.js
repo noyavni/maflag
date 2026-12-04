@@ -18,17 +18,11 @@ export const PLATOON_NAMES = ['חפ"ק', 'מפל"ג', 'רחפנים', 'האמר�
 
 /** פריטי מלאי התחלתיים. פריט עם serial_prefix מנוהל לפי מספרי צ'. */
 const ITEMS = [
+  // ציוד כללי של הפלוגה – כל חייל יכול לחתום עליו
   { name: 'רובה M4', category: 'נשק', serial_prefix: '87', count: 80 },
   { name: 'כוונת M5', category: 'אופטיקה', serial_prefix: 'M5', count: 45 },
   { name: 'משקפת ראיית לילה', category: 'אופטיקה', serial_prefix: 'NV', count: 20 },
   { name: 'מכשיר קשר אישי', category: 'קשר', serial_prefix: 'RD', count: 25 },
-  { name: 'רחפן', category: 'רחפנים', serial_prefix: 'DR', count: 12 },
-  { name: 'סוללת רחפן', category: 'רחפנים', quantity: 48 },
-  { name: 'רכב האמר', category: 'רכב', serial_prefix: 'HM', count: 6 },
-  { name: 'מרגמה 60 מ"מ', category: 'מרגמות', serial_prefix: 'MR', count: 6 },
-  { name: 'משגר גיל', category: 'נ"ט', serial_prefix: 'GL', count: 4 },
-  { name: 'רובה צלפים', category: 'נשק', serial_prefix: 'SN', count: 10 },
-  { name: 'כוונת צלפים', category: 'אופטיקה', serial_prefix: 'SC', count: 10 },
   { name: 'קסדה', category: 'מיגון', quantity: 90 },
   { name: 'וסט קרמי', category: 'מיגון', quantity: 85 },
   { name: 'אפוד לחימה', category: 'ציוד אישי', quantity: 90 },
@@ -39,6 +33,31 @@ const ITEMS = [
   { name: 'פנס ראש', category: 'ציוד אישי', quantity: 70 },
   { name: 'ברך (כיסוי ראש)', category: 'ציוד אישי', quantity: 120 },
   { name: 'אלונקה', category: 'רפואה', quantity: 10 },
+
+  // ציוד ייעודי – שייך ליחידה אחת
+  { unit: 'חפ"ק', name: 'מכשיר קשר רכבי', category: 'קשר', serial_prefix: 'VR', count: 4 },
+  { unit: 'חפ"ק', name: 'מחשב שליטה חפ"ק', category: 'שליטה', serial_prefix: 'CP', count: 3 },
+  { unit: 'חפ"ק', name: 'אנטנת שדה', category: 'קשר', quantity: 6 },
+  { unit: 'מפל"ג', name: 'אוהל פיקוד', category: 'מחנאות', quantity: 3 },
+  { unit: 'מפל"ג', name: 'גנרטור', category: 'חשמל', serial_prefix: 'GN', count: 2 },
+  { unit: 'מפל"ג', name: 'משקפת שדה', category: 'אופטיקה', quantity: 8 },
+  { unit: 'רחפנים', name: 'רחפן', category: 'רחפנים', serial_prefix: 'DR', count: 12 },
+  { unit: 'רחפנים', name: 'שלט רחפן', category: 'רחפנים', serial_prefix: 'RC', count: 12 },
+  { unit: 'רחפנים', name: 'סוללת רחפן', category: 'רחפנים', quantity: 48 },
+  { unit: 'רחפנים', name: 'מטען סוללות', category: 'רחפנים', quantity: 8 },
+  { unit: 'האמרים', name: 'רכב האמר', category: 'רכב', serial_prefix: 'HM', count: 6 },
+  { unit: 'האמרים', name: 'מקלע MAG', category: 'נשק', serial_prefix: 'MG', count: 6 },
+  { unit: 'האמרים', name: 'ערכת חילוץ לרכב', category: 'רכב', quantity: 6 },
+  { unit: 'מרגמות', name: 'מרגמה 60 מ"מ', category: 'מרגמות', serial_prefix: 'MR', count: 6 },
+  { unit: 'מרגמות', name: 'כוונת מרגמה', category: 'אופטיקה', serial_prefix: 'MS', count: 6 },
+  { unit: 'מרגמות', name: 'לוח בסיס למרגמה', category: 'מרגמות', quantity: 6 },
+  { unit: 'גיל', name: 'משגר גיל', category: 'נ"ט', serial_prefix: 'GL', count: 4 },
+  { unit: 'גיל', name: 'יחידת כינון גיל', category: 'נ"ט', serial_prefix: 'GC', count: 4 },
+  { unit: 'גיל', name: 'חצובת משגר', category: 'נ"ט', quantity: 4 },
+  { unit: 'צלפים', name: 'רובה צלפים', category: 'נשק', serial_prefix: 'SN', count: 10 },
+  { unit: 'צלפים', name: 'כוונת צלפים', category: 'אופטיקה', serial_prefix: 'SC', count: 10 },
+  { unit: 'צלפים', name: 'מד טווח לייזר', category: 'אופטיקה', serial_prefix: 'LR', count: 5 },
+  { unit: 'צלפים', name: 'חליפת הסוואה', category: 'ציוד אישי', quantity: 10 },
 ];
 
 /** מחולל מספרים פסאודו-אקראי עם זרע קבוע, כדי שהנתונים יהיו זהים בכל הרצה. */
@@ -81,11 +100,12 @@ export function seedDatabase(db, { platoons = PLATOON_NAMES, soldiersPerPlatoon 
       }
     }
 
-    const insItem = db.prepare('INSERT INTO items (name, category, serialized, total_qty) VALUES (?, ?, ?, ?)');
+    const insItem = db.prepare('INSERT INTO items (name, category, serialized, total_qty, platoon_id) VALUES (?, ?, ?, ?, ?)');
+    const unitId = (name) => (name ? platoons.indexOf(name) + 1 || null : null);
     const insUnit = db.prepare('INSERT INTO item_units (item_id, serial) VALUES (?, ?)');
     for (const it of ITEMS) {
       const serialized = !!it.serial_prefix;
-      const itemId = Number(insItem.run(it.name, it.category, serialized ? 1 : 0, serialized ? 0 : it.quantity).lastInsertRowid);
+      const itemId = Number(insItem.run(it.name, it.category, serialized ? 1 : 0, serialized ? 0 : it.quantity, unitId(it.unit)).lastInsertRowid);
       if (serialized) {
         const used = new Set();
         while (used.size < it.count) used.add(it.serial_prefix + digits(5));
