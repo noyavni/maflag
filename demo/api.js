@@ -6,7 +6,7 @@ import { createAuth } from '../server/auth.js';
 import { ValidationError } from '../server/validate.js';
 
 const TOKEN_KEY = 'maflag-demo-session';
-const DB_KEY = 'maflag-demo-db-v2'; // גרסה חדשה של נתוני הדוגמה: 9 מחלקות ויחידות
+const DB_KEY = 'maflag-demo-db-v3'; // גרסה חדשה של נתוני הדוגמה: 7 יחידות
 const storage = (() => { try { localStorage.setItem('__t', '1'); localStorage.removeItem('__t'); return localStorage; } catch { return null; } })();
 const memory = {};
 const getItem = (k) => (storage ? storage.getItem(k) : memory[k] ?? null);

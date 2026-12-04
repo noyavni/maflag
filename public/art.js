@@ -3,6 +3,25 @@ const S = 'fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="ro
 const T = 'fill="var(--art-fill)"'; // מילוי בהיר
 
 const ART = {
+  // חפ"ק: מכשיר קשר שדה עם אנטנה וגלי שידור
+  'חפ"ק': `
+    <path ${S} stroke-width="2.5" opacity=".55" d="M84 14 Q92 22 84 30 M90 8 Q104 22 90 36"/>
+    <path ${S} d="M72 36 L80 10"/>
+    <rect ${T} ${S} x="30" y="34" width="52" height="32" rx="4"/>
+    <rect fill="currentColor" x="37" y="41" width="20" height="10" rx="1.5"/>
+    <circle ${S} stroke-width="2.5" cx="70" cy="46" r="5"/>
+    <path ${S} stroke-width="2.5" d="M38 58 H50 M54 58 H58 M62 58 H74"/>
+    <path ${S} stroke-width="2" opacity=".45" d="M10 70 H110"/>`,
+
+  // מפל"ג: אוהל פיקוד עם דגל
+  'מפל"ג': `
+    <path ${S} d="M86 66 V10"/>
+    <path fill="currentColor" d="M86 11 L106 17 L86 23 Z"/>
+    <path ${T} ${S} d="M14 66 L44 24 L74 66 Z"/>
+    <path ${S} d="M44 24 V66 M44 66 L34 66 L44 44 L54 66"/>
+    <path ${S} stroke-width="2" d="M44 24 L38 18 M44 24 L50 18"/>
+    <path ${S} stroke-width="2" opacity=".45" d="M6 70 H114"/>`,
+
   // רחפן (מבט מלמעלה): גוף, ארבע זרועות ומדחפים
   'רחפנים': `
     <path ${S} d="M48 36 L30 22 M72 36 L90 22 M48 50 L30 64 M72 50 L90 64"/>
@@ -64,6 +83,7 @@ const escAttr = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)
 /** מחזיר SVG שמתאים לשם המחלקה / היחידה. */
 export function platoonArt(name, className = 'unit-art') {
   const m = String(name).match(/^מחלקה\s*(\d+)$/);
-  const body = m ? helmet(m[1]) : ART[String(name).trim()] ?? shield;
+  const key = String(name).trim().replace(/[״”]/g, '"');
+  const body = m ? helmet(m[1]) : ART[key] ?? shield;
   return `<svg class="${className}" viewBox="0 0 120 80" role="img" aria-label="${escAttr(name)}">${body}</svg>`;
 }

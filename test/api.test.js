@@ -42,10 +42,10 @@ test('validation helpers', () => {
   assert.equal(normalizePhone('03-1234567'), null);
 });
 
-test('seed: 9 platoons and units with 10 soldiers each', async () => {
+test('seed: 7 units with 10 soldiers each', async () => {
   await admin('/auth/setup', { method: 'POST', body: { username: 'admin', display_name: 'מנהל המחסן', password: 'admin-pass-1' } });
   const { data } = await admin('/platoons');
-  assert.deepEqual(data.map((p) => p.name), ['מחלקה 1', 'מחלקה 2', 'מחלקה 3', 'מחלקה 4', 'רחפנים', 'האמרים', 'מרגמות', 'גיל', 'צלפים']);
+  assert.deepEqual(data.map((p) => p.name), ['חפ"ק', 'מפל"ג', 'רחפנים', 'האמרים', 'מרגמות', 'גיל', 'צלפים']);
   assert.ok(data.every((p) => p.soldier_count === 10));
   const { data: p1 } = await admin('/platoons/1');
   for (const s of p1.soldiers) {
