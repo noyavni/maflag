@@ -8,7 +8,7 @@ const PORT = Number(process.env.PORT) || 3000;
 const HOST = process.env.HOST || '127.0.0.1';
 
 const db = openDb(DB_FILE);
-if (seedDatabase(db)) console.log('נוצר מסד נתונים חדש: 7 מחלקות, 10 חיילים בכל מחלקה, ומלאי התחלתי.');
+if (seedDatabase(db)) console.log('נוצר מסד נתונים חדש: 9 מחלקות ויחידות, 10 חיילים בכל אחת, ומלאי התחלתי.');
 
 const notifier = createNotifier();
 const app = createApp({ db, notifier, secureCookies: process.env.SECURE_COOKIES === '1', publicUrl: process.env.PUBLIC_URL || '' });

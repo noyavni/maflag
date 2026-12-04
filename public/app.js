@@ -80,6 +80,9 @@ function askText(title, label, type = 'text') {
   });
 }
 
+/** השוואת טקסט לחיפוש: בלי הבדלי אותיות גדולות, גרש/גרשיים ורווחים כפולים. */
+const normalize = (t) => String(t ?? '').toLowerCase().replace(/["'׳״`]/g, '').replace(/\s+/g, ' ').trim();
+
 const fmtDate = (s) => {
   if (!s) return '';
   const d = new Date(s.replace(' ', 'T') + 'Z');
@@ -149,6 +152,7 @@ async function router() {
     if (!m) continue;
     document.querySelectorAll('[data-nav]').forEach((a) => a.classList.toggle('active', a.dataset.nav === nav));
     clearInterval(pollTimer);
+    if (modal.open) modal.close(); // חלון פתוח לא נשאר מעל עמוד אחר
     try {
       await fn(...m.slice(1));
     } catch (err) {
@@ -195,7 +199,7 @@ async function renderHome() {
           <td>${i.name}</td><td class="num"><span class="badge low">${i.available}</span></td><td class="num">${i.total}</td></tr>`)}
         </tbody></table>
       </div>` : ''}
-    ${summary.message_channel === 'simulated' ? html`
+    ${summary.message_channel === 'simulated' && !window.MAFLAG_DEMO ? html`
       <p class="sub" style="margin-top:24px">הודעות לחיילים פועלות במצב הדמיה: כל הודעה נשמרת ביומן ההודעות, ואפשר לשלוח אותה בוואטסאפ בלחיצה. לשליחת SMS אוטומטית יש להגדיר חשבון Twilio (ראו README).</p>` : ''}`;
   bindRowLinks();
 }
@@ -298,10 +302,12 @@ async function renderSoldier(soldierId) {
         <form id="add-line" class="stack">
           <div class="row">
             <label style="flex:2">פריט
-              <select name="item_id" required>
-                <option value="">בחר פריט…</option>
-                ${items.map((i) => html`<option value="${i.id}" ${i.available <= 0 ? 'disabled' : ''}>${i.name} — זמין: ${i.available}</option>`)}
-              </select>
+              <div class="combo">
+                <input id="item-search" type="search" placeholder="הקלידו שם פריט, קטגוריה או מספר סידורי" autocomplete="off"
+                  role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="item-list">
+                <input type="hidden" name="item_id">
+                <ul id="item-list" class="combo-list" role="listbox" hidden></ul>
+              </div>
             </label>
             <label id="qty-wrap">כמות<input name="quantity" type="number" min="1" value="1"></label>
             <label id="serial-wrap" hidden>מספר סידורי<select name="serial"></select></label>
@@ -374,16 +380,104 @@ async function renderSoldier(soldierId) {
   const serialSelect = lineForm.serial;
   const itemById = Object.fromEntries(items.map((i) => [i.id, i]));
 
+  let wantedSerial = null; // מספר סידורי שנבחר ישירות מתוצאות החיפוש
   itemSelect.addEventListener('change', async () => {
     const item = itemById[itemSelect.value];
     const serialized = item?.serialized;
     document.getElementById('qty-wrap').hidden = !!serialized;
     document.getElementById('serial-wrap').hidden = !serialized;
     if (serialized) {
-      const serials = await api(`/items/${item.id}/available-serials`);
+      const serials = await serialsOf(item.id);
       const taken = new Set(cart.filter((c) => c.item_id === item.id).map((c) => c.serial));
       serialSelect.innerHTML = serials.filter((x) => !taken.has(x)).map((x) => `<option>${esc(x)}</option>`).join('');
+      if (wantedSerial) serialSelect.value = wantedSerial;
+      wantedSerial = null;
     }
+  });
+
+  // --- חיפוש פריט בהקלדה ---
+  const serialCache = {};
+  const serialsOf = (id) => (serialCache[id] ??= api(`/items/${id}/available-serials`));
+  const search = document.getElementById('item-search');
+  const list = document.getElementById('item-list');
+  let options = [];
+  let active = -1;
+  let searchSeq = 0; // כל סגירה או חיפוש חדש מבטלים חיפוש קודם שעוד רץ
+
+  async function suggest() {
+    const seq = ++searchSeq;
+    const q = normalize(search.value);
+    const inCart = new Set(cart.filter((c) => c.serial).map((c) => c.serial));
+    options = items
+      .filter((i) => !q || q.split(' ').every((w) => normalize(`${i.name} ${i.category}`).includes(w)))
+      .sort((a, b) => (b.available > 0) - (a.available > 0) || normalize(b.name).startsWith(q) - normalize(a.name).startsWith(q))
+      .map((i) => ({ item: i }));
+    // חיפוש לפי מספר סידורי (מ-2 תווים)
+    if (q.length >= 2) {
+      const serialized = items.filter((i) => i.serialized && i.available > 0);
+      const lists = await Promise.all(serialized.map((i) => serialsOf(i.id)));
+      if (seq !== searchSeq || document.activeElement !== search) return; // בוטל בינתיים
+      serialized.forEach((i, k) => lists[k]
+        .filter((sn) => normalize(sn).includes(q) && !inCart.has(sn))
+        .slice(0, 8)
+        .forEach((sn) => options.push({ item: i, serial: sn })));
+    }
+    options = options.slice(0, 40);
+    active = options.findIndex((o) => o.item.available > 0);
+    drawList();
+  }
+
+  function drawList() {
+    list.innerHTML = options.length ? options.map((o, k) => html`
+      <li role="option" id="opt-${k}" data-k="${k}" aria-selected="${k === active}" aria-disabled="${o.item.available <= 0}">
+        <span class="opt-name">${o.item.name}${o.serial ? html` · צ' <bdi class="mono">${o.serial}</bdi>` : ''}</span>
+        <span class="opt-meta">${o.item.category} · ${o.item.available > 0 ? `זמין: ${o.item.available}` : 'אזל מהמלאי'}</span>
+      </li>`).join('') : '<li class="combo-empty">לא נמצא פריט מתאים</li>';
+    list.hidden = false;
+    search.setAttribute('aria-expanded', 'true');
+    search.setAttribute('aria-activedescendant', active >= 0 ? `opt-${active}` : '');
+    list.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest' });
+  }
+
+  function closeList() {
+    searchSeq++;
+    list.hidden = true;
+    search.setAttribute('aria-expanded', 'false');
+  }
+
+  function choose(k) {
+    const o = options[k];
+    if (!o || o.item.available <= 0) return;
+    wantedSerial = o.serial ?? null;
+    itemSelect.value = o.item.id;
+    search.value = o.item.name;
+    closeList();
+    itemSelect.dispatchEvent(new Event('change'));
+    (o.item.serialized ? lineForm.querySelector('button[type=submit]') : lineForm.quantity).focus();
+    if (!o.item.serialized) lineForm.quantity.select();
+  }
+
+  search.addEventListener('input', () => { itemSelect.value = ''; itemSelect.dispatchEvent(new Event('change')); suggest(); });
+  search.addEventListener('click', () => { if (list.hidden) suggest(); });
+  search.addEventListener('blur', () => setTimeout(() => { if (document.activeElement !== search) closeList(); }, 150));
+  search.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') { if (!list.hidden) { e.preventDefault(); closeList(); } return; }
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      if (list.hidden) return suggest();
+      const step = e.key === 'ArrowDown' ? 1 : -1;
+      for (let k = active + step; k >= 0 && k < options.length; k += step) {
+        if (options[k].item.available > 0) { active = k; break; }
+      }
+      drawList();
+    } else if (e.key === 'Enter' && !list.hidden) {
+      e.preventDefault();
+      choose(active);
+    }
+  });
+  list.addEventListener('mousedown', (e) => {
+    const li = e.target.closest('li[data-k]');
+    if (li) { e.preventDefault(); choose(Number(li.dataset.k)); }
   });
 
   function drawCart() {
@@ -416,7 +510,11 @@ async function renderSoldier(soldierId) {
       else cart.push({ item_id: item.id, name: item.name, quantity: qty });
     }
     drawCart();
+    itemSelect.value = '';
+    search.value = '';
+    lineForm.quantity.value = 1;
     itemSelect.dispatchEvent(new Event('change'));
+    search.focus();
   });
 
   document.getElementById('do-sign').addEventListener('click', async (e) => {
@@ -525,11 +623,17 @@ async function renderInventory() {
     <h1>מלאי המחסן</h1>
     <p class="sub">המלאי הזמין מתעדכן אוטומטית בכל חתימה וזיכוי.</p>
     <div class="panel">
-      <table>
+      <div class="actions" style="margin-bottom:12px">
+        <label style="flex:1 1 320px">חיפוש פריט
+          <input id="inv-search" type="search" placeholder="הקלידו שם פריט או קטגוריה" autocomplete="off">
+        </label>
+        <span class="sub" id="inv-count" style="margin:0;align-self:end"></span>
+      </div>
+      <table id="inv-table">
         <thead><tr><th>פריט</th><th>קטגוריה</th><th>ניהול</th><th class="num">סה"כ</th><th class="num">בחתימה</th><th class="num">זמין</th></tr></thead>
         <tbody>
         ${items.map((i) => html`
-          <tr class="clickable" data-href="#/item/${i.id}">
+          <tr class="clickable" data-href="#/item/${i.id}" data-text="${normalize(`${i.name} ${i.category}`)}">
             <td>${i.name}</td><td>${i.category}</td><td>${i.serialized ? 'לפי מספר סידורי' : 'כמותי'}</td>
             <td class="num">${i.total}</td><td class="num">${i.assigned}</td>
             <td class="num">${i.total && i.available / i.total < 0.15 ? html`<span class="badge low">${i.available}</span>` : i.available}</td>
@@ -552,6 +656,19 @@ async function renderInventory() {
       </form>
     </div>`;
   bindRowLinks();
+  const invSearch = document.getElementById('inv-search');
+  const filterInventory = () => {
+    const words = normalize(invSearch.value).split(' ').filter(Boolean);
+    let shown = 0;
+    view.querySelectorAll('#inv-table tbody tr[data-text]').forEach((tr) => {
+      const ok = words.every((w) => tr.dataset.text.includes(w));
+      tr.hidden = !ok;
+      shown += ok;
+    });
+    document.getElementById('inv-count').textContent = words.length ? `${shown} מתוך ${items.length} פריטים` : `${items.length} פריטים`;
+  };
+  invSearch.addEventListener('input', filterInventory);
+  filterInventory();
   const form = document.getElementById('add-item');
   form.serialized.addEventListener('change', () => {
     document.getElementById('new-qty').hidden = !!form.serialized.value;

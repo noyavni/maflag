@@ -13,12 +13,22 @@ const LAST_NAMES = [
   'רוזנברג', 'נחום', 'סויסה', 'אלמוג', 'גולן', 'ברק', 'שמעוני', 'וקנין', 'טל', 'רבינוביץ',
 ];
 
+/** המחלקות והיחידות בפלוגה, לפי הסדר. */
+export const PLATOON_NAMES = ['מחלקה 1', 'מחלקה 2', 'מחלקה 3', 'מחלקה 4', 'רחפנים', 'האמרים', 'מרגמות', 'גיל', 'צלפים'];
+
 /** פריטי מלאי התחלתיים. פריט עם serial_prefix מנוהל לפי מספרי צ'. */
 const ITEMS = [
   { name: 'רובה M4', category: 'נשק', serial_prefix: '87', count: 80 },
   { name: 'כוונת M5', category: 'אופטיקה', serial_prefix: 'M5', count: 45 },
   { name: 'משקפת ראיית לילה', category: 'אופטיקה', serial_prefix: 'NV', count: 20 },
   { name: 'מכשיר קשר אישי', category: 'קשר', serial_prefix: 'RD', count: 25 },
+  { name: 'רחפן', category: 'רחפנים', serial_prefix: 'DR', count: 12 },
+  { name: 'סוללת רחפן', category: 'רחפנים', quantity: 48 },
+  { name: 'רכב האמר', category: 'רכב', serial_prefix: 'HM', count: 6 },
+  { name: 'מרגמה 60 מ"מ', category: 'מרגמות', serial_prefix: 'MR', count: 6 },
+  { name: 'משגר גיל', category: 'נ"ט', serial_prefix: 'GL', count: 4 },
+  { name: 'רובה צלפים', category: 'נשק', serial_prefix: 'SN', count: 10 },
+  { name: 'כוונת צלפים', category: 'אופטיקה', serial_prefix: 'SC', count: 10 },
   { name: 'קסדה', category: 'מיגון', quantity: 90 },
   { name: 'וסט קרמי', category: 'מיגון', quantity: 85 },
   { name: 'אפוד לחימה', category: 'ציוד אישי', quantity: 90 },
@@ -41,7 +51,7 @@ function mulberry32(seed) {
   };
 }
 
-export function seedDatabase(db, { platoons = 7, soldiersPerPlatoon = 10, seed = 2026 } = {}) {
+export function seedDatabase(db, { platoons = PLATOON_NAMES, soldiersPerPlatoon = 10, seed = 2026 } = {}) {
   const existing = db.prepare('SELECT COUNT(*) AS n FROM platoons').get().n;
   if (existing > 0) return false;
 
@@ -57,8 +67,8 @@ export function seedDatabase(db, { platoons = 7, soldiersPerPlatoon = 10, seed =
     const insPlatoon = db.prepare('INSERT INTO platoons (id, name) VALUES (?, ?)');
     const insSoldier = db.prepare(`INSERT INTO soldiers (platoon_id, first_name, last_name, personal_number, id_number, phone)
                                    VALUES (?, ?, ?, ?, ?, ?)`);
-    for (let p = 1; p <= platoons; p++) {
-      insPlatoon.run(p, `מחלקה ${p}`);
+    for (let p = 1; p <= platoons.length; p++) {
+      insPlatoon.run(p, platoons[p - 1]);
       for (let i = 0; i < soldiersPerPlatoon; i++) {
         let pn;
         do pn = String(5 + Math.floor(rand() * 5)) + digits(6); while (usedPn.has(pn));

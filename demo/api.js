@@ -6,6 +6,7 @@ import { createAuth } from '../server/auth.js';
 import { ValidationError } from '../server/validate.js';
 
 const TOKEN_KEY = 'maflag-demo-session';
+const DB_KEY = 'maflag-demo-db-v2'; // גרסה חדשה של נתוני הדוגמה: 9 מחלקות ויחידות
 const storage = (() => { try { localStorage.setItem('__t', '1'); localStorage.removeItem('__t'); return localStorage; } catch { return null; } })();
 const memory = {};
 const getItem = (k) => (storage ? storage.getItem(k) : memory[k] ?? null);
@@ -23,7 +24,7 @@ export function createDemoApi({ confirmBase }) {
       const bytes = globalThis.__DEMO_DB.export();
       let bin = '';
       for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-      setItem('maflag-demo-db', btoa(bin));
+      setItem(DB_KEY, btoa(bin));
     } catch { /* אם האחסון מלא או חסום, ההדגמה ממשיכה לעבוד בזיכרון */ }
   }
 
@@ -114,7 +115,7 @@ export function createDemoApi({ confirmBase }) {
 }
 
 export function loadSavedDb() {
-  const saved = getItem('maflag-demo-db');
+  const saved = getItem(DB_KEY);
   if (!saved) return null;
   const bin = atob(saved);
   const bytes = new Uint8Array(bin.length);
@@ -123,6 +124,6 @@ export function loadSavedDb() {
 }
 
 export function resetDemo() {
-  removeItem('maflag-demo-db');
+  removeItem(DB_KEY);
   removeItem(TOKEN_KEY);
 }
