@@ -1,0 +1,726 @@
+// ממשק מחסן הפלוגה – אפליקציית עמוד יחיד ללא תלויות.
+
+const view = document.getElementById('view');
+const modal = document.getElementById('modal');
+const modalBody = document.getElementById('modal-body');
+
+// ---------- כלים ----------
+const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+// תבנית HTML בטוחה: כל ערך מוצפן (escape) אלא אם הוא תוצאה של html`` אחרת או סומן במפורש ב-raw().
+class SafeHtml {
+  constructor(s) { this.s = s; }
+  toString() { return this.s; }
+}
+const html = (strings, ...values) =>
+  new SafeHtml(strings.reduce((out, s, i) => out + s + (i < values.length ? renderValue(values[i]) : ''), ''));
+function renderValue(v) {
+  if (Array.isArray(v)) return v.map(renderValue).join('');
+  if (v instanceof SafeHtml) return v.s;
+  return esc(v);
+}
+const raw = (s) => new SafeHtml(String(s));
+
+async function api(path, options = {}) {
+  const res = await fetch('/api' + path, {
+    ...options,
+    headers: { 'Content-Type': 'application/json', ...(options.headers || {}) },
+    body: options.body ? JSON.stringify(options.body) : undefined,
+  });
+  if (res.status === 204) return null;
+  const data = await res.json().catch(() => ({}));
+  if (res.status === 401 && !path.startsWith('/auth/')) {
+    currentUser = null;
+    showAuth();
+    throw new Error(data.error || 'נדרשת התחברות');
+  }
+  if (!res.ok) throw new Error(data.error || `שגיאה ${res.status}`);
+  return data;
+}
+
+let toastTimer;
+function toast(text, isError = false) {
+  const el = document.getElementById('toast');
+  el.textContent = text;
+  el.className = 'toast' + (isError ? ' error' : '');
+  el.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => (el.hidden = true), isError ? 6000 : 3000);
+}
+
+function openModal(content) {
+  modalBody.innerHTML = content;
+  modal.showModal();
+  modalBody.querySelectorAll('[data-close]').forEach((b) => b.addEventListener('click', () => modal.close()));
+}
+
+// כל הזמנים נשמרים ב-UTC ומוצגים בשעון ישראל, כולל שניות.
+const fmtDate = (s) => {
+  if (!s) return '';
+  const d = new Date(s.replace(' ', 'T') + 'Z');
+  return d.toLocaleString('he-IL', {
+    timeZone: 'Asia/Jerusalem', day: '2-digit', month: '2-digit', year: 'numeric',
+    hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false,
+  });
+};
+const fmtPhone = (p) => (p && p.length === 10 ? `${p.slice(0, 3)}-${p.slice(3)}` : p);
+const fullName = (s) => `${s.first_name} ${s.last_name}`;
+const itemLabel = (r) => `${r.item_name}${r.serial ? ` (צ' ${r.serial})` : ''}`;
+const TYPE_LABEL = { sign: 'חתימה', return: 'זיכוי', stock: 'מלאי' };
+const ACTION_LABEL = {
+  sign: ['חתימה', 'sign'], return: ['זיכוי', 'return'], stock: ['עדכון מלאי', 'stock'],
+  soldier_create: ['הוספת חייל', ''], soldier_update: ['עדכון פרטים', ''], soldier_delete: ['מחיקת חייל', 'low'],
+  item_create: ['פריט חדש', 'stock'], message: ['הודעה', ''], login: ['כניסה', ''],
+  user_create: ['הגדרת משתמש', ''], user_update: ['עדכון משתמש', ''], password_change: ['שינוי סיסמה', ''],
+};
+const actionBadge = (a) => html`<span class="badge ${(ACTION_LABEL[a] ?? [])[1] ?? ''}">${(ACTION_LABEL[a] ?? [a])[0]}</span>`;
+let currentUser = null;
+const STATUS_LABEL = { sent: 'נשלחה ב-SMS', simulated: 'הדמיה', failed: 'נכשלה' };
+
+function formData(form) {
+  return Object.fromEntries(new FormData(form).entries());
+}
+
+// ---------- ניתוב ----------
+const routes = [
+  [/^#?\/?$/, renderHome, 'home'],
+  [/^#\/platoon\/(\d+)$/, renderPlatoon, 'home'],
+  [/^#\/soldier\/(\d+)$/, renderSoldier, 'home'],
+  [/^#\/inventory$/, renderInventory, 'inventory'],
+  [/^#\/item\/(\d+)$/, renderItem, 'inventory'],
+  [/^#\/log(?:\?.*)?$/, renderLog, 'log'],
+  [/^#\/messages$/, renderMessages, 'messages'],
+  [/^#\/users$/, renderUsers, 'users'],
+  [/^#\/search\/(.*)$/, renderSearch, ''],
+];
+
+async function router() {
+  if (!currentUser) return;
+  const hash = location.hash || '#/';
+  for (const [re, fn, nav] of routes) {
+    const m = hash.match(re);
+    if (!m) continue;
+    document.querySelectorAll('[data-nav]').forEach((a) => a.classList.toggle('active', a.dataset.nav === nav));
+    try {
+      await fn(...m.slice(1));
+    } catch (err) {
+      view.innerHTML = html`<div class="panel">${err.message}</div>`;
+    }
+    window.scrollTo(0, 0);
+    return;
+  }
+  view.innerHTML = '<div class="panel">העמוד לא נמצא</div>';
+}
+window.addEventListener('hashchange', router);
+
+document.getElementById('search').addEventListener('submit', (e) => {
+  e.preventDefault();
+  const q = e.target.q.value.trim();
+  if (q) location.hash = '#/search/' + encodeURIComponent(q);
+});
+
+// ---------- דף הבית ----------
+async function renderHome() {
+  const [summary, platoons] = await Promise.all([api('/summary'), api('/platoons')]);
+  view.innerHTML = html`
+    <h1>מחסן הפלוגה</h1>
+    <p class="sub">בחר מחלקה כדי לנהל את החיילים ואת הציוד שבחתימתם.</p>
+    <div class="stats">
+      <div class="stat"><div class="v">${summary.soldiers}</div><div class="l">חיילים</div></div>
+      <div class="stat"><div class="v">${summary.item_types}</div><div class="l">סוגי פריטים</div></div>
+      <div class="stat"><div class="v">${summary.available_units}</div><div class="l">יחידות זמינות במחסן</div></div>
+      <div class="stat"><div class="v">${summary.assigned_units}</div><div class="l">יחידות בחתימה</div></div>
+    </div>
+    <div class="grid cards">
+      ${platoons.map((p) => html`
+        <a class="panel card" href="#/platoon/${p.id}">
+          <div class="title">${p.name}</div>
+          <div class="meta">${p.soldier_count} חיילים · ${p.items_signed} פריטים בחתימה</div>
+        </a>`)}
+    </div>
+    ${summary.low_stock.length ? html`
+      <div class="panel" style="margin-top:24px">
+        <h2>מלאי נמוך</h2>
+        <table><thead><tr><th>פריט</th><th class="num">זמין</th><th class="num">סה"כ</th></tr></thead><tbody>
+        ${summary.low_stock.map((i) => html`<tr class="clickable" data-href="#/item/${i.id}">
+          <td>${i.name}</td><td class="num"><span class="badge low">${i.available}</span></td><td class="num">${i.total}</td></tr>`)}
+        </tbody></table>
+      </div>` : ''}
+    ${summary.message_channel === 'simulated' ? html`
+      <p class="sub" style="margin-top:24px">הודעות לחיילים פועלות במצב הדמיה: כל הודעה נשמרת ביומן ההודעות, ואפשר לשלוח אותה בוואטסאפ בלחיצה. לשליחת SMS אוטומטית יש להגדיר חשבון Twilio (ראו README).</p>` : ''}`;
+  bindRowLinks();
+}
+
+function bindRowLinks(root = view) {
+  root.querySelectorAll('tr[data-href]').forEach((tr) => tr.addEventListener('click', (e) => {
+    if (e.target.closest('button, input, a, select')) return;
+    location.hash = tr.dataset.href;
+  }));
+}
+
+// ---------- מחלקה ----------
+function soldierFields(s = {}) {
+  return html`
+    <div class="row">
+      <label>שם פרטי<input name="first_name" required value="${s.first_name ?? ''}"></label>
+      <label>שם משפחה<input name="last_name" required value="${s.last_name ?? ''}"></label>
+    </div>
+    <div class="row">
+      <label>מספר אישי<input name="personal_number" required inputmode="numeric" pattern="\\d{7}" maxlength="7" value="${s.personal_number ?? ''}"></label>
+      <label>תעודת זהות<input name="id_number" required inputmode="numeric" pattern="\\d{5,9}" maxlength="9" value="${s.id_number ?? ''}"></label>
+      <label>טלפון נייד<input name="phone" required inputmode="tel" placeholder="05X-XXXXXXX" value="${s.phone ? fmtPhone(s.phone) : ''}"></label>
+    </div>`;
+}
+
+async function renderPlatoon(platoonId) {
+  const p = await api('/platoons/' + platoonId);
+  view.innerHTML = html`
+    <div class="crumbs"><a href="#/">מחלקות</a> / ${p.name}</div>
+    <h1>${p.name}</h1>
+    <p class="sub">${p.soldiers.length} חיילים. לחץ על חייל כדי להחתים אותו על ציוד או לזכות אותו.</p>
+    <div class="panel">
+      ${p.soldiers.length ? html`
+      <table>
+        <thead><tr><th>שם פרטי</th><th>שם משפחה</th><th>מספר אישי</th><th>תעודת זהות</th><th>טלפון</th><th class="num">פריטים בחתימה</th></tr></thead>
+        <tbody>
+        ${p.soldiers.map((s) => html`
+          <tr class="clickable" data-href="#/soldier/${s.id}">
+            <td>${s.first_name}</td><td>${s.last_name}</td>
+            <td class="mono">${s.personal_number}</td><td class="mono">${s.id_number}</td>
+            <td class="mono">${fmtPhone(s.phone)}</td><td class="num">${s.items_signed}</td>
+          </tr>`)}
+        </tbody>
+      </table>` : raw('<div class="empty">אין חיילים במחלקה</div>')}
+    </div>
+    <div class="panel" style="margin-top:16px">
+      <h2>הוספת חייל ל${p.name}</h2>
+      <form id="add-soldier" class="stack">
+        ${raw(soldierFields())}
+        <div class="actions"><button type="submit">הוסף חייל</button></div>
+      </form>
+    </div>`;
+  bindRowLinks();
+  document.getElementById('add-soldier').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    try {
+      const s = await api('/soldiers', { method: 'POST', body: { ...formData(e.target), platoon_id: Number(platoonId) } });
+      toast(`${fullName(s)} נוסף ל${p.name}`);
+      renderPlatoon(platoonId);
+    } catch (err) { toast(err.message, true); }
+  });
+}
+
+// ---------- חייל ----------
+async function renderSoldier(soldierId) {
+  const [s, items, platoons] = await Promise.all([api('/soldiers/' + soldierId), api('/items'), api('/platoons')]);
+  const cart = [];
+
+  view.innerHTML = html`
+    <div class="crumbs"><a href="#/">מחלקות</a> / <a href="#/platoon/${s.platoon_id}">${s.platoon_name}</a> / ${fullName(s)}</div>
+    <div class="actions" style="justify-content:space-between">
+      <h1>${fullName(s)}</h1>
+      <div class="actions">
+        <button class="secondary" id="edit-soldier">עריכת פרטים</button>
+        <button class="secondary danger-outline" id="delete-soldier" ${s.equipment.length ? raw('disabled title="יש לזכות את כל הציוד לפני מחיקה"') : ''}>מחיקה</button>
+      </div>
+    </div>
+    <div class="grid two" style="margin-top:12px">
+      <div class="panel">
+        <h2>פרטים אישיים</h2>
+        <dl class="info-list">
+          <dt>מחלקה</dt><dd>${s.platoon_name}</dd>
+          <dt>מספר אישי</dt><dd class="mono">${s.personal_number}</dd>
+          <dt>תעודת זהות</dt><dd class="mono">${s.id_number}</dd>
+          <dt>טלפון</dt><dd class="mono">${fmtPhone(s.phone)}</dd>
+          <dt>פריטים בחתימה</dt><dd>${s.equipment.reduce((n, e) => n + e.quantity, 0)}</dd>
+        </dl>
+      </div>
+      <div class="panel">
+        <h2>החתמה על ציוד</h2>
+        <form id="add-line" class="stack">
+          <div class="row">
+            <label style="flex:2">פריט
+              <select name="item_id" required>
+                <option value="">בחר פריט…</option>
+                ${items.map((i) => html`<option value="${i.id}" ${i.available <= 0 ? 'disabled' : ''}>${i.name} — זמין: ${i.available}</option>`)}
+              </select>
+            </label>
+            <label id="qty-wrap">כמות<input name="quantity" type="number" min="1" value="1"></label>
+            <label id="serial-wrap" hidden>מספר סידורי<select name="serial"></select></label>
+          </div>
+          <div class="actions"><button type="submit" class="secondary">הוסף לרשימה</button></div>
+        </form>
+        <table class="cart"><tbody id="cart"></tbody></table>
+        <div class="actions" style="margin-top:12px">
+          <button id="do-sign" disabled>החתם ושלח הודעה לחייל</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="panel" style="margin-top:16px">
+      <h2>ציוד בחתימת החייל</h2>
+      ${s.equipment.length ? html`
+      <form id="return-form">
+        <table>
+          <thead><tr><th style="width:36px"></th><th>פריט</th><th>קטגוריה</th><th>מספר סידורי</th><th class="num">כמות</th><th>תאריך חתימה</th><th class="num">כמות לזיכוי</th></tr></thead>
+          <tbody>
+          ${s.equipment.map((e) => html`
+            <tr>
+              <td><input type="checkbox" name="ret" value="${e.assignment_id}"></td>
+              <td>${e.item_name}</td><td>${e.category}</td>
+              <td class="mono">${e.serial ?? '—'}</td><td class="num">${e.quantity}</td>
+              <td>${fmtDate(e.signed_at)}</td>
+              <td class="num">${e.serialized || e.quantity === 1 ? '1' : raw(`<input type="number" name="q-${e.assignment_id}" min="1" max="${e.quantity}" value="${e.quantity}" style="width:70px">`)}</td>
+            </tr>`)}
+          </tbody>
+        </table>
+        <div class="actions" style="margin-top:12px">
+          <button type="button" class="secondary small" id="select-all">סמן הכל</button>
+          <button type="submit">זיכוי הפריטים המסומנים</button>
+          <button type="button" class="secondary" id="resend">שלח שוב הודעה עם רשימת הציוד</button>
+        </div>
+      </form>` : raw('<div class="empty">אין ציוד בחתימת החייל</div>')}
+    </div>
+
+    <div class="grid" style="margin-top:16px">
+      <div class="panel">
+        <h2>יומן החייל</h2>
+        ${s.journal.length ? html`
+        <table><thead><tr><th>תאריך ושעה</th><th>בוצע ע"י</th><th>פעולה</th><th>פירוט</th></tr></thead><tbody>
+        ${s.journal.map((j) => html`<tr><td class="when">${fmtDate(j.created_at)}</td><td class="who">${j.user_name ?? '—'}</td>
+          <td>${actionBadge(j.action)}</td><td>${j.details}</td></tr>`)}
+        </tbody></table>` : raw('<div class="empty">אין פעולות</div>')}
+      </div>
+      <div class="panel">
+        <h2>הודעות שנשלחו</h2>
+        ${s.messages.length ? s.messages.map((m) => html`
+          <details style="margin-bottom:8px">
+            <summary>${fmtDate(m.created_at)} · ${m.user_name ?? ''} · <span class="badge ${m.status}">${STATUS_LABEL[m.status] ?? m.status}</span></summary>
+            <div class="msg-preview">${m.body}</div>
+          </details>`) : raw('<div class="empty">לא נשלחו הודעות</div>')}
+      </div>
+    </div>`;
+
+  // --- רשימת החתמה ---
+  const lineForm = document.getElementById('add-line');
+  const itemSelect = lineForm.item_id;
+  const serialSelect = lineForm.serial;
+  const itemById = Object.fromEntries(items.map((i) => [i.id, i]));
+
+  itemSelect.addEventListener('change', async () => {
+    const item = itemById[itemSelect.value];
+    const serialized = item?.serialized;
+    document.getElementById('qty-wrap').hidden = !!serialized;
+    document.getElementById('serial-wrap').hidden = !serialized;
+    if (serialized) {
+      const serials = await api(`/items/${item.id}/available-serials`);
+      const taken = new Set(cart.filter((c) => c.item_id === item.id).map((c) => c.serial));
+      serialSelect.innerHTML = serials.filter((x) => !taken.has(x)).map((x) => `<option>${esc(x)}</option>`).join('');
+    }
+  });
+
+  function drawCart() {
+    document.getElementById('cart').innerHTML = cart.map((c, i) => html`
+      <tr><td>${c.name}${c.serial ? ` (צ' ${c.serial})` : ''}</td><td class="num">${c.quantity}</td>
+      <td class="num"><button type="button" class="secondary small" data-remove="${i}">הסר</button></td></tr>`).join('');
+    document.querySelectorAll('[data-remove]').forEach((b) => b.addEventListener('click', () => {
+      cart.splice(Number(b.dataset.remove), 1);
+      drawCart();
+      itemSelect.dispatchEvent(new Event('change'));
+    }));
+    document.getElementById('do-sign').disabled = cart.length === 0;
+  }
+
+  lineForm.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const item = itemById[itemSelect.value];
+    if (!item) return;
+    if (item.serialized) {
+      const serial = serialSelect.value;
+      if (!serial) return toast('אין יחידות זמינות לפריט זה', true);
+      cart.push({ item_id: item.id, name: item.name, serial, quantity: 1 });
+    } else {
+      const qty = Number(lineForm.quantity.value);
+      const inCart = cart.filter((c) => c.item_id === item.id).reduce((n, c) => n + c.quantity, 0);
+      if (!Number.isInteger(qty) || qty < 1) return toast('כמות לא תקינה', true);
+      if (qty + inCart > item.available) return toast(`במלאי זמינות רק ${item.available} יחידות של ${item.name}`, true);
+      const existing = cart.find((c) => c.item_id === item.id);
+      if (existing) existing.quantity += qty;
+      else cart.push({ item_id: item.id, name: item.name, quantity: qty });
+    }
+    drawCart();
+    itemSelect.dispatchEvent(new Event('change'));
+  });
+
+  document.getElementById('do-sign').addEventListener('click', async (e) => {
+    e.target.disabled = true;
+    try {
+      const result = await api(`/soldiers/${soldierId}/sign`, {
+        method: 'POST',
+        body: { lines: cart.map((c) => (c.serial ? { item_id: c.item_id, serial: c.serial } : { item_id: c.item_id, quantity: c.quantity })) },
+      });
+      showMessageResult('החתימה בוצעה והמלאי עודכן', result.message);
+      renderSoldier(soldierId);
+    } catch (err) {
+      toast(err.message, true);
+      e.target.disabled = false;
+    }
+  });
+
+  // --- זיכוי ---
+  const returnForm = document.getElementById('return-form');
+  if (returnForm) {
+    document.getElementById('select-all').addEventListener('click', () => {
+      const boxes = returnForm.querySelectorAll('input[name=ret]');
+      const all = [...boxes].every((b) => b.checked);
+      boxes.forEach((b) => (b.checked = !all));
+    });
+    returnForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const lines = [...returnForm.querySelectorAll('input[name=ret]:checked')].map((b) => {
+        const qInput = returnForm.querySelector(`[name="q-${b.value}"]`);
+        return { assignment_id: Number(b.value), ...(qInput ? { quantity: Number(qInput.value) } : {}) };
+      });
+      if (!lines.length) return toast('לא סומנו פריטים לזיכוי', true);
+      try {
+        const result = await api(`/soldiers/${soldierId}/return`, { method: 'POST', body: { lines } });
+        showMessageResult('הזיכוי בוצע והציוד הוחזר למלאי', result.message);
+        renderSoldier(soldierId);
+      } catch (err) { toast(err.message, true); }
+    });
+    document.getElementById('resend').addEventListener('click', async () => {
+      try {
+        const { message } = await api(`/soldiers/${soldierId}/notify`, { method: 'POST' });
+        showMessageResult('הודעה עם רשימת הציוד', message);
+        renderSoldier(soldierId);
+      } catch (err) { toast(err.message, true); }
+    });
+  }
+
+  // --- עריכה / מחיקה ---
+  document.getElementById('edit-soldier').addEventListener('click', () => {
+    openModal(html`
+      <h2>עריכת פרטי חייל</h2>
+      <form id="edit-form" class="stack">
+        ${raw(soldierFields(s))}
+        <label>מחלקה<select name="platoon_id">${platoons.map((p) => html`<option value="${p.id}" ${p.id === s.platoon_id ? 'selected' : ''}>${p.name}</option>`)}</select></label>
+        <div class="actions"><button type="submit">שמירה</button><button type="button" class="secondary" data-close>ביטול</button></div>
+      </form>`);
+    document.getElementById('edit-form').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      try {
+        await api('/soldiers/' + soldierId, { method: 'PUT', body: { ...formData(e.target), platoon_id: Number(e.target.platoon_id.value) } });
+        modal.close();
+        toast('הפרטים נשמרו');
+        renderSoldier(soldierId);
+      } catch (err) { toast(err.message, true); }
+    });
+  });
+
+  document.getElementById('delete-soldier').addEventListener('click', async () => {
+    if (!confirm(`למחוק את ${fullName(s)} מהמערכת?`)) return;
+    try {
+      await api('/soldiers/' + soldierId, { method: 'DELETE' });
+      toast('החייל נמחק');
+      location.hash = '#/platoon/' + s.platoon_id;
+    } catch (err) { toast(err.message, true); }
+  });
+}
+
+function showMessageResult(title, message) {
+  if (!message) return toast(title);
+  const statusText = {
+    sent: 'ההודעה נשלחה לחייל ב-SMS.',
+    simulated: 'מצב הדמיה: ההודעה נשמרה ביומן. אפשר לשלוח אותה עכשיו בוואטסאפ.',
+    failed: `שליחת ה-SMS נכשלה (${message.error ?? ''}). אפשר לשלוח בוואטסאפ.`,
+  }[message.status];
+  openModal(html`
+    <h2>${title}</h2>
+    <p>${statusText} <span class="mono">${fmtPhone(message.phone)}</span></p>
+    <div class="msg-preview">${message.body}</div>
+    <div class="actions" style="margin-top:14px">
+      ${message.status !== 'sent' ? html`<a class="btn" target="_blank" rel="noopener" href="${message.whatsapp_url}">שליחה בוואטסאפ</a>` : ''}
+      <button class="secondary" data-close>סגירה</button>
+    </div>`);
+}
+
+// ---------- מלאי ----------
+async function renderInventory() {
+  const items = await api('/items');
+  view.innerHTML = html`
+    <h1>מלאי המחסן</h1>
+    <p class="sub">המלאי הזמין מתעדכן אוטומטית בכל חתימה וזיכוי.</p>
+    <div class="panel">
+      <table>
+        <thead><tr><th>פריט</th><th>קטגוריה</th><th>ניהול</th><th class="num">סה"כ</th><th class="num">בחתימה</th><th class="num">זמין</th></tr></thead>
+        <tbody>
+        ${items.map((i) => html`
+          <tr class="clickable" data-href="#/item/${i.id}">
+            <td>${i.name}</td><td>${i.category}</td><td>${i.serialized ? 'לפי מספר סידורי' : 'כמותי'}</td>
+            <td class="num">${i.total}</td><td class="num">${i.assigned}</td>
+            <td class="num">${i.total && i.available / i.total < 0.15 ? html`<span class="badge low">${i.available}</span>` : i.available}</td>
+          </tr>`)}
+        </tbody>
+      </table>
+    </div>
+    <div class="panel" style="margin-top:16px">
+      <h2>הוספת פריט חדש</h2>
+      <form id="add-item" class="stack">
+        <div class="row">
+          <label style="flex:2">שם הפריט<input name="name" required></label>
+          <label>קטגוריה<input name="category" list="cats" placeholder="כללי"></label>
+          <label>אופן ניהול<select name="serialized"><option value="">כמותי</option><option value="1">לפי מספר סידורי</option></select></label>
+        </div>
+        <datalist id="cats">${[...new Set(items.map((i) => i.category))].map((c) => html`<option value="${c}">`)}</datalist>
+        <label id="new-qty">כמות התחלתית<input name="quantity" type="number" min="0" value="0"></label>
+        <label id="new-serials" hidden>מספרים סידוריים (מופרדים בפסיק, רווח או שורה חדשה)<textarea name="serials" rows="3"></textarea></label>
+        <div class="actions"><button type="submit">הוסף פריט</button></div>
+      </form>
+    </div>`;
+  bindRowLinks();
+  const form = document.getElementById('add-item');
+  form.serialized.addEventListener('change', () => {
+    document.getElementById('new-qty').hidden = !!form.serialized.value;
+    document.getElementById('new-serials').hidden = !form.serialized.value;
+  });
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const d = formData(form);
+    try {
+      await api('/items', { method: 'POST', body: { name: d.name, category: d.category, serialized: !!d.serialized, quantity: Number(d.quantity) || 0, serials: d.serials } });
+      toast(`הפריט ${d.name} נוסף`);
+      renderInventory();
+    } catch (err) { toast(err.message, true); }
+  });
+}
+
+async function renderItem(itemId) {
+  const item = await api('/items/' + itemId);
+  view.innerHTML = html`
+    <div class="crumbs"><a href="#/inventory">מלאי</a> / ${item.name}</div>
+    <h1>${item.name}</h1>
+    <p class="sub">${item.category} · ${item.serialized ? 'מנוהל לפי מספר סידורי' : 'פריט כמותי'}</p>
+    <div class="stats">
+      <div class="stat"><div class="v">${item.total}</div><div class="l">סה"כ במלאי</div></div>
+      <div class="stat"><div class="v">${item.assigned}</div><div class="l">בחתימה</div></div>
+      <div class="stat"><div class="v">${item.available}</div><div class="l">זמין</div></div>
+    </div>
+    <div class="grid two">
+      <div class="panel">
+        <h2>עדכון מלאי</h2>
+        <form id="stock" class="stack">
+          ${item.serialized ? raw(html`
+            <label>הוספת מספרים סידוריים<textarea name="add_serials" rows="3"></textarea></label>
+            <label>הוצאת מספרים סידוריים מהמלאי (רק יחידות שאינן בחתימה)<textarea name="remove_serials" rows="2"></textarea></label>`) : raw(html`
+            <label>שינוי כמות (מספר חיובי להוספה, שלילי להוצאה)<input name="delta" type="number" required></label>`)}
+          <label>הערה<input name="note" placeholder="למשל: קליטה מאגד"></label>
+          <div class="actions"><button type="submit">עדכן מלאי</button></div>
+        </form>
+      </div>
+      <div class="panel">
+        <h2>חתום אצל</h2>
+        ${item.holders.length ? html`
+        <table><thead><tr><th>חייל</th><th>מחלקה</th>${item.serialized ? raw('<th>מספר סידורי</th>') : ''}<th class="num">כמות</th></tr></thead><tbody>
+        ${item.holders.map((h) => html`<tr class="clickable" data-href="#/soldier/${h.soldier_id}">
+          <td>${h.first_name} ${h.last_name}</td><td>${h.platoon_name}</td>
+          ${item.serialized ? raw(html`<td class="mono">${h.serial}</td>`) : ''}<td class="num">${h.quantity}</td></tr>`)}
+        </tbody></table>` : raw('<div class="empty">לא חתום אצל אף חייל</div>')}
+      </div>
+    </div>
+    ${item.serialized ? html`
+    <div class="panel" style="margin-top:16px">
+      <h2>יחידות זמינות (${item.available})</h2>
+      <div class="mono" style="line-height:1.9">${item.units.filter((u) => !u.soldier_id).map((u) => u.serial).join(' · ') || '—'}</div>
+    </div>` : ''}`;
+  bindRowLinks();
+  document.getElementById('stock').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const d = formData(e.target);
+    if (d.delta !== undefined) d.delta = Number(d.delta);
+    try {
+      await api(`/items/${itemId}/stock`, { method: 'POST', body: d });
+      toast('המלאי עודכן');
+      renderItem(itemId);
+    } catch (err) { toast(err.message, true); }
+  });
+}
+
+// ---------- יומנים ----------
+async function renderLog() {
+  const isAdmin = currentUser.role === 'admin';
+  const filter = new URLSearchParams(location.hash.split('?')[1] || '').get('user') || '';
+  const [rows, users] = await Promise.all([
+    api('/audit?limit=500' + (filter ? '&user_id=' + filter : '')),
+    isAdmin ? api('/users') : Promise.resolve([]),
+  ]);
+  view.innerHTML = html`
+    <h1>יומן פעולות</h1>
+    <p class="sub">${isAdmin ? 'כל הפעולות במערכת: מי ביצע, מה ומתי.' : 'הפעולות שביצעת במערכת.'}</p>
+    ${isAdmin ? html`
+    <div class="actions" style="margin-bottom:12px">
+      <label style="flex:0 0 260px">סינון לפי משתמש
+        <select id="user-filter"><option value="">כל המשתמשים</option>
+          ${users.map((u) => html`<option value="${u.id}" ${String(u.id) === filter ? 'selected' : ''}>${u.display_name}</option>`)}
+        </select></label>
+    </div>` : ''}
+    <div class="panel">
+      ${rows.length ? html`
+      <table><thead><tr><th>תאריך ושעה</th><th>בוצע ע"י</th><th>פעולה</th><th>חייל</th><th>פירוט</th></tr></thead><tbody>
+      ${rows.map((j) => html`<tr ${raw(j.first_name ? `class="clickable" data-href="#/soldier/${j.soldier_id}"` : j.item_id ? `class="clickable" data-href="#/item/${j.item_id}"` : '')}>
+        <td class="when">${fmtDate(j.created_at)}</td><td class="who">${j.user_name ?? '—'}</td><td>${actionBadge(j.action)}</td>
+        <td>${j.first_name ? `${j.first_name} ${j.last_name}` : '—'}</td><td>${j.details}</td></tr>`)}
+      </tbody></table>` : raw('<div class="empty">אין פעולות עדיין</div>')}
+    </div>`;
+  bindRowLinks();
+  document.getElementById('user-filter')?.addEventListener('change', (e) => {
+    location.hash = '#/log' + (e.target.value ? '?user=' + e.target.value : '');
+  });
+}
+
+async function renderMessages() {
+  const rows = await api('/messages?limit=200');
+  view.innerHTML = html`
+    <h1>הודעות לחיילים</h1>
+    <p class="sub">כל ההודעות שנשלחו לחיילים לאחר חתימה או זיכוי.</p>
+    <div class="panel">
+      ${rows.length ? rows.map((m) => html`
+        <details style="margin-bottom:8px">
+          <summary>${fmtDate(m.created_at)} · ${m.first_name} ${m.last_name} · <span class="mono">${fmtPhone(m.phone)}</span> · נשלחה ע"י ${m.user_name ?? '—'} ·
+            <span class="badge ${m.status}">${STATUS_LABEL[m.status] ?? m.status}</span></summary>
+          <div class="msg-preview">${m.body}</div>
+          ${m.error ? html`<p class="sub">${m.error}</p>` : ''}
+        </details>`) : raw('<div class="empty">לא נשלחו הודעות עדיין</div>')}
+    </div>`;
+}
+
+async function renderSearch(q) {
+  const term = decodeURIComponent(q);
+  const rows = await api('/soldiers?q=' + encodeURIComponent(term));
+  view.innerHTML = html`
+    <h1>תוצאות חיפוש: ${term}</h1>
+    <div class="panel">
+      ${rows.length ? html`
+      <table><thead><tr><th>שם</th><th>מחלקה</th><th>מספר אישי</th><th>תעודת זהות</th><th>טלפון</th></tr></thead><tbody>
+      ${rows.map((s) => html`<tr class="clickable" data-href="#/soldier/${s.id}"><td>${fullName(s)}</td><td>${s.platoon_name}</td>
+        <td class="mono">${s.personal_number}</td><td class="mono">${s.id_number}</td><td class="mono">${fmtPhone(s.phone)}</td></tr>`)}
+      </tbody></table>` : raw('<div class="empty">לא נמצאו חיילים</div>')}
+    </div>`;
+  bindRowLinks();
+}
+
+// ---------- משתמשים (מנהל מרכזי בלבד) ----------
+async function renderUsers() {
+  if (currentUser.role !== 'admin') { view.innerHTML = '<div class="panel">עמוד זה זמין למנהל המרכזי בלבד</div>'; return; }
+  const users = await api('/users');
+  view.innerHTML = html`
+    <h1>משתמשים עם גישה למערכת</h1>
+    <p class="sub">רק המנהל המרכזי מגדיר מי מורשה להשתמש בתוכנה. כל פעולה של כל משתמש נרשמת ביומן עם שמו, תאריך ושעה.</p>
+    <div class="panel">
+      <table><thead><tr><th>שם מלא</th><th>שם משתמש</th><th>תפקיד</th><th>סטטוס</th><th>נוצר</th><th></th></tr></thead><tbody>
+      ${users.map((u) => html`<tr>
+        <td>${u.display_name}</td><td class="mono">${u.username}</td>
+        <td>${u.role === 'admin' ? 'מנהל מרכזי' : 'משתמש'}</td>
+        <td>${u.active ? html`<span class="badge sent">פעיל</span>` : html`<span class="badge failed">מושבת</span>`}</td>
+        <td class="when">${fmtDate(u.created_at)}</td>
+        <td class="actions">
+          <a class="btn secondary small" href="#/log?user=${u.id}" style="padding:3px 10px;font-size:.85rem">יומן</a>
+          ${u.role !== 'admin' ? html`
+            <button class="secondary small" data-reset="${u.id}">איפוס סיסמה</button>
+            <button class="small ${u.active ? 'danger' : ''}" data-toggle="${u.id}" data-active="${u.active}">${u.active ? 'השבתה' : 'הפעלה'}</button>` : ''}
+        </td></tr>`)}
+      </tbody></table>
+    </div>
+    <div class="panel" style="margin-top:16px">
+      <h2>הוספת משתמש</h2>
+      <form id="add-user" class="stack">
+        <div class="row">
+          <label>שם מלא (יופיע ביומן)<input name="display_name" required placeholder='למשל: רס"פ ישראל ישראלי'></label>
+          <label>שם משתמש (באנגלית)<input name="username" required autocomplete="off" dir="ltr"></label>
+          <label>סיסמה ראשונית<input name="password" type="password" required minlength="8" autocomplete="new-password"></label>
+        </div>
+        <div class="actions"><button type="submit">הוסף משתמש</button></div>
+      </form>
+    </div>`;
+  document.getElementById('add-user').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    try {
+      const u = await api('/users', { method: 'POST', body: formData(e.target) });
+      toast(`המשתמש ${u.display_name} נוסף`);
+      renderUsers();
+    } catch (err) { toast(err.message, true); }
+  });
+  view.querySelectorAll('[data-toggle]').forEach((b) => b.addEventListener('click', async () => {
+    const activate = b.dataset.active !== '1';
+    if (!activate && !confirm('להשבית את המשתמש? הגישה שלו לתוכנה תבוטל מיד.')) return;
+    try { await api('/users/' + b.dataset.toggle, { method: 'PUT', body: { active: activate } }); renderUsers(); }
+    catch (err) { toast(err.message, true); }
+  }));
+  view.querySelectorAll('[data-reset]').forEach((b) => b.addEventListener('click', async () => {
+    const password = prompt('סיסמה חדשה (לפחות 8 תווים):');
+    if (!password) return;
+    try { await api('/users/' + b.dataset.reset, { method: 'PUT', body: { password } }); toast('הסיסמה אופסה'); }
+    catch (err) { toast(err.message, true); }
+  }));
+}
+
+// ---------- כניסה ----------
+async function showAuth() {
+  const status = await api('/auth/status');
+  document.body.classList.add('logged-out');
+  const setup = status.needs_setup;
+  view.innerHTML = html`
+    <div class="panel auth-box">
+      <h1>${setup ? 'הגדרת מנהל מרכזי' : 'כניסה למערכת'}</h1>
+      <p class="sub">${setup ? 'זוהי הפעלה ראשונה. המשתמש שייווצר כאן יהיה המנהל המרכזי, והוא יגדיר מי מורשה לגשת לתוכנה.' : 'מחסן הפלוגה – גישה למורשים בלבד.'}</p>
+      <form id="auth-form" class="stack">
+        ${setup ? raw('<label>שם מלא (יופיע ביומן)<input name="display_name" required></label>') : ''}
+        <label>שם משתמש<input name="username" required autocomplete="username" dir="ltr"></label>
+        <label>סיסמה<input name="password" type="password" required ${raw(setup ? 'minlength="8" autocomplete="new-password"' : 'autocomplete="current-password"')}></label>
+        <div class="actions"><button type="submit">${setup ? 'צור מנהל והיכנס' : 'כניסה'}</button></div>
+      </form>
+    </div>`;
+  document.getElementById('auth-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    try {
+      const { user } = await api(setup ? '/auth/setup' : '/auth/login', { method: 'POST', body: formData(e.target) });
+      onLogin(user);
+    } catch (err) { toast(err.message, true); }
+  });
+}
+
+function onLogin(user) {
+  currentUser = user;
+  document.body.classList.remove('logged-out');
+  document.getElementById('nav-users').hidden = user.role !== 'admin';
+  if (user.role !== 'admin' && location.hash.startsWith('#/users')) history.replaceState(null, '', '#/');
+  document.getElementById('user-box').innerHTML = html`
+    <span>${user.display_name}${user.role === 'admin' ? ' (מנהל)' : ''}</span>
+    <button id="change-pass">שינוי סיסמה</button>
+    <button id="logout">יציאה</button>`;
+  document.getElementById('logout').addEventListener('click', async () => {
+    await api('/auth/logout', { method: 'POST' });
+    currentUser = null;
+    history.replaceState(null, '', '#/');
+    showAuth();
+  });
+  document.getElementById('change-pass').addEventListener('click', () => {
+    openModal(html`
+      <h2>שינוי סיסמה</h2>
+      <form id="pass-form" class="stack">
+        <label>סיסמה נוכחית<input name="current_password" type="password" required autocomplete="current-password"></label>
+        <label>סיסמה חדשה<input name="new_password" type="password" required minlength="8" autocomplete="new-password"></label>
+        <div class="actions"><button type="submit">שמירה</button><button type="button" class="secondary" data-close>ביטול</button></div>
+      </form>`);
+    document.getElementById('pass-form').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      try { await api('/auth/password', { method: 'POST', body: formData(e.target) }); modal.close(); toast('הסיסמה עודכנה'); }
+      catch (err) { toast(err.message, true); }
+    });
+  });
+  router();
+}
+
+(async function boot() {
+  const status = await api('/auth/status');
+  if (status.user) onLogin(status.user);
+  else showAuth();
+})();

@@ -1,0 +1,133 @@
+import { DatabaseSync } from 'node:sqlite';
+import fs from 'node:fs';
+import path from 'node:path';
+
+const SCHEMA = `
+-- משתמשי המערכת. admin = מנהל מרכזי (מגדיר משתמשים), operator = משתמש עם גישה לביצוע פעולות.
+CREATE TABLE IF NOT EXISTS users (
+  id             INTEGER PRIMARY KEY,
+  username       TEXT NOT NULL UNIQUE COLLATE NOCASE,
+  display_name   TEXT NOT NULL,
+  password_hash  TEXT NOT NULL,
+  role           TEXT NOT NULL CHECK (role IN ('admin', 'operator')),
+  active         INTEGER NOT NULL DEFAULT 1,
+  created_at     TEXT NOT NULL DEFAULT (strftime('%Y-%m-%d %H:%M:%f', 'now'))
+);
+
+CREATE TABLE IF NOT EXISTS sessions (
+  token       TEXT PRIMARY KEY,
+  user_id     INTEGER NOT NULL REFERENCES users(id),
+  expires_at  TEXT NOT NULL
+);
+
+-- יומן ביקורת: כל פעולה במערכת, מי ביצע אותה ומתי (UTC, עד אלפית שנייה).
+CREATE TABLE IF NOT EXISTS audit_log (
+  id          INTEGER PRIMARY KEY,
+  user_id     INTEGER REFERENCES users(id),
+  action      TEXT NOT NULL,
+  soldier_id  INTEGER,
+  item_id     INTEGER,
+  details     TEXT,
+  created_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%d %H:%M:%f', 'now'))
+);
+CREATE INDEX IF NOT EXISTS ix_audit_soldier ON audit_log(soldier_id);
+
+CREATE TABLE IF NOT EXISTS platoons (
+  id    INTEGER PRIMARY KEY,
+  name  TEXT NOT NULL UNIQUE
+);
+
+CREATE TABLE IF NOT EXISTS soldiers (
+  id              INTEGER PRIMARY KEY,
+  platoon_id      INTEGER NOT NULL REFERENCES platoons(id),
+  first_name      TEXT NOT NULL,
+  last_name       TEXT NOT NULL,
+  personal_number TEXT NOT NULL UNIQUE,
+  id_number       TEXT NOT NULL UNIQUE,
+  phone           TEXT NOT NULL,
+  created_at      TEXT NOT NULL DEFAULT (strftime('%Y-%m-%d %H:%M:%f', 'now'))
+);
+
+-- פריט קטלוגי במחסן. פריט "סריאלי" (נשק, אמצעי ראיית לילה, קשר) מנוהל לפי מספרי צ'
+-- וכמותו הכוללת היא מספר היחידות בטבלת item_units. פריט כמותי מנוהל לפי total_qty.
+CREATE TABLE IF NOT EXISTS items (
+  id          INTEGER PRIMARY KEY,
+  name        TEXT NOT NULL UNIQUE,
+  category    TEXT NOT NULL DEFAULT 'כללי',
+  serialized  INTEGER NOT NULL DEFAULT 0,
+  total_qty   INTEGER NOT NULL DEFAULT 0 CHECK (total_qty >= 0)
+);
+
+CREATE TABLE IF NOT EXISTS item_units (
+  id       INTEGER PRIMARY KEY,
+  item_id  INTEGER NOT NULL REFERENCES items(id),
+  serial   TEXT NOT NULL,
+  UNIQUE (item_id, serial)
+);
+
+-- פעולה במחסן: חתימה, זיכוי או הוספת מלאי.
+CREATE TABLE IF NOT EXISTS transactions (
+  id          INTEGER PRIMARY KEY,
+  type        TEXT NOT NULL CHECK (type IN ('sign', 'return', 'stock')),
+  soldier_id  INTEGER REFERENCES soldiers(id),
+  user_id     INTEGER REFERENCES users(id),
+  note        TEXT,
+  created_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%d %H:%M:%f', 'now'))
+);
+
+CREATE TABLE IF NOT EXISTS transaction_lines (
+  id              INTEGER PRIMARY KEY,
+  transaction_id  INTEGER NOT NULL REFERENCES transactions(id),
+  item_id         INTEGER NOT NULL REFERENCES items(id),
+  quantity        INTEGER NOT NULL CHECK (quantity > 0),
+  serial          TEXT
+);
+
+-- ציוד שנמצא כרגע בחתימת חייל. שורה נמחקת/מוקטנת בעת זיכוי.
+CREATE TABLE IF NOT EXISTS assignments (
+  id              INTEGER PRIMARY KEY,
+  soldier_id      INTEGER NOT NULL REFERENCES soldiers(id),
+  item_id         INTEGER NOT NULL REFERENCES items(id),
+  unit_id         INTEGER REFERENCES item_units(id),
+  quantity        INTEGER NOT NULL CHECK (quantity > 0),
+  transaction_id  INTEGER NOT NULL REFERENCES transactions(id),
+  signed_at       TEXT NOT NULL DEFAULT (strftime('%Y-%m-%d %H:%M:%f', 'now'))
+);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_assignments_unit ON assignments(unit_id) WHERE unit_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS ix_assignments_soldier ON assignments(soldier_id);
+CREATE INDEX IF NOT EXISTS ix_assignments_item ON assignments(item_id);
+
+CREATE TABLE IF NOT EXISTS messages (
+  id              INTEGER PRIMARY KEY,
+  soldier_id      INTEGER NOT NULL REFERENCES soldiers(id),
+  transaction_id  INTEGER REFERENCES transactions(id),
+  phone           TEXT NOT NULL,
+  body            TEXT NOT NULL,
+  channel         TEXT NOT NULL,
+  status          TEXT NOT NULL,
+  error           TEXT,
+  user_id         INTEGER REFERENCES users(id),
+  created_at      TEXT NOT NULL DEFAULT (strftime('%Y-%m-%d %H:%M:%f', 'now'))
+);
+`;
+
+export function openDb(file) {
+  if (file !== ':memory:') fs.mkdirSync(path.dirname(file), { recursive: true });
+  const db = new DatabaseSync(file);
+  db.exec('PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL;');
+  db.exec(SCHEMA);
+  return db;
+}
+
+/** מריץ פונקציה בתוך טרנזקציה: הכל או כלום. */
+export function tx(db, fn) {
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const result = fn();
+    db.exec('COMMIT');
+    return result;
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
+}

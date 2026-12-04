@@ -1,0 +1,153 @@
+import express from 'express';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { createStore, createAudit, buildEquipmentMessage } from './store.js';
+import { createAuth, parseCookies, SESSION_COOKIE } from './auth.js';
+import { whatsappLink } from './notify.js';
+import { ValidationError } from './validate.js';
+
+const PUBLIC_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'public');
+
+export function createApp({ db, notifier, secureCookies = false }) {
+  const store = createStore(db);
+  const auth = createAuth(db, createAudit(db));
+  const app = express();
+  app.disable('x-powered-by');
+  app.use(express.json({ limit: '1mb' }));
+  app.use((req, res, next) => {
+    res.set({ 'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'DENY', 'Referrer-Policy': 'no-referrer' });
+    next();
+  });
+
+  const setSession = (res, token, maxAge) => res.cookie(SESSION_COOKIE, token, {
+    httpOnly: true, sameSite: 'strict', secure: secureCookies, maxAge, path: '/',
+  });
+
+  const id = (req) => {
+    const n = Number(req.params.id);
+    if (!Number.isInteger(n)) throw new ValidationError('מזהה לא תקין');
+    return n;
+  };
+
+  /** שולח לחייל הודעה עם כלל הציוד שבחתימתו ושומר אותה ביומן ההודעות. */
+  async function notifySoldier(actor, soldierId, type, result) {
+    const soldier = store.getSoldier(soldierId);
+    const body = buildEquipmentMessage(soldier, { type, lines: result.lines }, soldier.equipment);
+    let outcome;
+    try {
+      outcome = await notifier.send(soldier.phone, body);
+    } catch (err) {
+      outcome = { status: 'failed', error: String(err.message || err) };
+    }
+    const message = store.logMessage(actor, {
+      soldier_id: soldierId, transaction_id: result.transaction_id, phone: soldier.phone, body,
+      channel: notifier.channel, status: outcome.status, error: outcome.error,
+    });
+    return { ...message, whatsapp_url: whatsappLink(soldier.phone, body) };
+  }
+
+  const api = express.Router();
+
+  // ---------- כניסה והגדרה ראשונית (ללא התחברות) ----------
+  api.get('/auth/status', (req, res) => {
+    const user = auth.userForToken(parseCookies(req.headers.cookie)[SESSION_COOKIE]);
+    res.json({ needs_setup: !auth.hasUsers(), user });
+  });
+
+  api.post('/auth/setup', (req, res) => {
+    auth.setupAdmin(req.body);
+    const { token, user, maxAge } = auth.login(req.body.username, req.body.password);
+    setSession(res, token, maxAge);
+    res.status(201).json({ user });
+  });
+
+  api.post('/auth/login', (req, res) => {
+    const { token, user, maxAge } = auth.login(req.body.username, req.body.password);
+    setSession(res, token, maxAge);
+    res.json({ user });
+  });
+
+  api.post('/auth/logout', (req, res) => {
+    auth.logout(parseCookies(req.headers.cookie)[SESSION_COOKIE]);
+    res.clearCookie(SESSION_COOKIE, { path: '/' });
+    res.status(204).end();
+  });
+
+  // ---------- מכאן והלאה נדרשת התחברות ----------
+  api.use((req, res, next) => {
+    const user = auth.userForToken(parseCookies(req.headers.cookie)[SESSION_COOKIE]);
+    if (!user) return res.status(401).json({ error: 'נדרשת התחברות' });
+    req.user = user;
+    next();
+  });
+  const adminOnly = (req, res, next) =>
+    req.user.role === 'admin' ? next() : res.status(403).json({ error: 'פעולה זו מותרת למנהל המרכזי בלבד' });
+
+  api.post('/auth/password', (req, res) => {
+    auth.changeOwnPassword(req.user, req.body.current_password, req.body.new_password);
+    res.status(204).end();
+  });
+
+  api.get('/users', adminOnly, (req, res) => res.json(auth.listUsers()));
+  api.post('/users', adminOnly, (req, res) => res.status(201).json(auth.createUser(req.user, req.body)));
+  api.put('/users/:id', adminOnly, (req, res) => res.json(auth.updateUser(req.user, id(req), req.body)));
+  api.get('/audit', (req, res) => {
+    // משתמש רגיל רואה רק את הפעולות שלו; המנהל רואה הכל ויכול לסנן לפי משתמש.
+    const userId = req.user.role === 'admin' ? (Number(req.query.user_id) || undefined) : req.user.id;
+    res.json(store.listAudit({ limit: Math.min(Number(req.query.limit) || 200, 1000), userId }));
+  });
+
+  api.get('/summary', (req, res) => res.json({ ...store.summary(), message_channel: notifier.channel }));
+
+  api.get('/platoons', (req, res) => res.json(store.listPlatoons()));
+  api.get('/platoons/:id', (req, res) => res.json(store.getPlatoon(id(req))));
+
+  api.get('/soldiers', (req, res) => res.json(store.searchSoldiers(req.query.q ?? '')));
+  api.post('/soldiers', (req, res) => res.status(201).json(store.createSoldier(req.user, req.body)));
+  api.get('/soldiers/:id', (req, res) => res.json(store.getSoldier(id(req))));
+  api.put('/soldiers/:id', (req, res) => res.json(store.updateSoldier(req.user, id(req), req.body)));
+  api.delete('/soldiers/:id', (req, res) => { store.deleteSoldier(req.user, id(req)); res.status(204).end(); });
+
+  api.post('/soldiers/:id/sign', async (req, res) => {
+    const soldierId = id(req);
+    const result = store.sign(req.user, soldierId, req.body.lines, req.body.note);
+    const message = await notifySoldier(req.user, soldierId, 'sign', result);
+    res.status(201).json({ ...result, message, soldier: store.getSoldier(soldierId) });
+  });
+
+  api.post('/soldiers/:id/return', async (req, res) => {
+    const soldierId = id(req);
+    const result = store.returnItems(req.user, soldierId, req.body.lines, req.body.note);
+    const message = req.body.notify === false ? null : await notifySoldier(req.user, soldierId, 'return', result);
+    res.status(201).json({ ...result, message, soldier: store.getSoldier(soldierId) });
+  });
+
+  api.get('/items', (req, res) => res.json(store.listItems()));
+  api.post('/items', (req, res) => res.status(201).json(store.createItem(req.user, req.body)));
+  api.get('/items/:id', (req, res) => res.json(store.getItem(id(req))));
+  api.get('/items/:id/available-serials', (req, res) => res.json(store.availableSerials(id(req))));
+  api.post('/items/:id/stock', (req, res) => res.json(store.adjustStock(req.user, id(req), req.body)));
+
+  api.get('/transactions', (req, res) => res.json(store.listTransactions(Math.min(Number(req.query.limit) || 100, 500))));
+  api.post('/soldiers/:id/notify', async (req, res) => {
+    const soldierId = id(req);
+    const message = await notifySoldier(req.user, soldierId, 'status', { transaction_id: null, lines: [] });
+    res.status(201).json({ message });
+  });
+  api.get('/messages', (req, res) => res.json(store.listMessages(Math.min(Number(req.query.limit) || 100, 500))));
+
+  api.use((req, res) => res.status(404).json({ error: 'נתיב לא קיים' }));
+
+  app.use('/api', api);
+  app.use(express.static(PUBLIC_DIR));
+
+  // eslint-disable-next-line no-unused-vars
+  app.use((err, req, res, next) => {
+    if (err instanceof ValidationError) return res.status(err.status).json({ error: err.message });
+    if (err.type === 'entity.parse.failed') return res.status(400).json({ error: 'גוף הבקשה אינו JSON תקין' });
+    console.error(err);
+    res.status(500).json({ error: 'שגיאת שרת' });
+  });
+
+  return app;
+}

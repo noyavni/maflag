@@ -1,0 +1,142 @@
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { openDb } from '../server/db.js';
+import { seedDatabase } from '../server/seed.js';
+import { createApp } from '../server/app.js';
+import { isValidIsraeliId, normalizePhone } from '../server/validate.js';
+
+let server, base;
+const sent = [];
+const notifier = { channel: 'sms', async send(phone, body) { sent.push({ phone, body }); return { status: 'sent' }; } };
+
+before(async () => {
+  const db = openDb(':memory:');
+  seedDatabase(db);
+  server = createApp({ db, notifier }).listen(0);
+  await new Promise((r) => server.once('listening', r));
+  base = `http://127.0.0.1:${server.address().port}/api`;
+});
+after(() => server.close());
+
+function client() {
+  let cookie = '';
+  return async (path, { method = 'GET', body } = {}) => {
+    const res = await fetch(base + path, {
+      method, headers: { 'Content-Type': 'application/json', cookie }, body: body && JSON.stringify(body),
+    });
+    const set = res.headers.get('set-cookie');
+    if (set) cookie = set.split(';')[0];
+    const data = res.status === 204 ? null : await res.json();
+    return { status: res.status, data };
+  };
+}
+
+const admin = client();
+const operator = client();
+const stranger = client();
+
+test('validation helpers', () => {
+  assert.equal(isValidIsraeliId('000000018'), true);
+  assert.equal(isValidIsraeliId('123456789'), false);
+  assert.equal(normalizePhone('+972-52-123-4567'), '0521234567');
+  assert.equal(normalizePhone('03-1234567'), null);
+});
+
+test('seed: 7 platoons with 10 soldiers each', async () => {
+  await admin('/auth/setup', { method: 'POST', body: { username: 'admin', display_name: 'מנהל המחסן', password: 'admin-pass-1' } });
+  const { data } = await admin('/platoons');
+  assert.equal(data.length, 7);
+  assert.ok(data.every((p) => p.soldier_count === 10));
+  const { data: p1 } = await admin('/platoons/1');
+  for (const s of p1.soldiers) {
+    assert.match(s.personal_number, /^\d{7}$/);
+    assert.ok(isValidIsraeliId(s.id_number));
+    assert.match(s.phone, /^05\d{8}$/);
+  }
+});
+
+test('only one admin; access requires login; operators cannot manage users', async () => {
+  const again = await stranger('/auth/setup', { method: 'POST', body: { username: 'evil', display_name: 'x', password: 'whatever1' } });
+  assert.equal(again.status, 409);
+  assert.equal((await stranger('/platoons')).status, 401);
+
+  const created = await admin('/users', { method: 'POST', body: { username: 'david', display_name: 'רס"פ דוד', password: 'david-pass' } });
+  assert.equal(created.status, 201);
+  assert.equal((await operator('/auth/login', { method: 'POST', body: { username: 'david', password: 'wrong-pass' } })).status, 401);
+  assert.equal((await operator('/auth/login', { method: 'POST', body: { username: 'david', password: 'david-pass' } })).status, 200);
+  assert.equal((await operator('/users')).status, 403);
+  assert.equal((await operator('/users', { method: 'POST', body: { username: 'x1', display_name: 'x', password: 'xxxxxxxx' } })).status, 403);
+});
+
+test('signing updates stock, sends full equipment list, and journals who signed and when', async () => {
+  const before = (await operator('/items')).data;
+  const rifle = before.find((i) => i.serialized);
+  const helmet = before.find((i) => i.name === 'קסדה');
+  const [serial] = (await operator(`/items/${rifle.id}/available-serials`)).data;
+
+  sent.length = 0;
+  const res = await operator('/soldiers/1/sign', {
+    method: 'POST', body: { lines: [{ item_id: rifle.id, serial }, { item_id: helmet.id, quantity: 2 }] },
+  });
+  assert.equal(res.status, 201);
+  assert.equal(res.data.message.status, 'sent');
+  assert.equal(sent.length, 1);
+  assert.match(sent[0].body, new RegExp(serial));
+  assert.match(sent[0].body, /כלל הציוד החתום עליך/);
+
+  const after = (await operator('/items')).data;
+  assert.equal(after.find((i) => i.id === rifle.id).available, rifle.available - 1);
+  assert.equal(after.find((i) => i.id === helmet.id).available, helmet.available - 2);
+
+  const soldier = (await operator('/soldiers/1')).data;
+  const entry = soldier.journal.find((j) => j.action === 'sign');
+  assert.equal(entry.user_name, 'רס"פ דוד');
+  assert.match(entry.created_at, /^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d{3}$/);
+
+  // אותו נשק אינו יכול להיות חתום על שני חיילים
+  const dup = await operator('/soldiers/2/sign', { method: 'POST', body: { lines: [{ item_id: rifle.id, serial }] } });
+  assert.equal(dup.status, 409);
+});
+
+test('signing is all-or-nothing when stock is insufficient', async () => {
+  const items = (await operator('/items')).data;
+  const helmet = items.find((i) => i.name === 'קסדה');
+  const stretcher = items.find((i) => i.name === 'אלונקה');
+  const res = await operator('/soldiers/3/sign', {
+    method: 'POST', body: { lines: [{ item_id: helmet.id, quantity: 1 }, { item_id: stretcher.id, quantity: stretcher.available + 1 }] },
+  });
+  assert.equal(res.status, 409);
+  const again = (await operator('/items')).data.find((i) => i.id === helmet.id);
+  assert.equal(again.available, helmet.available);
+});
+
+test('partial return restores stock and is journaled', async () => {
+  const soldier = (await operator('/soldiers/1')).data;
+  const helmet = soldier.equipment.find((e) => e.item_name === 'קסדה');
+  const before = (await operator(`/items/${helmet.item_id}`)).data.available;
+  const res = await operator('/soldiers/1/return', { method: 'POST', body: { lines: [{ assignment_id: helmet.assignment_id, quantity: 1 }] } });
+  assert.equal(res.status, 201);
+  assert.equal(res.data.soldier.equipment.find((e) => e.item_name === 'קסדה').quantity, 1);
+  assert.equal((await operator(`/items/${helmet.item_id}`)).data.available, before + 1);
+  assert.ok(res.data.soldier.journal.some((j) => j.action === 'return' && j.user_name === 'רס"פ דוד'));
+});
+
+test('soldier with equipment cannot be deleted; invalid soldier rejected', async () => {
+  assert.equal((await operator('/soldiers/1', { method: 'DELETE' })).status, 409);
+  const bad = await operator('/soldiers', { method: 'POST', body: { platoon_id: 1, first_name: 'א', last_name: 'ב', personal_number: '1234567', id_number: '123456789', phone: '0521234567' } });
+  assert.equal(bad.status, 400);
+});
+
+test('admin sees everyone in audit; deactivated user loses access immediately', async () => {
+  const audit = (await admin('/audit')).data;
+  assert.ok(audit.some((a) => a.user_name === 'רס"פ דוד' && a.action === 'sign'));
+  const own = (await operator('/audit')).data;
+  assert.ok(own.every((a) => a.user_name === 'רס"פ דוד'));
+
+  const users = (await admin('/users')).data;
+  const david = users.find((u) => u.username === 'david');
+  await admin(`/users/${david.id}`, { method: 'PUT', body: { active: false } });
+  assert.equal((await operator('/platoons')).status, 401);
+  const adminRow = users.find((u) => u.role === 'admin');
+  assert.equal((await admin(`/users/${adminRow.id}`, { method: 'PUT', body: { active: false } })).status, 409);
+});

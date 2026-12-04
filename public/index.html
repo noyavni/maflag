@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>מחסן הפלוגה</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="#/">מחסן הפלוגה</a>
+    <nav>
+      <a href="#/" data-nav="home">מחלקות</a>
+      <a href="#/inventory" data-nav="inventory">מלאי</a>
+      <a href="#/log" data-nav="log">יומן פעולות</a>
+      <a href="#/messages" data-nav="messages">הודעות</a>
+      <a href="#/users" data-nav="users" id="nav-users" hidden>משתמשים</a>
+    </nav>
+    <form id="search" class="search" role="search">
+      <input type="search" name="q" placeholder="חיפוש חייל: שם / מ.א. / ת.ז. / טלפון" autocomplete="off">
+    </form>
+    <div class="user-box" id="user-box"></div>
+  </header>
+  <main id="view"></main>
+  <div id="toast" class="toast" hidden></div>
+  <dialog id="modal"><div id="modal-body"></div></dialog>
+  <script src="app.js" type="module"></script>
+</body>
+</html>

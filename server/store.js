@@ -1,0 +1,405 @@
+import { tx } from './db.js';
+import { ValidationError, validateSoldier, positiveInt } from './validate.js';
+
+const SOLDIER_COLS = 's.id, s.platoon_id, s.first_name, s.last_name, s.personal_number, s.id_number, s.phone';
+
+const lineText = (r) => `${r.item_name}${r.serial ? ` (צ' ${r.serial})` : ''}${r.quantity > 1 ? ` × ${r.quantity}` : ''}`;
+const soldierText = (s) => `${s.first_name} ${s.last_name} (מ.א. ${s.personal_number})`;
+
+/** רושם פעולה ביומן הביקורת: מי ביצע (actor), מה, ועל איזה חייל/פריט. */
+export function createAudit(db) {
+  const stmt = db.prepare('INSERT INTO audit_log (user_id, action, soldier_id, item_id, details) VALUES (?, ?, ?, ?, ?)');
+  return (actor, action, { soldier_id = null, item_id = null, details = null } = {}) =>
+    stmt.run(actor?.id ?? null, action, soldier_id, item_id, details);
+}
+
+export function createStore(db) {
+  const q = (sql) => db.prepare(sql);
+  const audit = createAudit(db);
+  const journalSql = `
+    SELECT l.id, l.action, l.details, l.created_at, l.soldier_id, l.item_id,
+           u.display_name AS user_name, u.username,
+           s.first_name, s.last_name, s.personal_number
+    FROM audit_log l LEFT JOIN users u ON u.id = l.user_id LEFT JOIN soldiers s ON s.id = l.soldier_id`;
+
+  function itemStock(itemId) {
+    return q(`
+      SELECT i.id, i.name, i.category, i.serialized,
+             CASE WHEN i.serialized = 1 THEN (SELECT COUNT(*) FROM item_units u WHERE u.item_id = i.id)
+                  ELSE i.total_qty END AS total,
+             COALESCE((SELECT SUM(a.quantity) FROM assignments a WHERE a.item_id = i.id), 0) AS assigned
+      FROM items i WHERE i.id = ?`).get(itemId);
+  }
+
+  function withAvailable(row) {
+    return row && { ...row, serialized: !!row.serialized, available: row.total - row.assigned };
+  }
+
+  function requireSoldier(id) {
+    const s = q(`SELECT ${SOLDIER_COLS}, p.name AS platoon_name
+                 FROM soldiers s JOIN platoons p ON p.id = s.platoon_id WHERE s.id = ?`).get(id);
+    if (!s) throw new ValidationError('חייל לא נמצא', 404);
+    return s;
+  }
+
+  function requireItem(id) {
+    const item = withAvailable(itemStock(id));
+    if (!item) throw new ValidationError(`פריט ${id} לא נמצא`, 404);
+    return item;
+  }
+
+  function requirePlatoon(id) {
+    const p = q('SELECT * FROM platoons WHERE id = ?').get(id);
+    if (!p) throw new ValidationError('מחלקה לא נמצאה', 404);
+    return p;
+  }
+
+  function uniqueConflict(err) {
+    if (String(err.message).includes('UNIQUE') && String(err.message).includes('personal_number'))
+      return new ValidationError('מספר אישי כבר קיים במערכת', 409);
+    if (String(err.message).includes('UNIQUE') && String(err.message).includes('id_number'))
+      return new ValidationError('תעודת זהות כבר קיימת במערכת', 409);
+    return err;
+  }
+
+  const store = {
+    // ---------- מחלקות ----------
+    listPlatoons() {
+      return q(`
+        SELECT p.id, p.name,
+               (SELECT COUNT(*) FROM soldiers s WHERE s.platoon_id = p.id) AS soldier_count,
+               (SELECT COALESCE(SUM(a.quantity), 0) FROM assignments a
+                  JOIN soldiers s ON s.id = a.soldier_id WHERE s.platoon_id = p.id) AS items_signed
+        FROM platoons p ORDER BY p.id`).all();
+    },
+
+    getPlatoon(id) {
+      const platoon = requirePlatoon(id);
+      const soldiers = q(`
+        SELECT ${SOLDIER_COLS},
+               COALESCE((SELECT SUM(a.quantity) FROM assignments a WHERE a.soldier_id = s.id), 0) AS items_signed
+        FROM soldiers s WHERE s.platoon_id = ? ORDER BY s.last_name, s.first_name`).all(id);
+      return { ...platoon, soldiers };
+    },
+
+    // ---------- חיילים ----------
+    getSoldier(id) {
+      const soldier = requireSoldier(id);
+      return {
+        ...soldier,
+        equipment: store.soldierEquipment(id),
+        journal: q(`${journalSql} WHERE l.soldier_id = ? ORDER BY l.id DESC`).all(id),
+        messages: q(`SELECT m.*, u.display_name AS user_name FROM messages m LEFT JOIN users u ON u.id = m.user_id
+                     WHERE m.soldier_id = ? ORDER BY m.id DESC`).all(id),
+      };
+    },
+
+    soldierEquipment(soldierId) {
+      return q(`
+        SELECT a.id AS assignment_id, a.item_id, i.name AS item_name, i.category, i.serialized,
+               a.quantity, u.serial, a.signed_at
+        FROM assignments a JOIN items i ON i.id = a.item_id
+        LEFT JOIN item_units u ON u.id = a.unit_id
+        WHERE a.soldier_id = ? ORDER BY i.category, i.name, u.serial`).all(soldierId)
+        .map((r) => ({ ...r, serialized: !!r.serialized }));
+    },
+
+    searchSoldiers(term) {
+      const like = `%${String(term).trim()}%`;
+      return q(`
+        SELECT ${SOLDIER_COLS}, p.name AS platoon_name
+        FROM soldiers s JOIN platoons p ON p.id = s.platoon_id
+        WHERE s.first_name || ' ' || s.last_name LIKE ? OR s.personal_number LIKE ?
+           OR s.id_number LIKE ? OR s.phone LIKE ?
+        ORDER BY s.last_name LIMIT 30`).all(like, like, like, like);
+    },
+
+    createSoldier(actor, input) {
+      const platoon_id = Number(input.platoon_id);
+      requirePlatoon(platoon_id);
+      const s = validateSoldier(input);
+      try {
+        const r = q(`INSERT INTO soldiers (platoon_id, first_name, last_name, personal_number, id_number, phone)
+                     VALUES (?, ?, ?, ?, ?, ?)`)
+          .run(platoon_id, s.first_name, s.last_name, s.personal_number, s.id_number, s.phone);
+        const created = requireSoldier(Number(r.lastInsertRowid));
+        audit(actor, 'soldier_create', { soldier_id: created.id,
+          details: `נוסף חייל ל${created.platoon_name}: ${soldierText(created)}, ת.ז. ${created.id_number}, טל' ${created.phone}` });
+        return created;
+      } catch (err) {
+        throw uniqueConflict(err);
+      }
+    },
+
+    updateSoldier(actor, id, input) {
+      const current = requireSoldier(id);
+      const merged = { ...current, ...input };
+      const platoon_id = Number(merged.platoon_id);
+      requirePlatoon(platoon_id);
+      const s = validateSoldier(merged);
+      try {
+        q(`UPDATE soldiers SET platoon_id = ?, first_name = ?, last_name = ?, personal_number = ?,
+             id_number = ?, phone = ? WHERE id = ?`)
+          .run(platoon_id, s.first_name, s.last_name, s.personal_number, s.id_number, s.phone, id);
+      } catch (err) {
+        throw uniqueConflict(err);
+      }
+      const updated = requireSoldier(id);
+      const labels = { platoon_name: 'מחלקה', first_name: 'שם פרטי', last_name: 'שם משפחה', personal_number: 'מספר אישי', id_number: 'ת.ז.', phone: 'טלפון' };
+      const diff = Object.entries(labels).filter(([k]) => current[k] !== updated[k])
+        .map(([k, label]) => `${label}: ${current[k]} ← ${updated[k]}`);
+      if (diff.length) audit(actor, 'soldier_update', { soldier_id: id, details: `עדכון פרטים: ${diff.join('; ')}` });
+      return updated;
+    },
+
+    deleteSoldier(actor, id) {
+      const soldier = requireSoldier(id);
+      const held = q('SELECT COUNT(*) AS n FROM assignments WHERE soldier_id = ?').get(id).n;
+      if (held > 0) throw new ValidationError('לא ניתן למחוק חייל שיש ציוד בחתימתו. יש לזכות אותו קודם.', 409);
+      tx(db, () => {
+        q('DELETE FROM messages WHERE soldier_id = ?').run(id);
+        q('UPDATE transactions SET soldier_id = NULL WHERE soldier_id = ?').run(id);
+        q('DELETE FROM soldiers WHERE id = ?').run(id);
+        // החייל נמחק, אך יומן הביקורת נשמר (כולל פרטיו) לצורך מעקב.
+        audit(actor, 'soldier_delete', { soldier_id: id, details: `נמחק חייל מ${soldier.platoon_name}: ${soldierText(soldier)}` });
+      });
+    },
+
+    // ---------- מלאי ----------
+    listItems() {
+      const items = q('SELECT id FROM items ORDER BY category, name').all()
+        .map((r) => withAvailable(itemStock(r.id)));
+      return items;
+    },
+
+    getItem(id) {
+      const item = requireItem(id);
+      const holders = q(`
+        SELECT a.id AS assignment_id, a.quantity, u.serial, a.signed_at,
+               s.id AS soldier_id, s.first_name, s.last_name, s.personal_number, p.name AS platoon_name
+        FROM assignments a JOIN soldiers s ON s.id = a.soldier_id JOIN platoons p ON p.id = s.platoon_id
+        LEFT JOIN item_units u ON u.id = a.unit_id
+        WHERE a.item_id = ? ORDER BY p.id, s.last_name`).all(id);
+      const units = item.serialized
+        ? q(`SELECT u.id, u.serial, a.soldier_id FROM item_units u
+             LEFT JOIN assignments a ON a.unit_id = u.id WHERE u.item_id = ? ORDER BY u.serial`).all(id)
+        : [];
+      return { ...item, holders, units };
+    },
+
+    availableSerials(itemId) {
+      return q(`SELECT u.serial FROM item_units u
+                WHERE u.item_id = ? AND NOT EXISTS (SELECT 1 FROM assignments a WHERE a.unit_id = u.id)
+                ORDER BY u.serial`).all(itemId).map((r) => r.serial);
+    },
+
+    createItem(actor, input) {
+      const name = String(input.name ?? '').trim();
+      const category = String(input.category ?? '').trim() || 'כללי';
+      const serialized = !!input.serialized;
+      if (!name) throw new ValidationError('חסר שם פריט');
+      if (q('SELECT 1 FROM items WHERE name = ?').get(name)) throw new ValidationError('פריט בשם זה כבר קיים', 409);
+      return tx(db, () => {
+        const id = Number(q('INSERT INTO items (name, category, serialized, total_qty) VALUES (?, ?, ?, 0)')
+          .run(name, category, serialized ? 1 : 0).lastInsertRowid);
+        audit(actor, 'item_create', { item_id: id, details: `נוסף פריט למלאי: ${name} (${category}${serialized ? ', לפי מספר סידורי' : ''})` });
+        if (serialized ? normalizeSerials(input.serials).length : Number(input.quantity)) store._addStock(actor, id, input);
+        return requireItem(id);
+      });
+    },
+
+    /** הוספה / הורדה של מלאי. פריט כמותי: { delta } ; פריט סריאלי: { add_serials, remove_serials } */
+    adjustStock(actor, id, input) {
+      return tx(db, () => {
+        store._addStock(actor, id, input);
+        return requireItem(id);
+      });
+    },
+
+    _addStock(actor, id, input) {
+      const item = requireItem(id);
+      const trx = Number(q("INSERT INTO transactions (type, user_id, note) VALUES ('stock', ?, ?)")
+        .run(actor?.id ?? null, input.note ? String(input.note) : null).lastInsertRowid);
+      const log = [];
+      const line = q('INSERT INTO transaction_lines (transaction_id, item_id, quantity, serial) VALUES (?, ?, ?, ?)');
+
+      if (item.serialized) {
+        const add = normalizeSerials(input.add_serials ?? input.serials);
+        const remove = normalizeSerials(input.remove_serials);
+        if (!add.length && !remove.length) throw new ValidationError('לא צוינו מספרים סידוריים');
+        for (const serial of add) {
+          if (q('SELECT 1 FROM item_units WHERE item_id = ? AND serial = ?').get(id, serial))
+            throw new ValidationError(`מספר סידורי ${serial} כבר קיים`, 409);
+          q('INSERT INTO item_units (item_id, serial) VALUES (?, ?)').run(id, serial);
+          line.run(trx, id, 1, serial);
+          log.push(`+${serial}`);
+        }
+        for (const serial of remove) {
+          const unit = q('SELECT id FROM item_units WHERE item_id = ? AND serial = ?').get(id, serial);
+          if (!unit) throw new ValidationError(`מספר סידורי ${serial} לא נמצא`, 404);
+          if (q('SELECT 1 FROM assignments WHERE unit_id = ?').get(unit.id))
+            throw new ValidationError(`מספר סידורי ${serial} נמצא בחתימת חייל`, 409);
+          q('DELETE FROM item_units WHERE id = ?').run(unit.id);
+          line.run(trx, id, 1, `${serial} (הוצא מהמלאי)`);
+          log.push(`-${serial}`);
+        }
+      } else {
+        const delta = Number(input.delta ?? input.quantity);
+        if (!Number.isInteger(delta) || delta === 0) throw new ValidationError('כמות לא תקינה');
+        if (delta < 0 && -delta > item.available)
+          throw new ValidationError(`ניתן להוריד לכל היותר ${item.available} יחידות (השאר בחתימה)`, 409);
+        q('UPDATE items SET total_qty = total_qty + ? WHERE id = ?').run(delta, id);
+        line.run(trx, id, Math.abs(delta), delta < 0 ? 'הוצא מהמלאי' : null);
+        log.push(delta > 0 ? `+${delta}` : String(delta));
+      }
+      audit(actor, 'stock', { item_id: id,
+        details: `עדכון מלאי ${item.name}: ${log.join(', ')}${input.note ? ` – ${input.note}` : ''}` });
+    },
+
+    // ---------- חתימה וזיכוי ----------
+    /**
+     * חתימת חייל על ציוד. lines: [{ item_id, quantity }] לפריט כמותי, [{ item_id, serial }] לפריט סריאלי.
+     * הכל מתבצע בטרנזקציה אחת – אם שורה אחת נכשלת, דבר לא נחתם.
+     */
+    sign(actor, soldierId, lines, note) {
+      const soldier = requireSoldier(soldierId);
+      if (!Array.isArray(lines) || lines.length === 0) throw new ValidationError('לא נבחר ציוד לחתימה');
+
+      return tx(db, () => {
+        const trx = Number(q("INSERT INTO transactions (type, soldier_id, user_id, note) VALUES ('sign', ?, ?, ?)")
+          .run(soldierId, actor?.id ?? null, note || null).lastInsertRowid);
+        const lineStmt = q('INSERT INTO transaction_lines (transaction_id, item_id, quantity, serial) VALUES (?, ?, ?, ?)');
+        const signed = [];
+
+        for (const raw of lines) {
+          const item = requireItem(Number(raw.item_id));
+          if (item.serialized) {
+            const serial = String(raw.serial ?? '').trim();
+            if (!serial) throw new ValidationError(`יש לבחור מספר סידורי עבור ${item.name}`);
+            const unit = q('SELECT id FROM item_units WHERE item_id = ? AND serial = ?').get(item.id, serial);
+            if (!unit) throw new ValidationError(`${item.name}: מספר סידורי ${serial} לא קיים במלאי`, 404);
+            if (q('SELECT 1 FROM assignments WHERE unit_id = ?').get(unit.id))
+              throw new ValidationError(`${item.name} מס' ${serial} כבר חתום על חייל אחר`, 409);
+            q('INSERT INTO assignments (soldier_id, item_id, unit_id, quantity, transaction_id) VALUES (?, ?, ?, 1, ?)')
+              .run(soldierId, item.id, unit.id, trx);
+            lineStmt.run(trx, item.id, 1, serial);
+            signed.push({ item_name: item.name, quantity: 1, serial });
+          } else {
+            const qty = positiveInt(raw.quantity ?? 1, item.name);
+            if (qty > item.available)
+              throw new ValidationError(`${item.name}: במלאי זמינות רק ${item.available} יחידות`, 409);
+            const existing = q('SELECT id FROM assignments WHERE soldier_id = ? AND item_id = ? AND unit_id IS NULL')
+              .get(soldierId, item.id);
+            if (existing) q('UPDATE assignments SET quantity = quantity + ? WHERE id = ?').run(qty, existing.id);
+            else q('INSERT INTO assignments (soldier_id, item_id, quantity, transaction_id) VALUES (?, ?, ?, ?)')
+              .run(soldierId, item.id, qty, trx);
+            lineStmt.run(trx, item.id, qty, null);
+            signed.push({ item_name: item.name, quantity: qty, serial: null });
+          }
+        }
+        audit(actor, 'sign', { soldier_id: soldierId,
+          details: `${soldierText(soldier)} חתם על: ${signed.map(lineText).join(', ')}${note ? ` – ${note}` : ''}` });
+        return { transaction_id: trx, lines: signed };
+      });
+    },
+
+    /** זיכוי (החזרת ציוד למחסן). lines: [{ assignment_id, quantity? }] */
+    returnItems(actor, soldierId, lines, note) {
+      const soldier = requireSoldier(soldierId);
+      if (!Array.isArray(lines) || lines.length === 0) throw new ValidationError('לא נבחר ציוד לזיכוי');
+
+      return tx(db, () => {
+        const trx = Number(q("INSERT INTO transactions (type, soldier_id, user_id, note) VALUES ('return', ?, ?, ?)")
+          .run(soldierId, actor?.id ?? null, note || null).lastInsertRowid);
+        const returned = [];
+        for (const raw of lines) {
+          const a = q(`SELECT a.*, i.name AS item_name, u.serial FROM assignments a
+                       JOIN items i ON i.id = a.item_id LEFT JOIN item_units u ON u.id = a.unit_id
+                       WHERE a.id = ? AND a.soldier_id = ?`).get(Number(raw.assignment_id), soldierId);
+          if (!a) throw new ValidationError('פריט לזיכוי לא נמצא בחתימת החייל', 404);
+          const qty = raw.quantity == null ? a.quantity : positiveInt(raw.quantity, a.item_name);
+          if (qty > a.quantity) throw new ValidationError(`${a.item_name}: בחתימה רק ${a.quantity} יחידות`, 409);
+          if (qty === a.quantity) q('DELETE FROM assignments WHERE id = ?').run(a.id);
+          else q('UPDATE assignments SET quantity = quantity - ? WHERE id = ?').run(qty, a.id);
+          q('INSERT INTO transaction_lines (transaction_id, item_id, quantity, serial) VALUES (?, ?, ?, ?)')
+            .run(trx, a.item_id, qty, a.serial);
+          returned.push({ item_name: a.item_name, quantity: qty, serial: a.serial });
+        }
+        audit(actor, 'return', { soldier_id: soldierId,
+          details: `${soldierText(soldier)} זוכה על: ${returned.map(lineText).join(', ')}${note ? ` – ${note}` : ''}` });
+        return { transaction_id: trx, lines: returned };
+      });
+    },
+
+    // ---------- יומנים ----------
+    listTransactions(limit = 100) {
+      const rows = q(`
+        SELECT t.id, t.type, t.note, t.created_at, t.soldier_id, u.display_name AS user_name,
+               s.first_name, s.last_name, s.personal_number, p.name AS platoon_name
+        FROM transactions t LEFT JOIN soldiers s ON s.id = t.soldier_id
+        LEFT JOIN users u ON u.id = t.user_id
+        LEFT JOIN platoons p ON p.id = s.platoon_id
+        ORDER BY t.id DESC LIMIT ?`).all(limit);
+      const lines = q(`SELECT l.quantity, l.serial, i.name AS item_name FROM transaction_lines l
+                       JOIN items i ON i.id = l.item_id WHERE l.transaction_id = ? ORDER BY l.id`);
+      return rows.map((r) => ({ ...r, lines: lines.all(r.id) }));
+    },
+
+    listMessages(limit = 100) {
+      return q(`SELECT m.*, s.first_name, s.last_name, u.display_name AS user_name FROM messages m
+                JOIN soldiers s ON s.id = m.soldier_id LEFT JOIN users u ON u.id = m.user_id
+                ORDER BY m.id DESC LIMIT ?`).all(limit);
+    },
+
+    listAudit({ limit = 200, userId } = {}) {
+      return userId
+        ? q(`${journalSql} WHERE l.user_id = ? ORDER BY l.id DESC LIMIT ?`).all(userId, limit)
+        : q(`${journalSql} ORDER BY l.id DESC LIMIT ?`).all(limit);
+    },
+
+    logMessage(actor, { soldier_id, transaction_id, phone, body, channel, status, error }) {
+      const id = Number(q(`INSERT INTO messages (soldier_id, transaction_id, phone, body, channel, status, error, user_id)
+                           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
+        .run(soldier_id, transaction_id ?? null, phone, body, channel, status, error ?? null, actor?.id ?? null).lastInsertRowid);
+      const statusText = { sent: 'נשלחה ב-SMS', simulated: 'נשמרה (מצב הדמיה)', failed: `נכשלה: ${error ?? ''}` }[status] ?? status;
+      audit(actor, 'message', { soldier_id, details: `הודעה עם רשימת הציוד לטלפון ${phone} – ${statusText}` });
+      return q('SELECT * FROM messages WHERE id = ?').get(id);
+    },
+
+    summary() {
+      const items = store.listItems();
+      return {
+        platoons: q('SELECT COUNT(*) AS n FROM platoons').get().n,
+        soldiers: q('SELECT COUNT(*) AS n FROM soldiers').get().n,
+        item_types: items.length,
+        total_units: items.reduce((s, i) => s + i.total, 0),
+        assigned_units: items.reduce((s, i) => s + i.assigned, 0),
+        available_units: items.reduce((s, i) => s + i.available, 0),
+        low_stock: items.filter((i) => i.total > 0 && i.available / i.total < 0.15),
+      };
+    },
+  };
+
+  return store;
+}
+
+function normalizeSerials(value) {
+  if (value == null || value === '') return [];
+  const list = Array.isArray(value) ? value : String(value).split(/[\s,]+/);
+  const out = [...new Set(list.map((s) => String(s).trim()).filter(Boolean))];
+  return out;
+}
+
+/** בונה את נוסח ההודעה הנשלחת לחייל לאחר חתימה / זיכוי. */
+export function buildEquipmentMessage(soldier, action, equipment) {
+  const fmt = (r) => `• ${r.item_name}${r.serial ? ` (צ' ${r.serial})` : ''}${r.quantity > 1 ? ` × ${r.quantity}` : ''}`;
+  const head = `שלום ${soldier.first_name} ${soldier.last_name} (מ.א. ${soldier.personal_number}),`;
+  const actionText = {
+    sign: `חתמת כעת במחסן הפלוגה על:\n${action.lines.map(fmt).join('\n')}\n`,
+    return: `זוכית כעת במחסן הפלוגה על:\n${action.lines.map(fmt).join('\n')}\n`,
+  }[action.type] ?? '';
+  const all = equipment.length
+    ? `כלל הציוד החתום עליך כעת:\n${equipment.map(fmt).join('\n')}`
+    : 'אין ציוד החתום עליך כעת.';
+  return `${head}\n${actionText}\n${all}\n\nבמקרה של אי-התאמה יש לפנות למחסן הפלוגה.`;
+}
