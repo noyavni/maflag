@@ -417,7 +417,7 @@ test('broadcast: any signed-in user sends a personal message to all (or selected
 
   sent.length = 0;
   const snipers = (await admin('/platoons')).data.find((p) => p.name === 'צלפים');
-  // גם משתמש רגיל (לא מנהל) שולח הודעה לכל הפנתרים
+  // גם משתמש רגיל (לא מנהל) שולח הודעה לכל הקליינטים
   const some = await operator('/broadcast', { method: 'POST', body: { text: 'תדריך צלפים מחר', platoon_ids: [snipers.id] } });
   assert.equal(some.status, 201);
   assert.equal(some.data.count, snipers.soldier_count);

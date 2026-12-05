@@ -290,7 +290,7 @@ function servicePanel(sch) {
       </div>
 
       <div class="actions service-actions">
-        <button id="broadcast">הודעה לכל הפנתרים</button>
+        <button id="broadcast">הודעה לכל הקליינטים</button>
         ${isAdmin ? html`
           <button class="secondary" id="edit-schedule">עריכת יום גיוס ויום שחרור</button>
           <button class="secondary" id="import-soldiers">ייבוא חיילים מאקסל</button>`
@@ -480,14 +480,14 @@ const DEFAULT_BROADCAST = 'תזכורת: יום הגיוס נקבע ל{יום ג
 function broadcastDialog(sch, platoons) {
   const total = platoons.reduce((n, p) => n + p.soldier_count, 0);
   openModal(html`
-    <h2>הודעה לכל הפנתרים</h2>
+    <h2>הודעה לכל הקליינטים</h2>
     <form id="bc-form" class="stack">
       <label>תוכן ההודעה
         <textarea name="text" rows="6" maxlength="1000" required>${DEFAULT_BROADCAST}</textarea></label>
       <div class="bc-tokens"><span class="sub" style="margin:0">הוספת פרט אישי:</span>
         ${BROADCAST_TOKENS.map((t) => html`<button type="button" class="small secondary" data-token="${t}">${t}</button>`)}</div>
       <fieldset class="bc-units"><legend>נמענים</legend>
-        <label class="check"><input type="checkbox" id="bc-all" checked> כל הפנתרים (${total})</label>
+        <label class="check"><input type="checkbox" id="bc-all" checked> כל הקליינטים (${total})</label>
         ${platoons.map((p) => html`<label class="check"><input type="checkbox" name="platoon" value="${p.id}" data-count="${p.soldier_count}" checked> ${p.name} (${p.soldier_count})</label>`)}
       </fieldset>
       <div><div class="sub" style="margin:0 0 4px">תצוגה מקדימה (לדוגמה):</div><div class="msg-preview" id="bc-preview"></div></div>
