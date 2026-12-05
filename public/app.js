@@ -326,7 +326,7 @@ async function renderPlatoon(platoonId) {
       </table>` : raw('<div class="empty">אין חיילים במחלקה</div>')}
     </div>
     <div class="panel" style="margin-top:16px">
-      <h2>ציוד ייעודי של ${p.name}</h2>
+      <h2>ציוד מחלקתי של ${p.name}</h2>
       <p class="sub" style="margin-bottom:12px">ציוד ששייך ל${p.name} בלבד: רק חיילי היחידה יכולים לחתום עליו. לחצו "החתמה" כדי להחתים פריט על חייל מהיחידה.</p>
       ${p.equipment.length ? html`
       <table id="unit-equipment">
@@ -770,7 +770,7 @@ function bindNewItemForm(form, fixed, done) {
   });
 }
 
-const assignLabel = (i) => (i.platoon_name ? html`<span class="badge dedicated">ייעודי · ${i.platoon_name}</span>` : html`<span class="badge">כללי</span>`);
+const assignLabel = (i) => (i.platoon_name ? html`<span class="badge dedicated">ציוד מחלקתי · ${i.platoon_name}</span>` : html`<span class="badge">מלאי כללי</span>`);
 
 /** מחיקת פריט מהמלאי (מנהל בלבד). פריט שנמצא בחתימת חייל לא ניתן למחוק. */
 function deleteItemFlow(item, after) {
@@ -802,52 +802,98 @@ function deleteItemFlow(item, after) {
 async function renderInventory() {
   const [items, platoons] = await Promise.all([api('/items'), api('/platoons')]);
   const isAdmin = currentUser.role === 'admin';
+  const general = items.filter((i) => !i.platoon_id);
+  const units = platoons.map((p) => ({ ...p, items: items.filter((i) => i.platoon_id === p.id) }));
+  const unitTotal = units.reduce((n, u) => n + u.items.length, 0);
+
+  const itemTable = (list, id = '') => html`
+    <table class="inv-table" ${raw(id ? `id="${id}"` : '')}>
+      <thead><tr><th>פריט</th><th>קטגוריה</th><th>ניהול</th><th class="num">סה"כ</th><th class="num">בחתימה</th><th class="num">זמין</th>${isAdmin ? html`<th></th>` : ''}</tr></thead>
+      <tbody>
+      ${list.map((i) => html`
+        <tr class="clickable ${stockRowClass(i)}" data-href="#/item/${i.id}" data-text="${normalize(`${i.name} ${i.category} ${i.platoon_name ?? 'כללי'} ${{ out: 'אזל', low: 'נמוך' }[stockLevelOf(i)] ?? ''}`)}">
+          <td>${i.name}</td><td>${i.category}</td><td>${i.serialized ? 'לפי מספר סידורי' : 'כמותי'}</td>
+          <td class="num">${i.total}</td><td class="num">${i.assigned}</td>
+          <td class="num">${stockCell(i)}</td>
+          ${isAdmin ? html`<td class="num"><button class="small secondary danger-outline" data-del-item="${i.id}"
+            title="${i.assigned ? 'יש לזכות את כל היחידות לפני מחיקה' : 'מחיקת הפריט מהמלאי'}">מחיקה</button></td>` : ''}
+        </tr>`)}
+      </tbody>
+    </table>`;
+
   view.innerHTML = html`
     <h1>מלאי המחסן</h1>
-    <p class="sub">המלאי הזמין מתעדכן אוטומטית בכל חתימה וזיכוי.</p>
-    <div class="panel">
-      <div class="actions" style="margin-bottom:12px">
-        <label style="flex:1 1 320px">חיפוש פריט
-          <input id="inv-search" type="search" placeholder="הקלידו שם פריט, קטגוריה או יחידה" autocomplete="off">
-        </label>
-        <span class="sub" id="inv-count" style="margin:0;align-self:end"></span>
-      </div>
-      <table id="inv-table">
-        <thead><tr><th>פריט</th><th>קטגוריה</th><th>שיוך</th><th>ניהול</th><th class="num">סה"כ</th><th class="num">בחתימה</th><th class="num">זמין</th>${isAdmin ? html`<th></th>` : ''}</tr></thead>
-        <tbody>
-        ${items.map((i) => html`
-          <tr class="clickable ${stockRowClass(i)}" data-href="#/item/${i.id}" data-text="${normalize(`${i.name} ${i.category} ${i.platoon_name ?? 'כללי'} ${{ out: 'אזל', low: 'נמוך' }[stockLevelOf(i)] ?? ''}`)}">
-            <td>${i.name}</td><td>${i.category}</td><td>${assignLabel(i)}</td><td>${i.serialized ? 'לפי מספר סידורי' : 'כמותי'}</td>
-            <td class="num">${i.total}</td><td class="num">${i.assigned}</td>
-            <td class="num">${stockCell(i)}</td>
-            ${isAdmin ? html`<td class="num"><button class="small secondary danger-outline" data-del-item="${i.id}"
-              title="${i.assigned ? 'יש לזכות את כל היחידות לפני מחיקה' : 'מחיקת הפריט מהמלאי'}">מחיקה</button></td>` : ''}
-          </tr>`)}
-        </tbody>
-      </table>
+    <p class="sub">המלאי הזמין מתעדכן אוטומטית בכל חתימה וזיכוי. המלאי מחולק למלאי כללי (לכל היחידות) ולציוד מחלקתי (ייעודי לכל מחלקה).</p>
+    <div class="panel inv-toolbar">
+      <label style="flex:1 1 320px">חיפוש פריט
+        <input id="inv-search" type="search" placeholder="הקלידו שם פריט, קטגוריה או מחלקה" autocomplete="off">
+      </label>
+      <span class="sub" id="inv-count" style="margin:0;align-self:end"></span>
+      <nav class="inv-jump">
+        <a href="#inv-general" data-jump>מלאי כללי (${general.length})</a>
+        <a href="#inv-units" data-jump>ציוד מחלקתי (${unitTotal})</a>
+      </nav>
     </div>
+
+    <section class="panel inv-section" id="inv-general" style="margin-top:16px">
+      <h2>מלאי כללי <span class="sub inv-section-count" data-count-for="inv-general"></span></h2>
+      <p class="sub" style="margin-top:0">ציוד של הפלוגה שכל חייל, מכל מחלקה, יכול לחתום עליו.</p>
+      ${general.length ? itemTable(general, 'inv-table') : raw('<div class="empty">אין פריטים במלאי הכללי</div>')}
+      <div class="empty" data-none hidden>אין פריטים מתאימים במלאי הכללי</div>
+    </section>
+
+    <section class="panel inv-section" id="inv-units" style="margin-top:16px">
+      <h2>ציוד מחלקתי <span class="sub inv-section-count" data-count-for="inv-units"></span></h2>
+      <p class="sub" style="margin-top:0">ציוד ייעודי של כל מחלקה, בנפרד מהמלאי הכללי. רק חיילי המחלקה יכולים לחתום עליו.</p>
+      ${units.map((u) => html`
+        <div class="unit-group" data-unit-group>
+          <div class="unit-group-head">
+            ${raw(platoonArt(u.name, 'unit-art tiny'))}
+            <h3>${u.name}</h3>
+            <span class="sub" style="margin:0">${u.items.length} פריטים</span>
+            <a class="btn secondary small" href="#/platoon/${u.id}">לעמוד המחלקה</a>
+          </div>
+          ${u.items.length ? itemTable(u.items) : raw('<div class="empty">אין ציוד ייעודי למחלקה</div>')}
+        </div>`)}
+      <div class="empty" data-none hidden>אין ציוד מחלקתי מתאים</div>
+    </section>
+
     <div class="panel" style="margin-top:16px">
       <h2>הוספת פריט חדש</h2>
       <form id="add-item" class="stack">
         ${newItemFields([...new Set(items.map((i) => i.category))], html`<label>שיוך<select name="platoon_id">
-          <option value="">ציוד כללי (כל היחידות)</option>
-          ${platoons.map((p) => html`<option value="${p.id}">ייעודי ל${p.name}</option>`)}</select></label>`)}
+          <option value="">מלאי כללי (כל המחלקות)</option>
+          ${platoons.map((p) => html`<option value="${p.id}">ציוד מחלקתי – ${p.name}</option>`)}</select></label>`)}
         <div class="actions"><button type="submit">הוסף פריט</button></div>
       </form>
     </div>`;
   bindRowLinks();
+  view.querySelectorAll('[data-jump]').forEach((a) => a.addEventListener('click', (e) => {
+    e.preventDefault(); // לא משנים את הכתובת (הניתוב משתמש בה)
+    document.querySelector(a.getAttribute('href')).scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }));
   view.querySelectorAll('[data-del-item]').forEach((b) => b.addEventListener('click', () =>
     deleteItemFlow(items.find((i) => i.id === Number(b.dataset.delItem)), renderInventory)));
   const invSearch = document.getElementById('inv-search');
   const filterInventory = () => {
     const words = normalize(invSearch.value).split(' ').filter(Boolean);
     let shown = 0;
-    view.querySelectorAll('#inv-table tbody tr[data-text]').forEach((tr) => {
+    view.querySelectorAll('.inv-table tbody tr[data-text]').forEach((tr) => {
       const ok = words.every((w) => tr.dataset.text.includes(w));
       tr.hidden = !ok;
       shown += ok;
     });
-    document.getElementById('inv-count').textContent = words.length ? `${shown} מתוך ${items.length} פריטים` : `${items.length} פריטים`;
+    // מסתירים קבוצות מחלקה ריקות בזמן חיפוש, ומעדכנים את המונה של כל חלק
+    view.querySelectorAll('[data-unit-group]').forEach((g) => {
+      g.hidden = words.length > 0 && !g.querySelector('tbody tr:not([hidden])');
+    });
+    view.querySelectorAll('.inv-section').forEach((sec) => {
+      const total = sec.querySelectorAll('tbody tr[data-text]').length;
+      const visible = sec.querySelectorAll('tbody tr[data-text]:not([hidden])').length;
+      sec.querySelector('.inv-section-count').textContent = words.length ? `(${visible} מתוך ${total})` : `(${total})`;
+      sec.querySelector('[data-none]').hidden = !(words.length && total && !visible);
+    });
+    document.getElementById('inv-count').textContent = words.length ? `${shown} מתוך ${items.length} פריטים` : `${items.length} פריטים בסך הכל`;
   };
   invSearch.addEventListener('input', filterInventory);
   filterInventory();
@@ -857,7 +903,7 @@ async function renderInventory() {
 async function renderItem(itemId) {
   const [item, platoons] = await Promise.all([api('/items/' + itemId), api('/platoons')]);
   view.innerHTML = html`
-    <div class="crumbs"><a href="#/inventory">מלאי</a> / ${item.name}</div>
+    <div class="crumbs"><a href="#/inventory">מלאי</a> / ${item.platoon_name ? html`ציוד מחלקתי · <a href="#/platoon/${item.platoon_id}">${item.platoon_name}</a> / ` : 'מלאי כללי / '}${item.name}</div>
     <div class="actions" style="justify-content:space-between">
       <h1>${item.name}</h1>
       ${currentUser.role === 'admin' ? html`<button class="secondary danger-outline" id="delete-item">מחיקת פריט</button>` : ''}
@@ -867,8 +913,8 @@ async function renderItem(itemId) {
     <form id="assign" class="actions" style="margin-bottom:16px">
       <label style="flex:0 1 300px">שיוך הפריט
         <select name="platoon_id">
-          <option value="">ציוד כללי – כל היחידות יכולות לחתום</option>
-          ${platoons.map((p) => html`<option value="${p.id}" ${p.id === item.platoon_id ? 'selected' : ''}>ייעודי ל${p.name} בלבד</option>`)}
+          <option value="">מלאי כללי – כל המחלקות יכולות לחתום</option>
+          ${platoons.map((p) => html`<option value="${p.id}" ${p.id === item.platoon_id ? 'selected' : ''}>ציוד מחלקתי של ${p.name} בלבד</option>`)}
         </select></label>
       <button type="submit" class="secondary" style="align-self:end">שמירת שיוך</button>
     </form>` : ''}

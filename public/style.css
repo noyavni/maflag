@@ -218,3 +218,18 @@ tr.stock-out td:first-child { box-shadow: inset -4px 0 0 var(--stock-out); }
 .user-menu-list button { width: 100%; }
 .user-box .user-menu-list button { background: var(--surface); color: var(--brand); border: 1px solid var(--brand); padding: 6px 10px; font-size: .9rem; }
 .user-box .user-menu-list button:hover { background: var(--brand); color: #fff; }
+
+/* עמוד המלאי: מלאי כללי וציוד מחלקתי בנפרד */
+.inv-toolbar { display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: end; position: sticky; top: 0; z-index: 5; }
+.inv-jump { display: flex; gap: 8px; margin-inline-start: auto; }
+.inv-jump a { padding: 6px 12px; border: 1px solid var(--line); border-radius: 99px; text-decoration: none; color: var(--brand); font-weight: 600; font-size: .9rem; }
+.inv-jump a:hover { border-color: var(--brand); }
+.inv-section { scroll-margin-top: 110px; }
+.inv-section > h2 { display: flex; align-items: baseline; gap: 8px; margin-bottom: 4px; }
+.inv-section > h2 + .sub { margin-bottom: 12px; }
+#inv-units > h2 { color: #4b2f73; }
+.unit-group { border: 1px solid var(--line); border-radius: var(--radius); padding: 10px 12px; margin-top: 12px; }
+.unit-group-head { display: flex; align-items: center; gap: 10px; margin-bottom: 6px; }
+.unit-group-head h3 { margin: 0; font-size: 1.05rem; }
+.unit-group-head .btn { margin-inline-start: auto; }
+.unit-art.tiny { width: 34px; max-width: 34px; flex: none; filter: none; }

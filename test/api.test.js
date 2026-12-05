@@ -47,6 +47,10 @@ test('seed: 7 units with 10 soldiers each', async () => {
   const { data } = await admin('/platoons');
   assert.deepEqual(data.map((p) => p.name), ['חפ"ק', 'מפל"ג', 'רחפנים', 'האמרים', 'מרגמות', 'גיל', 'צלפים']);
   assert.ok(data.every((p) => p.soldier_count === 10));
+  assert.ok(data.every((p) => p.dedicated_items === 3), 'כל מחלקה מתחילה עם 3 פריטי ציוד מחלקתי');
+  const items = (await admin('/items')).data;
+  assert.equal(items.filter((i) => i.platoon_id).length, 21);
+  assert.ok(items.filter((i) => !i.platoon_id).length > 0);
   const { data: p1 } = await admin('/platoons/1');
   for (const s of p1.soldiers) {
     assert.match(s.personal_number, /^\d{7}$/);

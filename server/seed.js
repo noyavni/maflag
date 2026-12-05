@@ -46,7 +46,7 @@ const ITEMS = [
   { name: 'ברך (כיסוי ראש)', category: 'ציוד אישי', quantity: 120 },
   { name: 'אלונקה', category: 'רפואה', quantity: 10 },
 
-  // ציוד ייעודי – שייך ליחידה אחת
+  // ציוד מחלקתי (ייעודי) – 3 פריטים לכל מחלקה, שייך למחלקה אחת בלבד
   { unit: 'חפ"ק', name: 'מכשיר קשר רכבי', category: 'קשר', serial_prefix: 'VR', count: 8 },
   { unit: 'חפ"ק', name: 'מחשב שליטה חפ"ק', category: 'שליטה', serial_prefix: 'CP', count: 6 },
   { unit: 'חפ"ק', name: 'אנטנת שדה', category: 'קשר', quantity: 6 },
@@ -56,7 +56,6 @@ const ITEMS = [
   { unit: 'רחפנים', name: 'רחפן', category: 'רחפנים', serial_prefix: 'DR', count: 12 },
   { unit: 'רחפנים', name: 'שלט רחפן', category: 'רחפנים', serial_prefix: 'RC', count: 12 },
   { unit: 'רחפנים', name: 'סוללת רחפן', category: 'רחפנים', quantity: 48 },
-  { unit: 'רחפנים', name: 'מטען סוללות', category: 'רחפנים', quantity: 8 },
   { unit: 'האמרים', name: 'רכב האמר', category: 'רכב', serial_prefix: 'HM', count: 6 },
   { unit: 'האמרים', name: 'מקלע MAG', category: 'נשק', serial_prefix: 'MG', count: 6 },
   { unit: 'האמרים', name: 'ערכת חילוץ לרכב', category: 'רכב', quantity: 6 },
@@ -69,7 +68,6 @@ const ITEMS = [
   { unit: 'צלפים', name: 'רובה צלפים', category: 'נשק', serial_prefix: 'SN', count: 10 },
   { unit: 'צלפים', name: 'כוונת צלפים', category: 'אופטיקה', serial_prefix: 'SC', count: 10 },
   { unit: 'צלפים', name: 'מד טווח לייזר', category: 'אופטיקה', serial_prefix: 'LR', count: 5 },
-  { unit: 'צלפים', name: 'חליפת הסוואה', category: 'ציוד אישי', quantity: 10 },
 ];
 
 /** מחולל מספרים פסאודו-אקראי עם זרע קבוע, כדי שהנתונים יהיו זהים בכל הרצה. */
