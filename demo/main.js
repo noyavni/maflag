@@ -1,7 +1,7 @@
 // נקודת הכניסה של גרסת ההדגמה: מפעיל SQLite בדפדפן, "שרת" מקומי, ואת הממשק האמיתי (public/app.js).
 import './shims/buffer.js';
 import initSqlJs from 'sql.js/dist/sql-asm-memory-growth.js';
-import { createDemoApi, loadSavedDb, resetDemo } from './api.js';
+import { createDemoApi, loadSavedDb, resetDemo, READ_ONLY_ERROR } from './api.js';
 import { confirmationHtml } from '../server/confirm-page.js';
 import { connectSharedDb, createSync } from './shared.js';
 import { connectSupabase } from './supabase-db.js';
@@ -38,7 +38,7 @@ async function ensureLatestVersion() {
   // באתר העצמאי (בלי Supabase): גרסה אמיתית שנשמרת במכשיר הזה – בלי סימוני הדגמה, עם שליחה בוואטסאפ
   const site = typeof __SITE__ !== 'undefined' && __SITE__;
   if (site) { window.MAFLAG_DEMO = false; window.MAFLAG_SHARED = true; }
-  const options = site ? { shared: true, confirmLinks: false } : {};
+  const options = site ? { shared: true, confirmLinks: false, readOnly: !!window.MAFLAG_READONLY } : {};
   let api;
   try {
     globalThis.__DEMO_DB_BYTES = loadSavedDb();
@@ -197,6 +197,8 @@ function setupPhone(api) {
 
 // ---------- מצב משותף: כל המשתמשים עובדים על אותם נתונים ----------
 async function startShared(db, { confirmLinks }) {
+  // view.html: תצוגה בלבד – קוראים את הנתונים האמיתיים, אף פעם לא כותבים
+  const readOnly = !!window.MAFLAG_READONLY;
   window.MAFLAG_DEMO = false;
   window.MAFLAG_SHARED = true;
   const pill = setupSyncPill();
@@ -205,7 +207,7 @@ async function startShared(db, { confirmLinks }) {
   const make = (bytes) => {
     try { globalThis.__DEMO_DB?.db.close(); } catch { /* ignore */ }
     globalThis.__DEMO_DB_BYTES = bytes;
-    api = createDemoApi({ confirmBase: location.href.split('#')[0], shared: true, persistLocal: false, confirmLinks });
+    api = createDemoApi({ confirmBase: location.href.split('#')[0], shared: true, persistLocal: false, confirmLinks, readOnly });
   };
   const exportBytes = () => globalThis.__DEMO_DB.db.export();
   const view = document.getElementById('view');
@@ -213,6 +215,7 @@ async function startShared(db, { confirmLinks }) {
   try {
     const latest = await sync.loadLatest();
     if (latest) make(latest.bytes);
+    else if (readOnly) throw new Error('empty');
     else {
       const existing = await sync.initialize(() => { make(null); return exportBytes(); });
       if (existing) make(existing);
@@ -220,7 +223,7 @@ async function startShared(db, { confirmLinks }) {
   } catch (err) {
     console.error(err);
     const denied = err?.code === 'invalid_argument';
-    view.innerHTML = `<div class="panel"><h2>לא ניתן לטעון את הנתונים</h2><p>${denied
+    view.innerHTML = `<div class="panel"><h2>לא ניתן לטעון את הנתונים</h2><p>${readOnly && err?.message === 'empty' ? 'עדיין אין נתונים במערכת.' : denied
       ? 'אין לך הרשאה לשמור נתונים במערכת. בקשו מבעלי הקישור הרשאת עריכה (Contributor).'
       : 'בדקו את החיבור לאינטרנט ונסו לרענן את הדף.'}</p></div>`;
     return;
@@ -228,7 +231,7 @@ async function startShared(db, { confirmLinks }) {
 
   // החייל פתח את קישור האישור שקיבל בוואטסאפ: מציגים רק את עמוד האישור, בלי התחברות
   const confirmMatch = location.hash.match(/^#\/c\/([\w-]+)$/);
-  if (confirmMatch) return soldierConfirmPage(confirmMatch[1], () => api, (token) => sync.mutate(make, async () => {
+  if (confirmMatch && !readOnly) return soldierConfirmPage(confirmMatch[1], () => api, (token) => sync.mutate(make, async () => {
     const result = api.confirm(token);
     return { result, bytes: exportBytes() };
   }));
@@ -242,6 +245,8 @@ async function startShared(db, { confirmLinks }) {
     let status, data;
     if (method === 'GET') {
       [status, data] = api.handle(method, u.slice(4), body);
+    } else if (readOnly) {
+      [status, data] = [403, { error: READ_ONLY_ERROR }];
     } else {
       try {
         [status, data] = await sync.mutate(make, async () => {

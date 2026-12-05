@@ -16,7 +16,11 @@ const getItem = (k) => (storage ? storage.getItem(k) : memory[k] ?? null);
 const setItem = (k, v) => { try { storage ? storage.setItem(k, v) : (memory[k] = v); } catch { memory[k] = v; } };
 const removeItem = (k) => { try { storage?.removeItem(k); } catch { /* ignore */ } delete memory[k]; };
 
-export function createDemoApi({ confirmBase, shared = false, persistLocal = true, confirmLinks = !shared }) {
+/** הצופה בגרסת "תצוגה בלבד": רואה הכל, לא יכול לשנות דבר. */
+export const VIEWER = { id: 0, username: 'viewer', display_name: 'תצוגה בלבד', role: 'viewer', active: 1, pending: 0 };
+export const READ_ONLY_ERROR = 'זוהי גרסת תצוגה בלבד – אין אפשרות לשנות נתונים';
+
+export function createDemoApi({ confirmBase, shared = false, persistLocal = true, confirmLinks = !shared, readOnly = false }) {
   // קישור אישור לחייל: בהדגמה – נפתח מעל המערכת; באתר העצמאי – כתובת האתר עם #/c/<token>
   const confirmPrefix = shared ? `${confirmBase}#/c/` : `${confirmBase}/c/`;
   const db = openDb(':memory:');
@@ -123,8 +127,9 @@ export function createDemoApi({ confirmBase, shared = false, persistLocal = true
   function handle(method, url, body) {
     const [path, query = ''] = url.split('?');
     const qs = new URLSearchParams(query);
-    const token = getItem(TOKEN_KEY);
-    const user = auth.userForToken(token);
+    if (readOnly && method !== 'GET') return [403, { error: READ_ONLY_ERROR }];
+    const token = readOnly ? null : getItem(TOKEN_KEY);
+    const user = readOnly ? VIEWER : auth.userForToken(token);
     for (const r of routes) {
       const m = r.method === method && path.match(r.re);
       if (!m) continue;

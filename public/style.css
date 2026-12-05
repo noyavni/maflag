@@ -406,3 +406,8 @@ tr.guardian-row td:nth-child(2) { white-space: nowrap; font-weight: 600; color: 
 .inline-serial { display: inline-flex; align-items: center; gap: 4px; font-size: .9rem; margin: 0; }
 .inline-serial select { width: auto; min-width: 90px; padding: 2px 6px; font-family: monospace; }
 @media (max-width: 640px) { .kit-btn { width: 100%; } }
+
+/* תצוגה בלבד (view.html) */
+.read-only .edit-only { display: none !important; }
+.view-only-pill { display: inline-block; background: #fff3; color: #fff; border: 1px solid #fff6; border-radius: 999px; padding: 4px 12px; font-weight: 600; white-space: nowrap; }
+.role-chip.view-chip { background: #e8eef7; color: #2c4a73; }

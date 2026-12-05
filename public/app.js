@@ -5,6 +5,9 @@ import { readXlsxRows, rosterFromRows } from './roster.js';
 import { israelNow, israelLocalToDate, gregorianWithDay, hebrewDate, holidayOn, nextHoliday, weekdayOf, splitDuration, todayInIsrael } from './calendar.js';
 
 const view = document.getElementById('view');
+/** גרסת "תצוגה בלבד" (view.html): רואים הכל, אין שום אפשרות עריכה. */
+const READ_ONLY = !!window.MAFLAG_READONLY;
+if (READ_ONLY) document.body.classList.add('read-only');
 const modal = document.getElementById('modal');
 const modalBody = document.getElementById('modal-body');
 
@@ -168,7 +171,7 @@ function confirmBox(s) {
   const mark = confirmMark(s, true);
   if (!mark) return 'אין ציוד בחתימה';
   return s.confirm_status === 'pending'
-    ? html`${mark}<button type="button" class="small secondary reply-confirm" data-reply-confirm>החייל השיב "מאשר" בוואטסאפ ★</button>`
+    ? html`${mark}<button type="button" class="small secondary reply-confirm edit-only" data-reply-confirm>החייל השיב "מאשר" בוואטסאפ ★</button>`
     : mark;
 }
 
@@ -289,7 +292,7 @@ function servicePanel(sch) {
         ${dateCard('יום שחרור', sch.release_date, sch.release_time)}
       </div>
 
-      <div class="actions service-actions">
+      <div class="actions service-actions edit-only">
         <button id="broadcast">הודעה לכל הקליינטים</button>
         ${isAdmin ? html`
           <button class="secondary" id="edit-schedule">עריכת יום גיוס ויום שחרור</button>
@@ -581,8 +584,9 @@ async function renderHome() {
     <div class="home-hero">
       <img class="home-logo" src="logo.png" alt="סמל ימ&quot;ח מסייעת">
       <div>
-        <div class="greet">${dayGreeting()}, <b>${senderFirstName(currentUser?.display_name)}</b> 👋
-          <span class="role-chip ${currentUser?.role === 'admin' ? 'admin' : ''}">${currentUser?.role === 'admin' ? 'מנהל מרכזי' : 'משתמש'}</span></div>
+        ${READ_ONLY ? html`<div class="greet">${dayGreeting()} 👋 <span class="role-chip view-chip">👁️ תצוגה בלבד</span></div>`
+          : html`<div class="greet">${dayGreeting()}, <b>${senderFirstName(currentUser?.display_name)}</b> 👋
+          <span class="role-chip ${currentUser?.role === 'admin' ? 'admin' : ''}">${currentUser?.role === 'admin' ? 'מנהל מרכזי' : 'משתמש'}</span></div>`}
         <h1 class="home-title">ימ"ח מסייעת <span class="home-motto"><span class="motto-dash">- </span>עד הניצחון - עם הביצים</span></h1>
         <p class="sub">${summary.soldiers} חיילים ב-${platoons.length} מחלקות. בחר מחלקה כדי לנהל את החיילים ואת הציוד שבחתימתם.</p>
       </div>
@@ -752,19 +756,19 @@ async function renderPlatoon(platoonId) {
       <p class="sub" style="margin-bottom:12px">ציוד ששייך ל${p.name} בלבד: רק חיילי היחידה יכולים לחתום עליו. לחצו "החתמה" כדי להחתים פריט על חייל מהיחידה.</p>
       ${p.equipment.length ? html`
       <table id="unit-equipment">
-        <thead><tr><th>פריט</th><th>קטגוריה</th><th>ניהול</th><th class="num">סה"כ</th><th class="num">בחתימה</th><th class="num">זמין</th><th></th></tr></thead>
+        <thead><tr><th>פריט</th><th>קטגוריה</th><th>ניהול</th><th class="num">סה"כ</th><th class="num">בחתימה</th><th class="num">זמין</th><th class="edit-only"></th></tr></thead>
         <tbody>
         ${p.equipment.map((i) => html`
           <tr class="clickable ${stockRowClass(i)}" data-href="#/item/${i.id}">
             <td>${i.name}</td><td>${i.category}</td><td>${i.serialized ? 'לפי מספר סידורי' : 'כמותי'}</td>
             <td class="num">${i.total}</td><td class="num">${i.assigned}</td>
             <td class="num">${stockCell(i)}</td>
-            <td class="num row-actions"><button class="small" data-sign-item="${i.id}" ${i.available && p.soldiers.length ? '' : raw('disabled title="אין מלאי זמין"')}>החתמה</button>
+            <td class="num row-actions edit-only"><button class="small" data-sign-item="${i.id}" ${i.available && p.soldiers.length ? '' : raw('disabled title="אין מלאי זמין"')}>החתמה</button>
               <button class="small secondary" data-edit-item="${i.id}">עריכה</button></td>
           </tr>`)}
         </tbody>
       </table>` : raw('<div class="empty">עדיין אין ציוד ייעודי ליחידה</div>')}
-      <details style="margin-top:14px" ${p.equipment.length ? '' : raw('open')}>
+      <details class="edit-only" style="margin-top:14px" ${p.equipment.length ? '' : raw('open')}>
         <summary class="btn secondary" style="display:inline-block">הוספת ציוד ייעודי</summary>
         <form id="add-unit-item" class="stack" style="margin-top:12px">
           ${newItemFields([...new Set(p.equipment.map((i) => i.category))], '', p.name)}
@@ -772,7 +776,7 @@ async function renderPlatoon(platoonId) {
         </form>
       </details>
     </div>
-    <div class="panel" style="margin-top:16px">
+    <div class="panel edit-only" style="margin-top:16px">
       <h2>הוספת חייל ל${p.name}</h2>
       <form id="add-soldier" class="stack">
         ${raw(soldierFields())}
@@ -850,7 +854,7 @@ async function renderSoldier(soldierId) {
     <div class="crumbs"><a href="#/">מחלקות</a> / <a href="#/platoon/${s.platoon_id}">${s.platoon_name}</a> / ${fullName(s)}</div>
     <div class="actions" style="justify-content:space-between">
       <h1>${isGuardian(s) ? raw(WINGS_SVG.replace('class="wings"', 'class="wings big"')) : ''}${fullName(s)} <span id="name-mark">${confirmMark(s)}</span></h1>
-      <div class="actions">
+      <div class="actions edit-only">
         <button class="secondary" id="edit-soldier">עריכת פרטים</button>
         <button class="secondary danger-outline" id="delete-soldier" ${isGuardian(s) ? raw('hidden') : ''} ${s.equipment.length ? raw('disabled title="יש לזכות את כל הציוד לפני מחיקה"') : ''}>מחיקה</button>
       </div>
@@ -869,7 +873,7 @@ async function renderSoldier(soldierId) {
           <dt>אישור החייל</dt><dd id="confirm-box">${confirmBox(s)}</dd>
         </dl>
       </div>
-      <div class="panel" ${isGuardian(s) ? raw('hidden') : ''}>
+      <div class="panel edit-only" ${isGuardian(s) ? raw('hidden') : ''}>
         <h2>החתמה על ציוד</h2>
         <div class="kit-bar">
           <button type="button" id="add-kit" class="kit-btn">🎖️ ציוד לוחם מלא</button>
@@ -902,19 +906,19 @@ async function renderSoldier(soldierId) {
       ${s.equipment.length ? html`
       <form id="return-form">
         <table>
-          <thead><tr><th style="width:36px"></th><th>פריט</th><th>קטגוריה</th><th>מספר סידורי</th><th class="num">כמות</th><th>תאריך חתימה</th><th class="num">כמות לזיכוי</th></tr></thead>
+          <thead><tr><th style="width:36px" class="edit-only"></th><th>פריט</th><th>קטגוריה</th><th>מספר סידורי</th><th class="num">כמות</th><th>תאריך חתימה</th><th class="num edit-only">כמות לזיכוי</th></tr></thead>
           <tbody>
           ${s.equipment.map((e) => html`
             <tr>
-              <td><input type="checkbox" name="ret" value="${e.assignment_id}"></td>
+              <td class="edit-only"><input type="checkbox" name="ret" value="${e.assignment_id}"></td>
               <td>${e.item_name}</td><td>${e.category}</td>
               <td class="mono">${e.serial ?? '—'}</td><td class="num">${e.quantity}</td>
               <td>${fmtDate(e.signed_at)}</td>
-              <td class="num">${e.serialized || e.quantity === 1 ? '1' : raw(`<input type="number" name="q-${e.assignment_id}" min="1" max="${e.quantity}" value="${e.quantity}" style="width:70px">`)}</td>
+              <td class="num edit-only">${e.serialized || e.quantity === 1 ? '1' : raw(`<input type="number" name="q-${e.assignment_id}" min="1" max="${e.quantity}" value="${e.quantity}" style="width:70px">`)}</td>
             </tr>`)}
           </tbody>
         </table>
-        <div class="actions" style="margin-top:12px">
+        <div class="actions edit-only" style="margin-top:12px">
           <button type="button" class="secondary small" id="select-all">סמן הכל</button>
           <button type="submit">זיכוי הפריטים המסומנים</button>
           <button type="button" class="secondary danger-outline" id="return-all">זיכוי כל הציוד</button>
@@ -1391,7 +1395,7 @@ async function installApp() {
 function showInstallBanner() {
   let dismissed = false;
   try { dismissed = localStorage.getItem(INSTALL_DISMISSED) === '1'; } catch { /* ignore */ }
-  if (dismissed || !canOfferInstall()) return;
+  if (READ_ONLY || dismissed || !canOfferInstall()) return;
   const bar = document.createElement('div');
   bar.className = 'install-banner';
   bar.dataset.install = '';
@@ -1506,7 +1510,7 @@ function deleteItemFlow(item, after) {
 // ---------- מלאי ----------
 async function renderInventory() {
   const [items, platoons] = await Promise.all([api('/items'), api('/platoons')]);
-  const isAdmin = true; // מלאי: לכל המשתמשים אותן הרשאות כמו למנהל
+  const isAdmin = !READ_ONLY; // מלאי: לכל המשתמשים אותן הרשאות כמו למנהל (חוץ מתצוגה בלבד)
   const general = items.filter((i) => !i.platoon_id);
   const units = platoons.map((p) => ({ ...p, items: items.filter((i) => i.platoon_id === p.id) }));
   const unitTotal = units.reduce((n, u) => n + u.items.length, 0);
@@ -1564,7 +1568,7 @@ async function renderInventory() {
       <div class="empty" data-none hidden>אין ציוד מחלקתי מתאים</div>
     </section>
 
-    <div class="panel" style="margin-top:16px">
+    <div class="panel edit-only" style="margin-top:16px">
       <h2>הוספת פריט חדש</h2>
       <form id="add-item" class="stack">
         ${newItemFields([...new Set(items.map((i) => i.category))], html`<label>שיוך<select name="platoon_id">
@@ -1614,7 +1618,7 @@ async function renderItem(itemId) {
     <div class="crumbs"><a href="#/inventory">מלאי</a> / ${item.platoon_name ? html`ציוד מחלקתי · <a href="#/platoon/${item.platoon_id}">${item.platoon_name}</a> / ` : 'מלאי כללי / '}${item.name}</div>
     <div class="actions" style="justify-content:space-between">
       <h1>${item.name}</h1>
-      <div class="actions">
+      <div class="actions edit-only">
         <button class="secondary" id="edit-item-btn">עריכת פריט ושיוך</button>
         <button class="secondary danger-outline" id="delete-item">מחיקת פריט</button></div>
     </div>
@@ -1625,7 +1629,7 @@ async function renderItem(itemId) {
       <div class="stat ${stockLevelOf(item)}"><div class="v">${item.available}</div><div class="l">${{ out: 'זמין · אזל מהמלאי', low: 'זמין · מלאי נמוך' }[stockLevelOf(item)] ?? 'זמין'}</div></div>
     </div>
     <div class="grid two">
-      <div class="panel">
+      <div class="panel edit-only">
         <h2>עדכון מלאי</h2>
         <form id="stock" class="stack">
           ${item.serialized ? raw(html`
@@ -1868,7 +1872,7 @@ async function renderAlerts() {
       </ul>` : raw('<div class="empty">עדיין לא היו התראות</div>')}
     </div>`;
   bindRowLinks();
-  if (data.notifications.some((n) => n.unread)) await api('/alerts/seen', { method: 'POST' });
+  if (!READ_ONLY && data.notifications.some((n) => n.unread)) await api('/alerts/seen', { method: 'POST' });
 }
 
 async function renderMessages() {
@@ -2062,6 +2066,11 @@ function onLogin(user) {
   document.body.classList.remove('logged-out');
   document.getElementById('nav-users').hidden = user.role !== 'admin';
   if (user.role !== 'admin' && location.hash.startsWith('#/users')) history.replaceState(null, '', '#/');
+  if (READ_ONLY) {
+    document.getElementById('user-box').innerHTML = html`<span class="view-only-pill" title="אין אפשרות לשנות נתונים בגרסה זו">👁️ תצוגה בלבד</span>`;
+    router();
+    return;
+  }
   document.getElementById('user-box').innerHTML = html`
     <details class="user-menu">
       <summary title="${user.role === 'admin' ? 'מנהל מרכזי' : 'משתמש'}"><span class="who-icon" aria-hidden="true">👤</span> ${user.display_name} ▾</summary>

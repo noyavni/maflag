@@ -69,4 +69,10 @@ if (site) for (const role of ['admin', 'user']) {
     .replace('<meta charset="utf-8">', `<meta charset="utf-8">\n  <meta name="robots" content="noindex">`)
     .replace(`<script src="demo.js?v=${VERSION}"></script>`, `<script>window.MAFLAG_PREVIEW = '${role}';</script>\n  <script src="demo.js?v=${VERSION}"></script>`));
 }
+// תצוגה בלבד: הנתונים האמיתיים, בלי שום אפשרות עריכה (view.html)
+if (site) fs.writeFileSync(path.join(out, 'view.html'), html
+  .replace(/\s*<link rel="manifest"[^>]*>/, '')
+  .replace('<meta charset="utf-8">', `<meta charset="utf-8">\n  <meta name="robots" content="noindex">`)
+  .replace('<title>ימ"ח מסייעת</title>', '<title>ימ"ח מסייעת · תצוגה בלבד</title>')
+  .replace(`<script src="demo.js?v=${VERSION}"></script>`, `<script>window.MAFLAG_READONLY = true;</script>\n  <script src="demo.js?v=${VERSION}"></script>`));
 for (const f of fs.readdirSync(out)) console.log(f, fs.statSync(path.join(out, f)).size);
