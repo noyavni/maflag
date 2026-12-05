@@ -158,3 +158,8 @@ button.danger-outline { color: var(--danger); border-color: var(--danger); }
 .badge.dedicated { background: #e8e1f2; color: #4b2f73; }
 details > summary.btn { list-style: none; cursor: pointer; }
 details > summary.btn::-webkit-details-marker { display: none; }
+
+.home-hero { display: flex; align-items: center; gap: 20px; margin-bottom: 20px; }
+.home-hero h1 { font-size: 2rem; margin-bottom: 4px; }
+.home-logo { width: 110px; height: auto; flex: none; filter: drop-shadow(0 3px 5px rgba(0,0,0,.2)); }
+@media (max-width: 600px) { .home-logo { width: 72px; } .home-hero h1 { font-size: 1.5rem; } }

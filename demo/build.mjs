@@ -28,6 +28,7 @@ await build({
 
 fs.copyFileSync(path.join(root, 'public/app.js'), path.join(out, 'app.js'));
 fs.copyFileSync(path.join(root, 'public/art.js'), path.join(out, 'art.js'));
+fs.copyFileSync(path.join(root, 'public/logo.png'), path.join(out, 'logo.png'));
 fs.writeFileSync(path.join(out, 'style.css'),
   fs.readFileSync(path.join(root, 'public/style.css'), 'utf8') + '\n' + fs.readFileSync(path.join(root, 'demo/demo.css'), 'utf8'));
 

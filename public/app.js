@@ -176,8 +176,13 @@ document.getElementById('search').addEventListener('submit', (e) => {
 async function renderHome() {
   const [summary, platoons] = await Promise.all([api('/summary'), api('/platoons')]);
   view.innerHTML = html`
-    <h1>ימ"ח מסייעת</h1>
-    <p class="sub">בחר מחלקה כדי לנהל את החיילים ואת הציוד שבחתימתם.</p>
+    <div class="home-hero">
+      <img class="home-logo" src="logo.png" alt="סמל ימ&quot;ח מסייעת">
+      <div>
+        <h1>ימ"ח מסייעת</h1>
+        <p class="sub">בחר מחלקה כדי לנהל את החיילים ואת הציוד שבחתימתם.</p>
+      </div>
+    </div>
     <div class="stats">
       <div class="stat"><div class="v">${summary.soldiers}</div><div class="l">חיילים</div></div>
       <div class="stat"><div class="v">${summary.item_types}</div><div class="l">סוגי פריטים</div></div>
