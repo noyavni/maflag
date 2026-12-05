@@ -31,6 +31,7 @@ async function ensureLatestVersion() {
   await ensureLatestVersion();
   globalThis.__SQL = await initSqlJs();
   // בתוך claude.ai: המאגר של ה-artifact. באתר העצמאי: Supabase. אחרת: שמירה מקומית.
+  if (window.MAFLAG_PREVIEW) return startPreview(window.MAFLAG_PREVIEW);
   const sharedDb = await connectSharedDb();
   if (sharedDb) return startShared(sharedDb, { confirmLinks: false });
   if (SUPABASE_CONFIG && typeof __SITE__ !== 'undefined' && __SITE__) return startShared(connectSupabase(SUPABASE_CONFIG), { confirmLinks: true });
@@ -68,6 +69,76 @@ async function ensureLatestVersion() {
   s.src = typeof __VERSION__ !== 'undefined' ? `app.js?v=${__VERSION__}` : 'app.js';
   document.body.appendChild(s);
 })();
+
+// ---------- תצוגה: המערכת עובדת עם נתוני דוגמה, מחוברת כמנהל או כמשתמש ----------
+const PREVIEW_USERS = {
+  admin: { username: 'admin', password: 'admin1234', display_name: 'סמל מור צאיירי', label: 'מנהל מרכזי' },
+  user: { username: 'user', password: 'user1234', display_name: 'רב"ט נדב פרי', label: 'משתמש' },
+};
+function startPreview(role) {
+  const base = location.href.split('#')[0].replace(/[^/]*$/, '');
+  let api;
+  try {
+    globalThis.__DEMO_DB_BYTES = loadSavedDb();
+    api = createDemoApi({ confirmBase: base + 'preview' });
+  } catch {
+    resetDemo();
+    globalThis.__DEMO_DB_BYTES = null;
+    api = createDemoApi({ confirmBase: base + 'preview' });
+  }
+  const call = (method, path, body) => api.handle(method, path, body);
+  if (call('GET', '/auth/status')[1].needs_setup) {
+    // הפעלה ראשונה: מנהל, משתמש, ומעט פעילות לדוגמה
+    call('POST', '/auth/setup', PREVIEW_USERS.admin);
+    call('POST', '/users', PREVIEW_USERS.user);
+    const platoons = call('GET', '/platoons')[1];
+    const items = call('GET', '/items')[1].filter((i) => !i.platoon_id && !i.serialized && i.available > 10);
+    for (const [n, p] of platoons.slice(0, 4).entries()) {
+      const unit = call('GET', `/platoons/${p.id}`)[1];
+      unit.soldiers.slice(0, 3 + n).forEach((s, k) => {
+        const lines = items.slice((k + n) % 4, (k + n) % 4 + 2).map((i) => ({ item_id: i.id, quantity: 1 }));
+        const r = call('POST', `/soldiers/${s.id}/sign`, { lines });
+        if (k % 2 === 0 && r[1]?.message?.confirm_url) api.confirm(r[1].message.confirm_url.split('/c/')[1]);
+      });
+    }
+    call('PUT', `/soldiers/${call('GET', `/platoons/${platoons[2].id}`)[1].soldiers.at(-1).id}`, { role: 'מלאך שומר' });
+    call('POST', '/auth/register', { display_name: (() => { const s = call('GET', `/platoons/${platoons[1].id}`)[1].soldiers[4]; return `${s.first_name} ${s.last_name}`; })(), username: 'new.soldier' });
+  }
+  const me = PREVIEW_USERS[role];
+  if (call('GET', '/auth/status')[1].user?.username !== me.username) call('POST', '/auth/login', me);
+
+  const realFetch = window.fetch.bind(window);
+  window.fetch = async (url, opts = {}) => {
+    const u = String(url);
+    if (!u.startsWith('/api')) return realFetch(url, opts);
+    const [status, data] = api.handle((opts.method || 'GET').toUpperCase(), u.slice(4), opts.body ? JSON.parse(opts.body) : undefined);
+    return new Response(status === 204 ? null : JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json' } });
+  };
+
+  const other = role === 'admin' ? 'user' : 'admin';
+  const bar = document.createElement('div');
+  bar.className = 'demo-bar preview-bar';
+  bar.innerHTML = `<span><b>תצוגה: ${me.label}</b> · נתוני דוגמה, לא המערכת האמיתית. הודעות לא נשלחות.
+      כניסה: <b dir="ltr">${me.username}</b> / <b dir="ltr">${me.password}</b></span>
+    <span class="preview-links">
+      <a href="preview-${other}.html">מעבר לתצוגת ${PREVIEW_USERS[other].label}</a>
+      <a href="./">למערכת האמיתית</a>
+      <button type="button" id="demo-reset">איפוס</button>
+    </span>`;
+  document.body.prepend(bar);
+  const btn = bar.querySelector('#demo-reset');
+  btn.addEventListener('click', () => {
+    if (btn.dataset.armed) { resetDemo(); localStorage.removeItem(`maflag-preview-session-${other}`); location.hash = ''; location.reload(); return; }
+    btn.dataset.armed = '1';
+    btn.textContent = 'ללחוץ שוב לאיפוס';
+    setTimeout(() => { delete btn.dataset.armed; btn.textContent = 'איפוס'; }, 4000);
+  });
+  setupPhone(api);
+  const s = document.createElement('script');
+  s.type = 'module';
+  s.src = typeof __VERSION__ !== 'undefined' ? `app.js?v=${__VERSION__}` : 'app.js';
+  document.body.appendChild(s);
+}
 
 function setupBanner() {
   const bar = document.createElement('div');

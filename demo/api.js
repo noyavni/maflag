@@ -6,8 +6,10 @@ import { createAuth } from '../server/auth.js';
 import { ValidationError } from '../server/validate.js';
 import { whatsappLink } from '../server/notify.js';
 
-const TOKEN_KEY = 'maflag-demo-session';
-const DB_KEY = 'maflag-demo-db-v8'; // גרסה חדשה של נתוני הדוגמה: יום גיוס ויום שחרור
+// בתצוגות (מנהל / משתמש) הנתונים נשמרים בנפרד מהמערכת, וכל תצוגה מחוברת כמשתמש אחר
+const PREVIEW = globalThis.MAFLAG_PREVIEW;
+const TOKEN_KEY = PREVIEW ? `maflag-preview-session-${PREVIEW}` : 'maflag-demo-session';
+const DB_KEY = PREVIEW ? 'maflag-preview-db-v1' : 'maflag-demo-db-v8'; // גרסה חדשה של נתוני הדוגמה: יום גיוס ויום שחרור
 const storage = (() => { try { localStorage.setItem('__t', '1'); localStorage.removeItem('__t'); return localStorage; } catch { return null; } })();
 const memory = {};
 const getItem = (k) => (storage ? storage.getItem(k) : memory[k] ?? null);

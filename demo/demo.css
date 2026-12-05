@@ -35,3 +35,8 @@
   background: #1f2a1f; color: #fff; padding: 6px 12px; border-radius: 999px; font-size: .85rem; opacity: .9; }
 .sync-pill[hidden] { display: none; }
 .sync-pill[data-state="error"] { background: #a33a2c; }
+
+/* תצוגות מנהל / משתמש */
+.preview-bar { flex-wrap: wrap; gap: 6px 14px; }
+.preview-links { display: inline-flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; }
+.preview-links a { color: #4a3b00; font-weight: 600; }

@@ -62,4 +62,11 @@ html = html
   .replace('<script src="app.js" type="module"></script>', `<script src="demo.js?v=${VERSION}"></script>`);
 fs.writeFileSync(path.join(out, 'index.html'), html);
 if (site) fs.writeFileSync(path.join(out, 'version.json'), JSON.stringify({ version: VERSION }));
+// תצוגות: המערכת עובדת עם נתוני דוגמה, מחוברת כמנהל או כמשתמש (preview-admin.html, preview-user.html)
+if (site) for (const role of ['admin', 'user']) {
+  fs.writeFileSync(path.join(out, `preview-${role}.html`), html
+    .replace(/\s*<link rel="manifest"[^>]*>/, '')
+    .replace('<meta charset="utf-8">', `<meta charset="utf-8">\n  <meta name="robots" content="noindex">`)
+    .replace(`<script src="demo.js?v=${VERSION}"></script>`, `<script>window.MAFLAG_PREVIEW = '${role}';</script>\n  <script src="demo.js?v=${VERSION}"></script>`));
+}
 for (const f of fs.readdirSync(out)) console.log(f, fs.statSync(path.join(out, f)).size);
