@@ -73,7 +73,9 @@ export function createAuth(db, audit) {
     },
 
     logout(token) {
+      const user = this.userForToken(token);
       q('DELETE FROM sessions WHERE token = ?').run(token);
+      if (user) audit(user, 'logout', { details: 'יציאה מהמערכת' });
     },
 
     userForToken(token) {

@@ -99,7 +99,8 @@ const TYPE_LABEL = { sign: 'חתימה', return: 'זיכוי', stock: 'מלאי'
 const ACTION_LABEL = {
   sign: ['חתימה', 'sign'], return: ['זיכוי', 'return'], stock: ['עדכון מלאי', 'stock'],
   soldier_create: ['הוספת חייל', ''], soldier_update: ['עדכון פרטים', ''], soldier_delete: ['מחיקת חייל', 'low'],
-  item_create: ['פריט חדש', 'stock'], item_update: ['שיוך פריט', 'stock'], message: ['הודעה', ''], login: ['כניסה', ''],
+  item_create: ['פריט חדש', 'stock'], item_update: ['שיוך פריט', 'stock'], item_delete: ['מחיקת פריט', 'low'],
+  message: ['הודעה', ''], login: ['כניסה', ''], logout: ['יציאה', ''],
   confirm: ['אישור החייל', 'confirm'],
   user_create: ['הגדרת משתמש', ''], user_update: ['עדכון משתמש', ''], password_change: ['שינוי סיסמה', ''],
 };
@@ -740,9 +741,36 @@ function bindNewItemForm(form, fixed, done) {
 
 const assignLabel = (i) => (i.platoon_name ? html`<span class="badge dedicated">ייעודי · ${i.platoon_name}</span>` : html`<span class="badge">כללי</span>`);
 
+/** מחיקת פריט מהמלאי (מנהל בלבד). פריט שנמצא בחתימת חייל לא ניתן למחוק. */
+function deleteItemFlow(item, after) {
+  if (item.assigned > 0) {
+    openModal(html`<h2>לא ניתן למחוק את ${item.name}</h2>
+      <p>${item.assigned} יחידות של הפריט עדיין בחתימת חיילים. יש לזכות אותן קודם, ואז אפשר יהיה למחוק.</p>
+      <div class="actions"><a class="btn" href="#/item/${item.id}" data-close>לרשימת החותמים</a><button class="secondary" data-close>סגירה</button></div>`);
+    return;
+  }
+  openModal(html`<h2>מחיקת ${item.name}</h2>
+    <p>הפריט יוסר מהמלאי (${item.serialized ? `${item.total} יחידות לפי מספר סידורי` : `כמות ${item.total}`}) ולא ניתן יהיה להחתים עליו.
+       ההיסטוריה שלו (חתימות וזיכויים קודמים) נשמרת ביומן. המחיקה תירשם ביומן הפעולות בשמך.</p>
+    <form id="del-item" class="stack">
+      <label>סיבת המחיקה (לא חובה)<input name="reason" maxlength="200" placeholder="לדוגמה: הוצא משימוש, הועבר לגדוד"></label>
+      <div class="actions"><button type="submit" class="danger">מחיקת הפריט</button><button type="button" class="secondary" data-close>ביטול</button></div>
+    </form>`);
+  document.getElementById('del-item').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    try {
+      await api('/items/' + item.id, { method: 'DELETE', body: { reason: e.target.reason.value } });
+      modal.close();
+      toast(`${item.name} נמחק מהמלאי`);
+      after();
+    } catch (err) { toast(err.message, true); }
+  });
+}
+
 // ---------- מלאי ----------
 async function renderInventory() {
   const [items, platoons] = await Promise.all([api('/items'), api('/platoons')]);
+  const isAdmin = currentUser.role === 'admin';
   view.innerHTML = html`
     <h1>מלאי המחסן</h1>
     <p class="sub">המלאי הזמין מתעדכן אוטומטית בכל חתימה וזיכוי.</p>
@@ -754,13 +782,15 @@ async function renderInventory() {
         <span class="sub" id="inv-count" style="margin:0;align-self:end"></span>
       </div>
       <table id="inv-table">
-        <thead><tr><th>פריט</th><th>קטגוריה</th><th>שיוך</th><th>ניהול</th><th class="num">סה"כ</th><th class="num">בחתימה</th><th class="num">זמין</th></tr></thead>
+        <thead><tr><th>פריט</th><th>קטגוריה</th><th>שיוך</th><th>ניהול</th><th class="num">סה"כ</th><th class="num">בחתימה</th><th class="num">זמין</th>${isAdmin ? html`<th></th>` : ''}</tr></thead>
         <tbody>
         ${items.map((i) => html`
           <tr class="clickable" data-href="#/item/${i.id}" data-text="${normalize(`${i.name} ${i.category} ${i.platoon_name ?? 'כללי'}`)}">
             <td>${i.name}</td><td>${i.category}</td><td>${assignLabel(i)}</td><td>${i.serialized ? 'לפי מספר סידורי' : 'כמותי'}</td>
             <td class="num">${i.total}</td><td class="num">${i.assigned}</td>
             <td class="num">${i.total && i.available / i.total < 0.15 ? html`<span class="badge low">${i.available}</span>` : i.available}</td>
+            ${isAdmin ? html`<td class="num"><button class="small secondary danger-outline" data-del-item="${i.id}"
+              title="${i.assigned ? 'יש לזכות את כל היחידות לפני מחיקה' : 'מחיקת הפריט מהמלאי'}">מחיקה</button></td>` : ''}
           </tr>`)}
         </tbody>
       </table>
@@ -775,6 +805,8 @@ async function renderInventory() {
       </form>
     </div>`;
   bindRowLinks();
+  view.querySelectorAll('[data-del-item]').forEach((b) => b.addEventListener('click', () =>
+    deleteItemFlow(items.find((i) => i.id === Number(b.dataset.delItem)), renderInventory)));
   const invSearch = document.getElementById('inv-search');
   const filterInventory = () => {
     const words = normalize(invSearch.value).split(' ').filter(Boolean);
@@ -795,7 +827,10 @@ async function renderItem(itemId) {
   const [item, platoons] = await Promise.all([api('/items/' + itemId), api('/platoons')]);
   view.innerHTML = html`
     <div class="crumbs"><a href="#/inventory">מלאי</a> / ${item.name}</div>
-    <h1>${item.name}</h1>
+    <div class="actions" style="justify-content:space-between">
+      <h1>${item.name}</h1>
+      ${currentUser.role === 'admin' ? html`<button class="secondary danger-outline" id="delete-item">מחיקת פריט</button>` : ''}
+    </div>
     <p class="sub">${item.category} · ${item.serialized ? 'מנוהל לפי מספר סידורי' : 'פריט כמותי'} · ${assignLabel(item)}</p>
     ${currentUser.role === 'admin' ? html`
     <form id="assign" class="actions" style="margin-bottom:16px">
@@ -839,6 +874,8 @@ async function renderItem(itemId) {
       <div class="mono" style="line-height:1.9">${item.units.filter((u) => !u.soldier_id).map((u) => u.serial).join(' · ') || '—'}</div>
     </div>` : ''}`;
   bindRowLinks();
+  document.getElementById('delete-item')?.addEventListener('click', () =>
+    deleteItemFlow(item, () => { location.hash = '#/inventory'; }));
   document.getElementById('assign')?.addEventListener('submit', async (e) => {
     e.preventDefault();
     try {
@@ -860,34 +897,148 @@ async function renderItem(itemId) {
 }
 
 // ---------- יומנים ----------
+/** תאריך מקומי (שעון ישראל, YYYY-MM-DD) → חותמת UTC של חצות באותו יום, כפי שנשמרת במסד. */
+function israelMidnightUtc(day) {
+  const [y, m, d] = day.split('-').map(Number);
+  const guess = Date.UTC(y, m - 1, d);
+  const parts = Object.fromEntries(new Intl.DateTimeFormat('en-US', {
+    timeZone: 'Asia/Jerusalem', hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit',
+  }).formatToParts(new Date(guess)).map((p) => [p.type, p.value]));
+  const local = Date.UTC(+parts.year, +parts.month - 1, +parts.day, +parts.hour, +parts.minute);
+  return new Date(guess - (local - guess)).toISOString().replace('T', ' ').replace('Z', '');
+}
+const nextDay = (day) => new Date(Date.UTC(...day.split('-').map((n, i) => Number(n) - (i === 1 ? 1 : 0))) + 864e5).toISOString().slice(0, 10);
+const parseUtc = (s) => new Date(s.replace(' ', 'T') + 'Z');
+const israelDay = (s) => parseUtc(s).toLocaleDateString('en-CA', { timeZone: 'Asia/Jerusalem' });
+const fmtDay = (s) => parseUtc(s).toLocaleDateString('he-IL', { timeZone: 'Asia/Jerusalem', weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+const fmtTime = (s) => parseUtc(s).toLocaleTimeString('he-IL', { timeZone: 'Asia/Jerusalem', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false });
+const ROLE_NAME = { admin: 'מנהל מרכזי', operator: 'משתמש' };
+const who = (j) => (j.user_name ? j.user_name : j.action === 'confirm' ? 'החייל (אישור בקישור)' : '—');
+
 async function renderLog() {
   const isAdmin = currentUser.role === 'admin';
-  const filter = new URLSearchParams(location.hash.split('?')[1] || '').get('user') || '';
-  const [rows, users] = await Promise.all([
-    api('/audit?limit=500' + (filter ? '&user_id=' + filter : '')),
-    isAdmin ? api('/users') : Promise.resolve([]),
-  ]);
+  const f = Object.fromEntries(new URLSearchParams(location.hash.split('?')[1] || ''));
+  const LIMIT = 1000;
+  const qs = new URLSearchParams({ limit: LIMIT });
+  if (f.user) qs.set('user_id', f.user);
+  if (f.cat) qs.set('category', f.cat);
+  if (f.from) qs.set('from', israelMidnightUtc(f.from));
+  if (f.to) qs.set('to', israelMidnightUtc(nextDay(f.to)));
+  if (f.q) qs.set('q', f.q);
+  const [rows, summary] = await Promise.all([api('/audit?' + qs), api('/audit/summary')]);
+  const link = (changes) => {
+    const next = new URLSearchParams({ ...f, ...changes });
+    for (const [k, v] of [...next]) if (!v) next.delete(k);
+    return '#/log' + (String(next) ? '?' + next : '');
+  };
+  const MAIN_CATS = ['sign', 'return', 'add', 'delete'];
+  const catLabel = Object.fromEntries(summary.categories.map((c) => [c.key, c.label]));
+  const userName = summary.users.find((u) => String(u.id) === f.user)?.display_name ?? (f.user === 'none' ? 'חיילים (אישורים)' : '');
+
+  // קיבוץ לפי ימים, כדי שהיומן יהיה מסודר וקריא
+  const days = [];
+  for (const r of rows) {
+    const key = israelDay(r.created_at);
+    if (days.at(-1)?.key !== key) days.push({ key, label: fmtDay(r.created_at), rows: [] });
+    days.at(-1).rows.push(r);
+  }
+  const target = (j) => {
+    if (j.first_name) return html`<a href="#/soldier/${j.soldier_id}">${j.first_name} ${j.last_name}</a>`;
+    if (j.item_id && j.item_name) return j.item_deleted ? html`<span class="sub">${j.item_name}</span>` : html`<a href="#/item/${j.item_id}">${j.item_name}</a>`;
+    return '—';
+  };
+  const active = f.user || f.cat || f.from || f.to || f.q;
+
   view.innerHTML = html`
     <h1>יומן פעולות</h1>
-    <p class="sub">${isAdmin ? 'כל הפעולות במערכת: מי ביצע, מה ומתי.' : 'הפעולות שביצעת במערכת.'}</p>
-    ${isAdmin ? html`
-    <div class="actions" style="margin-bottom:12px">
-      <label style="flex:0 0 260px">סינון לפי משתמש
-        <select id="user-filter"><option value="">כל המשתמשים</option>
-          ${users.map((u) => html`<option value="${u.id}" ${String(u.id) === filter ? 'selected' : ''}>${u.display_name}</option>`)}
+    <p class="sub">${isAdmin ? 'כל פעולה במערכת נרשמת כאן: מי ביצע, מה בדיוק ומתי (שעון ישראל, כולל שניות). לחצו על משתמש כדי לראות רק את הפעולות שלו.'
+      : 'הפעולות שביצעת במערכת.'}</p>
+
+    <div class="log-users">
+      ${summary.users.map((u) => html`
+        <a class="log-user ${String(u.id) === f.user ? 'active' : ''}" href="${link({ user: String(u.id) === f.user ? '' : String(u.id) })}">
+          <div class="log-user-head">
+            <strong>${u.display_name}</strong>
+            <span class="badge ${u.role === 'admin' ? 'confirm' : ''}">${ROLE_NAME[u.role]}</span>
+            ${u.active ? '' : html`<span class="badge low">מושבת</span>`}
+          </div>
+          <div class="sub mono" style="margin:0">${u.username}</div>
+          <div class="log-user-stats">
+            ${MAIN_CATS.map((c) => html`<span><b>${u[c] ?? 0}</b> ${catLabel[c]}</span>`)}
+          </div>
+          <div class="sub" style="margin:0">${u.total} פעולות${u.last_at ? ` · אחרונה: ${fmtDate(u.last_at)}` : ''}</div>
+        </a>`)}
+      ${summary.soldiers?.total ? html`
+        <a class="log-user ${f.user === 'none' ? 'active' : ''}" href="${link({ user: f.user === 'none' ? '' : 'none' })}">
+          <div class="log-user-head"><strong>חיילים</strong><span class="badge confirm">אישור ציוד</span></div>
+          <div class="sub" style="margin:0">אישורים שהחיילים ביצעו בקישור ששלחנו להם</div>
+          <div class="sub" style="margin:0">${summary.soldiers.total} אישורים · אחרון: ${fmtDate(summary.soldiers.last_at)}</div>
+        </a>` : ''}
+    </div>
+
+    <form id="log-filter" class="panel log-filter">
+      ${isAdmin ? html`<label>בוצע ע"י
+        <select name="user"><option value="">כל המשתמשים</option>
+          ${summary.users.map((u) => html`<option value="${u.id}" ${String(u.id) === f.user ? 'selected' : ''}>${u.display_name} (${ROLE_NAME[u.role]})</option>`)}
+          <option value="none" ${f.user === 'none' ? 'selected' : ''}>חיילים (אישורים)</option>
+        </select></label>` : ''}
+      <label>סוג פעולה
+        <select name="cat"><option value="">כל הפעולות</option>
+          ${summary.categories.map((c) => html`<option value="${c.key}" ${c.key === f.cat ? 'selected' : ''}>${c.label}</option>`)}
         </select></label>
-    </div>` : ''}
-    <div class="panel">
+      <label>מתאריך<input type="date" name="from" value="${f.from ?? ''}"></label>
+      <label>עד תאריך<input type="date" name="to" value="${f.to ?? ''}"></label>
+      <label style="flex:2 1 200px">חיפוש חופשי<input type="search" name="q" value="${f.q ?? ''}" placeholder="שם חייל, פריט, מספר סידורי..."></label>
+      <div class="actions" style="align-self:end">
+        <button type="submit">סינון</button>
+        ${active ? html`<a class="btn secondary" href="#/log">ניקוי</a>` : ''}
+      </div>
+    </form>
+
+    <div class="panel" style="margin-top:16px">
+      <div class="actions" style="justify-content:space-between;margin-bottom:8px">
+        <div class="sub" style="margin:0">
+          ${rows.length} פעולות${userName ? ` של ${userName}` : ''}${f.cat ? ` · ${catLabel[f.cat]}` : ''}${rows.length >= LIMIT ? ` (מוצגות ${LIMIT} האחרונות, צמצמו בעזרת הסינון)` : ''}
+        </div>
+        ${rows.length ? html`<button class="secondary small" id="log-csv">ייצוא לאקסל (CSV)</button>` : ''}
+      </div>
       ${rows.length ? html`
-      <table><thead><tr><th>תאריך ושעה</th><th>בוצע ע"י</th><th>פעולה</th><th>חייל</th><th>פירוט</th></tr></thead><tbody>
-      ${rows.map((j) => html`<tr ${raw(j.first_name ? `class="clickable" data-href="#/soldier/${j.soldier_id}"` : j.item_id ? `class="clickable" data-href="#/item/${j.item_id}"` : '')}>
-        <td class="when">${fmtDate(j.created_at)}</td><td class="who">${j.user_name ?? (j.action === 'confirm' ? 'החייל' : '—')}</td><td>${actionBadge(j.action)}</td>
-        <td>${j.first_name ? `${j.first_name} ${j.last_name}` : '—'}</td><td>${j.details}</td></tr>`)}
-      </tbody></table>` : raw('<div class="empty">אין פעולות עדיין</div>')}
+      <table class="log-table">
+        <thead><tr><th style="width:90px">שעה</th><th style="width:190px">בוצע ע"י</th><th style="width:120px">פעולה</th><th style="width:170px">חייל / פריט</th><th>פירוט</th></tr></thead>
+        ${days.map((d) => html`
+        <tbody>
+          <tr class="day-row"><td colspan="5">${d.label} <span class="sub">· ${d.rows.length} פעולות</span></td></tr>
+          ${d.rows.map((j) => html`
+          <tr class="${['message', 'login', 'logout'].includes(j.action) ? 'minor' : ''}">
+            <td class="when mono">${fmtTime(j.created_at)}</td>
+            <td class="who">${who(j)}${j.user_role ? html`<div class="sub" style="margin:0;font-size:.78rem">${ROLE_NAME[j.user_role]}</div>` : ''}</td>
+            <td>${actionBadge(j.action)}</td>
+            <td>${target(j)}</td>
+            <td>${j.details}</td>
+          </tr>`)}
+        </tbody>`)}
+      </table>` : raw('<div class="empty">לא נמצאו פעולות</div>')}
     </div>`;
-  bindRowLinks();
-  document.getElementById('user-filter')?.addEventListener('change', (e) => {
-    location.hash = '#/log' + (e.target.value ? '?user=' + e.target.value : '');
+
+  const form = document.getElementById('log-filter');
+  form.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const d = formData(form);
+    location.hash = link({ user: d.user ?? '', cat: d.cat, from: d.from, to: d.to, q: d.q.trim() });
+  });
+  form.querySelectorAll('select, input[type=date]').forEach((el) => el.addEventListener('change', () => form.requestSubmit()));
+  document.getElementById('log-csv')?.addEventListener('click', () => {
+    const cell = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+    const lines = [['תאריך ושעה', 'בוצע ע"י', 'תפקיד במערכת', 'פעולה', 'חייל', 'פריט', 'פירוט'].map(cell).join(',')];
+    for (const j of rows) {
+      lines.push([fmtDate(j.created_at), who(j), ROLE_NAME[j.user_role] ?? '', (ACTION_LABEL[j.action] ?? [j.action])[0],
+        j.first_name ? `${j.first_name} ${j.last_name} (${j.personal_number})` : '', j.item_name ?? '', j.details].map(cell).join(','));
+    }
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob(['﻿' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' }));
+    a.download = `יומן-פעולות-${new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Jerusalem' })}.csv`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   });
 }
 

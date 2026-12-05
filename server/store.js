@@ -18,6 +18,23 @@ const CONFIRM_COLS = `
   END AS confirm_status,
   (SELECT MAX(t.confirmed_at) FROM transactions t WHERE t.soldier_id = s.id AND t.type = 'sign') AS confirmed_at`;
 
+/**
+ * קטגוריות ביומן הפעולות, לסינון ולסיכום לפי משתמש.
+ * כל פעולה במערכת שייכת לקטגוריה אחת בדיוק.
+ */
+export const AUDIT_CATEGORIES = [
+  { key: 'sign', label: 'החתמות', actions: ['sign'] },
+  { key: 'return', label: 'זיכויים', actions: ['return'] },
+  { key: 'add', label: 'הוספות', actions: ['soldier_create', 'item_create', 'user_create'] },
+  { key: 'update', label: 'עדכונים', actions: ['soldier_update', 'item_update', 'user_update', 'password_change'] },
+  { key: 'stock', label: 'עדכוני מלאי', actions: ['stock'] },
+  { key: 'delete', label: 'מחיקות', actions: ['soldier_delete', 'item_delete'] },
+  { key: 'confirm', label: 'אישורי חיילים', actions: ['confirm'] },
+  { key: 'message', label: 'הודעות', actions: ['message'] },
+  { key: 'session', label: 'כניסות ויציאות', actions: ['login', 'logout'] },
+];
+const UTC_STAMP = /^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d(\.\d{1,3})?$/;
+
 const lineText = (r) => `${r.item_name}${r.serial ? ` (צ' ${r.serial})` : ''}${r.quantity > 1 ? ` × ${r.quantity}` : ''}`;
 const soldierText = (s) => `${s.first_name} ${s.last_name} (מ.א. ${s.personal_number})`;
 
@@ -33,13 +50,15 @@ export function createStore(db) {
   const audit = createAudit(db);
   const journalSql = `
     SELECT l.id, l.action, l.details, l.created_at, l.soldier_id, l.item_id,
-           u.display_name AS user_name, u.username,
-           s.first_name, s.last_name, s.personal_number
-    FROM audit_log l LEFT JOIN users u ON u.id = l.user_id LEFT JOIN soldiers s ON s.id = l.soldier_id`;
+           u.display_name AS user_name, u.username, u.role AS user_role,
+           s.first_name, s.last_name, s.personal_number,
+           i.name AS item_name, i.deleted_at AS item_deleted
+    FROM audit_log l LEFT JOIN users u ON u.id = l.user_id LEFT JOIN soldiers s ON s.id = l.soldier_id
+    LEFT JOIN items i ON i.id = l.item_id`;
 
   function itemStock(itemId) {
     return q(`
-      SELECT i.id, i.name, i.category, i.serialized, i.platoon_id,
+      SELECT i.id, i.name, i.category, i.serialized, i.platoon_id, i.deleted_at,
              (SELECT name FROM platoons p WHERE p.id = i.platoon_id) AS platoon_name,
              CASE WHEN i.serialized = 1 THEN (SELECT COUNT(*) FROM item_units u WHERE u.item_id = i.id)
                   ELSE i.total_qty END AS total,
@@ -61,6 +80,7 @@ export function createStore(db) {
   function requireItem(id) {
     const item = withAvailable(itemStock(id));
     if (!item) throw new ValidationError(`פריט ${id} לא נמצא`, 404);
+    if (item.deleted_at) throw new ValidationError(`הפריט ${item.name} נמחק מהמלאי`, 404);
     return item;
   }
 
@@ -89,7 +109,7 @@ export function createStore(db) {
                (SELECT COUNT(DISTINCT t.soldier_id) FROM transactions t JOIN soldiers s ON s.id = t.soldier_id
                   WHERE s.platoon_id = p.id AND t.type = 'sign' AND t.confirmed_at IS NULL
                   AND EXISTS (SELECT 1 FROM assignments a WHERE a.soldier_id = s.id)) AS pending_confirmations,
-               (SELECT COUNT(*) FROM items i WHERE i.platoon_id = p.id) AS dedicated_items
+               (SELECT COUNT(*) FROM items i WHERE i.platoon_id = p.id AND i.deleted_at IS NULL) AS dedicated_items
         FROM platoons p ORDER BY p.id`).all();
     },
 
@@ -99,7 +119,7 @@ export function createStore(db) {
         SELECT ${SOLDIER_COLS}, ${CONFIRM_COLS},
                COALESCE((SELECT SUM(a.quantity) FROM assignments a WHERE a.soldier_id = s.id), 0) AS items_signed
         FROM soldiers s WHERE s.platoon_id = ? ORDER BY s.id`).all(id);
-      const equipment = q('SELECT id FROM items WHERE platoon_id = ? ORDER BY category, name').all(id)
+      const equipment = q('SELECT id FROM items WHERE platoon_id = ? AND deleted_at IS NULL ORDER BY category, name').all(id)
         .map((r) => withAvailable(itemStock(r.id)));
       return { ...platoon, soldiers, equipment };
     },
@@ -228,7 +248,7 @@ export function createStore(db) {
 
     // ---------- מלאי ----------
     listItems() {
-      const items = q('SELECT id FROM items ORDER BY category, name').all()
+      const items = q('SELECT id FROM items WHERE deleted_at IS NULL ORDER BY category, name').all()
         .map((r) => withAvailable(itemStock(r.id)));
       return items;
     },
@@ -282,6 +302,25 @@ export function createStore(db) {
       audit(actor, 'item_update', { item_id: id,
         details: `${item.name}: שיוך ${item.platoon_name ? `ייעודי ל${item.platoon_name}` : 'כללי'} ← ${platoon ? `ייעודי ל${platoon.name}` : 'כללי'}` });
       return requireItem(id);
+    },
+
+    /**
+     * מחיקת פריט מהמלאי. רק פריט שאינו בחתימת אף חייל.
+     * המחיקה "רכה": הפריט נעלם מהמלאי ומהחתימות, אך ההיסטוריה (חתימות קודמות ויומנים) נשמרת.
+     */
+    deleteItem(actor, id, reason) {
+      const item = requireItem(id);
+      if (item.assigned > 0)
+        throw new ValidationError(`לא ניתן למחוק את ${item.name}: ${item.assigned} יחידות עדיין בחתימת חיילים. יש לזכות אותן קודם.`, 409);
+      tx(db, () => {
+        // משחררים את השם כדי שאפשר יהיה ליצור בעתיד פריט חדש באותו שם
+        q(`UPDATE items SET deleted_at = strftime('%Y-%m-%d %H:%M:%f', 'now'), name = ? WHERE id = ?`)
+          .run(`${item.name} (נמחק #${id})`, id);
+        const why = String(reason ?? '').trim().slice(0, 200);
+        audit(actor, 'item_delete', { item_id: id,
+          details: `נמחק פריט מהמלאי: ${item.name} (${item.category}${item.platoon_name ? `, ייעודי ל${item.platoon_name}` : ''}) – `
+            + `${item.serialized ? `${item.total} יחידות לפי מספר סידורי` : `כמות ${item.total}`}${why ? ` – סיבה: ${why}` : ''}` });
+      });
     },
 
     /** הוספה / הורדה של מלאי. פריט כמותי: { delta } ; פריט סריאלי: { add_serials, remove_serials } */
@@ -430,10 +469,40 @@ export function createStore(db) {
                 ORDER BY m.id DESC LIMIT ?`).all(limit);
     },
 
-    listAudit({ limit = 200, userId } = {}) {
-      return userId
-        ? q(`${journalSql} WHERE l.user_id = ? ORDER BY l.id DESC LIMIT ?`).all(userId, limit)
-        : q(`${journalSql} ORDER BY l.id DESC LIMIT ?`).all(limit);
+    /**
+     * יומן הפעולות עם סינון: משתמש, קטגוריה, טווח זמן (UTC) וחיפוש חופשי.
+     * userId = 'none' מחזיר פעולות שלא בוצעו ע"י משתמש (אישורי חיילים).
+     */
+    listAudit({ limit = 200, userId, category, from, to, text } = {}) {
+      const where = [];
+      const args = [];
+      if (userId === 'none') where.push('l.user_id IS NULL');
+      else if (userId) { where.push('l.user_id = ?'); args.push(Number(userId)); }
+      const cat = AUDIT_CATEGORIES.find((c) => c.key === category);
+      if (cat) { where.push(`l.action IN (${cat.actions.map(() => '?').join(', ')})`); args.push(...cat.actions); }
+      if (from && UTC_STAMP.test(from)) { where.push('l.created_at >= ?'); args.push(from); }
+      if (to && UTC_STAMP.test(to)) { where.push('l.created_at < ?'); args.push(to); }
+      const t = String(text ?? '').trim();
+      if (t) {
+        where.push(`(l.details LIKE ? OR u.display_name LIKE ? OR s.first_name || ' ' || s.last_name LIKE ? OR s.personal_number LIKE ? OR i.name LIKE ?)`);
+        args.push(...Array(5).fill(`%${t}%`));
+      }
+      return q(`${journalSql} ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY l.id DESC LIMIT ?`).all(...args, limit);
+    },
+
+    /** סיכום פעולות לכל משתמש: כמה פעולות מכל קטגוריה ומתי הפעולה האחרונה. */
+    auditSummary(userId) {
+      const sums = AUDIT_CATEGORIES.map((c) =>
+        `SUM(CASE WHEN l.action IN (${c.actions.map((a) => `'${a}'`).join(', ')}) THEN 1 ELSE 0 END) AS "${c.key}"`).join(',\n');
+      const users = q(`
+        SELECT u.id, u.display_name, u.username, u.role, u.active,
+               COUNT(l.id) AS total, MAX(l.created_at) AS last_at, ${sums}
+        FROM users u LEFT JOIN audit_log l ON l.user_id = u.id
+        ${userId ? 'WHERE u.id = ?' : ''}
+        GROUP BY u.id ORDER BY u.role = 'admin' DESC, u.display_name`).all(...(userId ? [userId] : []));
+      const soldiers = userId ? null
+        : q("SELECT COUNT(*) AS total, MAX(created_at) AS last_at FROM audit_log WHERE user_id IS NULL").get();
+      return { categories: AUDIT_CATEGORIES.map(({ key, label }) => ({ key, label })), users, soldiers };
     },
 
     logMessage(actor, { soldier_id, transaction_id, phone, body, channel, status, error }) {

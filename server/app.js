@@ -100,9 +100,13 @@ export function createApp({ db, notifier, secureCookies = false, publicUrl = '' 
   api.put('/users/:id', adminOnly, (req, res) => res.json(auth.updateUser(req.user, id(req), req.body)));
   api.get('/audit', (req, res) => {
     // משתמש רגיל רואה רק את הפעולות שלו; המנהל רואה הכל ויכול לסנן לפי משתמש.
-    const userId = req.user.role === 'admin' ? (Number(req.query.user_id) || undefined) : req.user.id;
-    res.json(store.listAudit({ limit: Math.min(Number(req.query.limit) || 200, 1000), userId }));
+    const userId = req.user.role === 'admin' ? (req.query.user_id === 'none' ? 'none' : Number(req.query.user_id) || undefined) : req.user.id;
+    res.json(store.listAudit({
+      limit: Math.min(Number(req.query.limit) || 200, 1000), userId,
+      category: req.query.category, from: req.query.from, to: req.query.to, text: req.query.q,
+    }));
   });
+  api.get('/audit/summary', (req, res) => res.json(store.auditSummary(req.user.role === 'admin' ? undefined : req.user.id)));
 
   api.get('/summary', (req, res) => res.json({ ...store.summary(), message_channel: notifier.channel }));
 
@@ -133,6 +137,7 @@ export function createApp({ db, notifier, secureCookies = false, publicUrl = '' 
   api.post('/items', (req, res) => res.status(201).json(store.createItem(req.user, req.body)));
   api.get('/items/:id', (req, res) => res.json(store.getItem(id(req))));
   api.get('/items/:id/available-serials', (req, res) => res.json(store.availableSerials(id(req))));
+  api.delete('/items/:id', adminOnly, (req, res) => { store.deleteItem(req.user, id(req), req.body?.reason); res.status(204).end(); });
   api.put('/items/:id', adminOnly, (req, res) => res.json(store.setItemPlatoon(req.user, id(req), req.body.platoon_id)));
   api.post('/items/:id/stock', (req, res) => res.json(store.adjustStock(req.user, id(req), req.body)));
 

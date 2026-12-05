@@ -270,3 +270,64 @@ test('return sends an informational message without a confirmation link', async 
   assert.match(sent[0].body, /אין ציוד החתום עליך כעת/);
   assert.doesNotMatch(sent[0].body, /\/c\//);
 });
+
+test('admin can delete an item that nobody holds; it leaves stock but history stays', async () => {
+  const items = (await admin('/items')).data;
+  const stretcher = items.find((i) => i.name === 'אלונקה');
+  assert.equal((await operator(`/items/${stretcher.id}`, { method: 'DELETE' })).status, 403);
+
+  // פריט בחתימה אינו ניתן למחיקה
+  const canteen = items.find((i) => i.name === 'מימייה');
+  await admin('/soldiers/7/sign', { method: 'POST', body: { lines: [{ item_id: canteen.id, quantity: 1 }] } });
+  const blocked = await admin(`/items/${canteen.id}`, { method: 'DELETE' });
+  assert.equal(blocked.status, 409);
+  assert.match(blocked.data.error, /יש לזכות/);
+
+  assert.equal((await admin(`/items/${stretcher.id}`, { method: 'DELETE', body: { reason: 'הועבר לגדוד' } })).status, 204);
+  assert.ok(!(await admin('/items')).data.some((i) => i.id === stretcher.id));
+  assert.equal((await admin(`/items/${stretcher.id}`)).status, 404);
+  assert.equal((await admin('/soldiers/7/sign', { method: 'POST', body: { lines: [{ item_id: stretcher.id, quantity: 1 }] } })).status, 404);
+  // אפשר ליצור מחדש פריט באותו שם
+  assert.equal((await admin('/items', { method: 'POST', body: { name: 'אלונקה', category: 'רפואה', quantity: 4 } })).status, 201);
+
+  const entry = (await admin('/audit?category=delete')).data.find((a) => a.action === 'item_delete');
+  assert.equal(entry.user_name, 'מנהל המחסן');
+  assert.equal(entry.user_role, 'admin');
+  assert.match(entry.details, /אלונקה.*סיבה: הועבר לגדוד/);
+  assert.ok(entry.item_deleted);
+});
+
+test('activity log: filters by user, action type, date and text; per-user summary; logout recorded', async () => {
+  const users = (await admin('/users')).data;
+  const david = users.find((u) => u.username === 'david');
+
+  const signs = (await admin(`/audit?user_id=${david.id}&category=sign`)).data;
+  assert.ok(signs.length > 0);
+  assert.ok(signs.every((a) => a.action === 'sign' && a.user_name === 'רס"פ דוד'));
+
+  const adds = (await admin('/audit?category=add')).data;
+  assert.ok(adds.every((a) => ['soldier_create', 'item_create', 'user_create'].includes(a.action)));
+  assert.ok((await admin('/audit?user_id=none')).data.every((a) => a.action === 'confirm'));
+  assert.ok((await admin('/audit?q=' + encodeURIComponent('הועבר לגדוד'))).data.length === 1);
+
+  const now = new Date();
+  const future = new Date(now.getTime() + 864e5).toISOString().replace('T', ' ').replace('Z', '');
+  assert.equal((await admin('/audit?from=' + encodeURIComponent(future))).data.length, 0);
+  assert.ok((await admin('/audit?to=' + encodeURIComponent(future))).data.length > 0);
+
+  const summary = (await admin('/audit/summary')).data;
+  const row = summary.users.find((u) => u.id === david.id);
+  assert.equal(row.sign, (await admin(`/audit?user_id=${david.id}&category=sign&limit=1000`)).data.length);
+  assert.ok(summary.categories.some((c) => c.key === 'delete'));
+  assert.ok(summary.soldiers.total >= 1);
+
+  // משתמש רגיל רואה רק את עצמו, גם בסיכום וגם אם מבקש משתמש אחר
+  await operator('/auth/login', { method: 'POST', body: { username: 'david', password: 'david-pass' } });
+  const own = (await operator('/audit/summary')).data;
+  assert.deepEqual(own.users.map((u) => u.id), [david.id]);
+  const adminId = users.find((u) => u.role === 'admin').id;
+  assert.ok((await operator(`/audit?user_id=${adminId}`)).data.every((a) => a.user_name === 'רס"פ דוד'));
+
+  await operator('/auth/logout', { method: 'POST' });
+  assert.ok((await admin(`/audit?user_id=${david.id}&category=session`)).data.some((a) => a.action === 'logout'));
+});

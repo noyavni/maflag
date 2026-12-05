@@ -53,9 +53,13 @@ export function createDemoApi({ confirmBase }) {
   add('POST', '/users', (ctx, b) => [201, auth.createUser(ctx.user, b)], { admin: true });
   add('PUT', '/users/:id', (ctx, b, id) => auth.updateUser(ctx.user, id, b), { admin: true });
   add('GET', '/audit', (ctx, b, _, qs) => {
-    const userId = ctx.user.role === 'admin' ? (Number(qs.get('user_id')) || undefined) : ctx.user.id;
-    return store.listAudit({ limit: Math.min(Number(qs.get('limit')) || 200, 1000), userId });
+    const userId = ctx.user.role === 'admin' ? (qs.get('user_id') === 'none' ? 'none' : Number(qs.get('user_id')) || undefined) : ctx.user.id;
+    return store.listAudit({
+      limit: Math.min(Number(qs.get('limit')) || 200, 1000), userId,
+      category: qs.get('category'), from: qs.get('from'), to: qs.get('to'), text: qs.get('q'),
+    });
   });
+  add('GET', '/audit/summary', (ctx) => store.auditSummary(ctx.user.role === 'admin' ? undefined : ctx.user.id));
 
   add('GET', '/summary', () => ({ ...store.summary(), message_channel: 'simulated' }));
   add('GET', '/platoons', () => store.listPlatoons());
@@ -79,6 +83,7 @@ export function createDemoApi({ confirmBase }) {
   add('POST', '/items', (ctx, b) => [201, store.createItem(ctx.user, b)]);
   add('GET', '/items/:id', (ctx, b, id) => store.getItem(id));
   add('GET', '/items/:id/available-serials', (ctx, b, id) => store.availableSerials(id));
+  add('DELETE', '/items/:id', (ctx, b, id) => { store.deleteItem(ctx.user, id, b?.reason); return [204, null]; }, { admin: true });
   add('PUT', '/items/:id', (ctx, b, id) => store.setItemPlatoon(ctx.user, id, b.platoon_id), { admin: true });
   add('POST', '/items/:id/stock', (ctx, b, id) => store.adjustStock(ctx.user, id, b));
   add('GET', '/transactions', (ctx, b, _, qs) => store.listTransactions(Math.min(Number(qs.get('limit')) || 100, 500)));
