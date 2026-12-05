@@ -380,3 +380,49 @@ test('stock alerts: 5 or fewer available = low (orange), 0 = out (red), with sys
   await admin(`/items/${created.id}/stock`, { method: 'POST', body: { delta: -9 } });
   assert.equal((await admin('/alerts/status')).data.unread, 1);
 });
+
+test('enlistment and release days: everyone sees them, only the admin edits; journaled', async () => {
+  await operator('/auth/login', { method: 'POST', body: { username: 'david', password: 'david-pass' } });
+  const seeded = (await operator('/schedule')).data;
+  assert.match(seeded.enlist_date, /^\d{4}-\d\d-\d\d$/);
+  assert.ok(seeded.release_date > seeded.enlist_date);
+
+  const body = { enlist_date: '2027-01-03', enlist_time: '08:00', release_date: '2027-04-01', release_time: '16:30' };
+  assert.equal((await operator('/schedule', { method: 'PUT', body })).status, 403);
+  const saved = await admin('/schedule', { method: 'PUT', body });
+  assert.equal(saved.status, 200);
+  assert.equal(saved.data.release_time, '16:30');
+  assert.equal(saved.data.updated_by, 'מנהל המחסן');
+  assert.deepEqual(
+    (({ enlist_date, enlist_time, release_date, release_time }) => ({ enlist_date, enlist_time, release_date, release_time }))((await operator('/schedule')).data),
+    body);
+
+  const entry = (await admin('/audit?category=update')).data.find((a) => a.action === 'schedule_update');
+  assert.match(entry.details, /יום גיוס: .* ← יום ראשון, 03\.01\.2027 08:00/);
+  assert.equal((await admin('/schedule', { method: 'PUT', body: { ...body, release_date: '2026-12-31' } })).status, 400);
+  assert.equal((await admin('/schedule', { method: 'PUT', body: { ...body, enlist_date: '2027-02-30' } })).status, 400);
+});
+
+test('broadcast: admin sends a personal message to all (or selected units) soldiers', async () => {
+  sent.length = 0;
+  assert.equal((await operator('/broadcast', { method: 'POST', body: { text: 'שלום' } })).status, 403);
+  assert.equal((await admin('/broadcast', { method: 'POST', body: { text: '   ' } })).status, 400);
+
+  const all = await admin('/broadcast', { method: 'POST', body: { text: 'שלום {שם}, יום הגיוס: {יום גיוס}. מחלקה: {מחלקה}' } });
+  assert.equal(all.status, 201);
+  const soldiers = (await admin('/platoons')).data.reduce((n, p) => n + p.soldier_count, 0);
+  assert.equal(all.data.count, soldiers);
+  assert.equal(sent.length, soldiers);
+  assert.match(sent[0].body, /^שלום \S+, יום הגיוס: יום ראשון, 03\.01\.2027 בשעה 08:00 \(.+ב?טבת תשפ״ז\)\. מחלקה: חפ"ק$/);
+
+  sent.length = 0;
+  const snipers = (await admin('/platoons')).data.find((p) => p.name === 'צלפים');
+  const some = await admin('/broadcast', { method: 'POST', body: { text: 'תדריך צלפים מחר', platoon_ids: [snipers.id] } });
+  assert.equal(some.data.count, snipers.soldier_count);
+  assert.ok(some.data.messages.every((m) => m.platoon_name === 'צלפים'));
+
+  const log = (await admin('/audit?category=message')).data.filter((a) => a.action === 'broadcast');
+  assert.equal(log.length, 2);
+  assert.match(log[0].details, /הודעה כללית לצלפים/);
+  assert.ok((await admin('/messages?limit=500')).data.some((m) => m.body === 'תדריך צלפים מחר'));
+});

@@ -1,5 +1,6 @@
 // ממשק ימ"ח מסייעת – אפליקציית עמוד יחיד ללא תלויות.
 import { platoonArt } from './art.js';
+import { israelNow, israelLocalToDate, gregorianWithDay, hebrewDate, holidayOn, nextHoliday, weekdayOf, splitDuration, todayInIsrael } from './calendar.js';
 
 const view = document.getElementById('view');
 const modal = document.getElementById('modal');
@@ -137,6 +138,7 @@ const ACTION_LABEL = {
   sign: ['חתימה', 'sign'], return: ['זיכוי', 'return'], stock: ['עדכון מלאי', 'stock'],
   soldier_create: ['הוספת חייל', ''], soldier_update: ['עדכון פרטים', ''], soldier_delete: ['מחיקת חייל', 'low'],
   item_create: ['פריט חדש', 'stock'], item_update: ['שיוך פריט', 'stock'], item_delete: ['מחיקת פריט', 'low'],
+  schedule_update: ['יום גיוס/שחרור', 'confirm'], broadcast: ['הודעה כללית', 'sign'],
   message: ['הודעה', ''], login: ['כניסה', ''], logout: ['יציאה', ''],
   confirm: ['אישור החייל', 'confirm'],
   user_create: ['הגדרת משתמש', ''], user_update: ['עדכון משתמש', ''], password_change: ['שינוי סיסמה', ''],
@@ -160,6 +162,7 @@ function confirmMark(s, withText = false) {
 
 // רענון תקופתי של סימוני האישור, כדי שהכוכב יופיע מיד כשהחייל מאשר.
 let pollTimer;
+let tickTimer; // שעון ישראל ושעון העצר במסך הראשי
 function startPoll(fn, ms = 8000) {
   clearInterval(pollTimer);
   pollTimer = setInterval(() => { if (!document.hidden) fn().catch(() => {}); }, ms);
@@ -192,6 +195,7 @@ async function router() {
     if (!m) continue;
     document.querySelectorAll('[data-nav]').forEach((a) => a.classList.toggle('active', a.dataset.nav === nav));
     clearInterval(pollTimer);
+    clearInterval(tickTimer);
     if (modal.open) modal.close(); // חלון פתוח לא נשאר מעל עמוד אחר
     try {
       await fn(...m.slice(1));
@@ -212,21 +216,252 @@ document.getElementById('search').addEventListener('submit', (e) => {
 });
 
 // ---------- דף הבית ----------
+// ---------- יום גיוס, יום שחרור, שעון עצר ולוח שנה ישראלי ----------
+const fmtCount = (n) => String(n).padStart(2, '0');
+
+function dateCard(kind, day, time) {
+  if (!day) return html`<div class="date-card"><div class="date-label">${kind}</div><div class="date-main">טרם נקבע</div></div>`;
+  const holiday = holidayOn(day);
+  const diff = Math.round((Date.parse(day + 'T12:00:00Z') - Date.parse(todayInIsrael() + 'T12:00:00Z')) / 864e5);
+  return html`
+    <div class="date-card">
+      <div class="date-label">${kind}</div>
+      <div class="date-main">${gregorianWithDay(day)}</div>
+      <div class="date-sub">${time && time !== '00:00' ? html`בשעה <b class="mono">${time}</b> · ` : ''}${hebrewDate(day)}</div>
+      <div class="date-tags">
+        ${holiday ? html`<span class="badge dedicated">${holiday}</span>` : ''}
+        ${weekdayOf(day) === 6 ? html`<span class="badge dedicated">שבת</span>` : ''}
+        <span class="badge">${diff === 0 ? 'היום' : diff > 0 ? `בעוד ${diff} ימים` : `לפני ${-diff} ימים`}</span>
+      </div>
+    </div>`;
+}
+
+function servicePanel(sch) {
+  const isAdmin = currentUser.role === 'admin';
+  return html`
+    <section class="panel service-panel">
+      <div class="il-strip" title="שעון ולוח שנה של מדינת ישראל">
+        <span class="il-clock mono" id="il-time"></span>
+        <span id="il-greg"></span>
+        <span id="il-heb"></span>
+        <span id="il-holiday" class="il-holiday"></span>
+      </div>
+
+      <div class="countdown">
+        <div class="cd-title" id="cd-title"></div>
+        <div class="cd-digits">
+          ${[['d', 'ימים'], ['h', 'שעות'], ['m', 'דקות'], ['s', 'שניות']].map(([k, l]) => html`
+            <div class="cd-box"><div class="cd-num mono" id="cd-${k}">--</div><div class="cd-unit">${l}</div></div>`)}
+        </div>
+        <div class="cd-progress"><div class="cd-bar" id="cd-bar"></div></div>
+        <div class="cd-note sub" id="cd-note"></div>
+      </div>
+
+      <div class="grid two dates">
+        ${dateCard('יום גיוס', sch.enlist_date, sch.enlist_time)}
+        ${dateCard('יום שחרור', sch.release_date, sch.release_time)}
+      </div>
+
+      <div class="actions service-actions">
+        ${isAdmin ? html`
+          <button class="secondary" id="edit-schedule">עריכת יום גיוס ויום שחרור</button>
+          <button id="broadcast">שליחת הודעה לכל החיילים בוואטסאפ</button>`
+          : html`<span class="sub" style="margin:0">רק המנהל יכול לעדכן את יום הגיוס ויום השחרור.</span>`}
+        ${sch.updated_by ? html`<span class="sub" style="margin:0">עודכן לאחרונה ע"י ${sch.updated_by} · ${fmtDate(sch.updated_at)}</span>` : ''}
+      </div>
+    </section>`;
+}
+
+function bindServicePanel(sch, platoons) {
+  const $ = (id) => document.getElementById(id);
+  const enlist = sch.enlist_date ? israelLocalToDate(sch.enlist_date, sch.enlist_time) : null;
+  const release = sch.release_date ? israelLocalToDate(sch.release_date, sch.release_time) : null;
+  let lastDay = '';
+  const tick = () => {
+    if (!$('il-time')) return clearInterval(tickTimer);
+    const now = new Date();
+    const il = israelNow(now);
+    $('il-time').textContent = il.time;
+    if (il.day !== lastDay) {
+      lastDay = il.day;
+      $('il-greg').textContent = il.gregorian;
+      $('il-heb').textContent = il.hebrew;
+      const next = nextHoliday(il.day);
+      $('il-holiday').textContent = il.holiday ? `היום: ${il.holiday}` : il.shabbat ? 'שבת שלום'
+        : next ? `${next.name} בעוד ${next.inDays} ימים (${gregorianWithDay(next.day)})` : '';
+    }
+    const set = (d) => { $('cd-d').textContent = d.days; $('cd-h').textContent = fmtCount(d.hours); $('cd-m').textContent = fmtCount(d.minutes); $('cd-s').textContent = fmtCount(d.seconds); };
+    if (!enlist || !release) {
+      $('cd-title').textContent = 'שעון העצר יפעל אחרי שייקבעו יום גיוס ויום שחרור';
+      return;
+    }
+    const total = release - enlist;
+    const totalDays = Math.ceil(total / 864e5);
+    if (now < enlist) {
+      set(splitDuration(total));
+      const d = splitDuration(enlist - now);
+      $('cd-title').textContent = 'משך השירות – השעון יתחיל לרוץ ביום הגיוס';
+      $('cd-note').textContent = `עד יום הגיוס: ${d.days} ימים, ${fmtCount(d.hours)}:${fmtCount(d.minutes)}:${fmtCount(d.seconds)}`;
+      $('cd-bar').style.width = '0%';
+    } else if (now < release) {
+      set(splitDuration(release - now));
+      const pct = ((now - enlist) / total) * 100;
+      $('cd-title').textContent = 'נותרו עד יום השחרור';
+      $('cd-note').textContent = `יום ${Math.floor((now - enlist) / 864e5) + 1} מתוך ${totalDays} · עברו ${pct.toFixed(1)}% מהשירות`;
+      $('cd-bar').style.width = pct.toFixed(2) + '%';
+    } else {
+      set(splitDuration(0));
+      $('cd-title').textContent = 'יום השחרור הגיע! תודה על השירות';
+      $('cd-note').textContent = `${totalDays} ימי שירות`;
+      $('cd-bar').style.width = '100%';
+    }
+  };
+  tick();
+  clearInterval(tickTimer);
+  tickTimer = setInterval(tick, 1000);
+  $('edit-schedule')?.addEventListener('click', () => editSchedule(sch));
+  $('broadcast')?.addEventListener('click', () => broadcastDialog(sch, platoons));
+}
+
+function editSchedule(sch) {
+  openModal(html`
+    <h2>עריכת יום גיוס ויום שחרור</h2>
+    <form id="schedule-form" class="stack">
+      <fieldset class="date-field"><legend>יום גיוס</legend>
+        <div class="row"><label>תאריך<input type="date" name="enlist_date" required value="${sch.enlist_date ?? ''}"></label>
+          <label>שעה<input type="time" name="enlist_time" value="${sch.enlist_time ?? '08:00'}"></label></div>
+        <div class="sub date-preview" data-for="enlist_date"></div>
+      </fieldset>
+      <fieldset class="date-field"><legend>יום שחרור</legend>
+        <div class="row"><label>תאריך<input type="date" name="release_date" required value="${sch.release_date ?? ''}"></label>
+          <label>שעה<input type="time" name="release_time" value="${sch.release_time ?? '16:00'}"></label></div>
+        <div class="sub date-preview" data-for="release_date"></div>
+      </fieldset>
+      <p class="sub" style="margin:0">השעות לפי שעון ישראל. השינוי יירשם ביומן הפעולות ויוצג לכל המשתמשים.</p>
+      <div class="actions"><button type="submit">שמירה</button><button type="button" class="secondary" data-close>ביטול</button></div>
+    </form>`);
+  const form = document.getElementById('schedule-form');
+  const preview = () => form.querySelectorAll('.date-preview').forEach((el) => {
+    const v = form[el.dataset.for].value;
+    const h = v && holidayOn(v);
+    el.textContent = v ? `${gregorianWithDay(v)} · ${hebrewDate(v)}${h ? ` · ${h}` : ''}${weekdayOf(v) === 6 ? ' · שבת' : ''}` : '';
+  });
+  form.addEventListener('input', preview);
+  preview();
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    try {
+      await api('/schedule', { method: 'PUT', body: formData(form) });
+      modal.close();
+      toast('יום הגיוס ויום השחרור עודכנו');
+      renderHome();
+    } catch (err) { toast(err.message, true); }
+  });
+}
+
+const BROADCAST_TOKENS = ['{שם}', '{שם מלא}', '{מחלקה}', '{תפקיד}', '{יום גיוס}', '{יום שחרור}'];
+const DEFAULT_BROADCAST = 'שלום {שם},\nתזכורת: יום הגיוס נקבע ל{יום גיוס}.\nנא להגיע בזמן עם כל הציוד האישי.\nימ"ח מסייעת';
+
+function broadcastDialog(sch, platoons) {
+  const total = platoons.reduce((n, p) => n + p.soldier_count, 0);
+  openModal(html`
+    <h2>הודעה לכל החיילים בוואטסאפ</h2>
+    <form id="bc-form" class="stack">
+      <label>תוכן ההודעה
+        <textarea name="text" rows="6" maxlength="1000" required>${DEFAULT_BROADCAST}</textarea></label>
+      <div class="bc-tokens"><span class="sub" style="margin:0">הוספת פרט אישי:</span>
+        ${BROADCAST_TOKENS.map((t) => html`<button type="button" class="small secondary" data-token="${t}">${t}</button>`)}</div>
+      <fieldset class="bc-units"><legend>נמענים</legend>
+        <label class="check"><input type="checkbox" id="bc-all" checked> כל החיילים (${total})</label>
+        ${platoons.map((p) => html`<label class="check"><input type="checkbox" name="platoon" value="${p.id}" data-count="${p.soldier_count}" checked> ${p.name} (${p.soldier_count})</label>`)}
+      </fieldset>
+      <div><div class="sub" style="margin:0 0 4px">תצוגה מקדימה (לדוגמה):</div><div class="msg-preview" id="bc-preview"></div></div>
+      <div class="actions"><button type="submit" id="bc-send">שליחה</button><button type="button" class="secondary" data-close>ביטול</button></div>
+    </form>`);
+  const form = document.getElementById('bc-form');
+  const boxes = [...form.querySelectorAll('input[name=platoon]')];
+  const all = document.getElementById('bc-all');
+  const when = (d, t) => (d ? `${gregorianWithDay(d)}${t && t !== '00:00' ? ` בשעה ${t}` : ''} (${hebrewDate(d)})` : 'טרם נקבע');
+  const update = () => {
+    const chosen = boxes.filter((b) => b.checked);
+    const n = chosen.reduce((k, b) => k + Number(b.dataset.count), 0);
+    all.checked = chosen.length === boxes.length;
+    document.getElementById('bc-send').textContent = `שליחה ל-${n} חיילים`;
+    document.getElementById('bc-send').disabled = n === 0;
+    const unit = platoons.find((p) => String(p.id) === chosen[0]?.value)?.name ?? '';
+    document.getElementById('bc-preview').textContent = form.text.value
+      .replaceAll('{שם מלא}', 'ישראל ישראלי').replaceAll('{שם}', 'ישראל').replaceAll('{מחלקה}', unit).replaceAll('{תפקיד}', 'לוחם')
+      .replaceAll('{יום גיוס}', when(sch.enlist_date, sch.enlist_time)).replaceAll('{יום שחרור}', when(sch.release_date, sch.release_time));
+  };
+  all.addEventListener('change', () => { boxes.forEach((b) => (b.checked = all.checked)); update(); });
+  form.addEventListener('input', (e) => { if (e.target !== all) update(); });
+  // מיקום הסמן האחרון בתיבת הטקסט; לפני שהמשתמש לחץ בה – סוף ההודעה
+  const ta = form.text;
+  let caret = [ta.value.length, ta.value.length];
+  const saveCaret = () => { caret = [ta.selectionStart, ta.selectionEnd]; };
+  ['keyup', 'mouseup', 'input', 'select'].forEach((ev) => ta.addEventListener(ev, saveCaret));
+  form.querySelectorAll('[data-token]').forEach((b) => b.addEventListener('click', () => {
+    const [from, to] = caret;
+    ta.value = ta.value.slice(0, from) + b.dataset.token + ta.value.slice(to);
+    const at = from + b.dataset.token.length;
+    ta.focus();
+    ta.selectionStart = ta.selectionEnd = at;
+    caret = [at, at];
+    update();
+  }));
+  update();
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const ids = boxes.filter((b) => b.checked).map((b) => Number(b.value));
+    const btn = document.getElementById('bc-send');
+    btn.disabled = true;
+    btn.textContent = 'שולח...';
+    try {
+      const result = await api('/broadcast', { method: 'POST', body: { text: form.text.value, platoon_ids: ids.length === boxes.length ? [] : ids } });
+      showBroadcastResult(result);
+    } catch (err) { toast(err.message, true); update(); }
+  });
+}
+
+function showBroadcastResult(r) {
+  const manual = r.channel === 'simulated';
+  openModal(html`
+    <h2>ההודעה הכללית ${manual ? 'מוכנה' : 'נשלחה'}</h2>
+    <p>${window.MAFLAG_DEMO
+      ? `בגרסת ההדגמה לא נשלחות הודעות אמיתיות. ${r.count} ההודעות נשמרו ב"הודעות לחיילים" ונרשמו ביומן הפעולות.`
+      : manual
+        ? `${r.count} הודעות אישיות מוכנות. שליחה אוטומטית לא הוגדרה, לכן אפשר לשלוח כל הודעה בוואטסאפ בלחיצה (לצורך שליחה אוטומטית יש להגדיר Twilio, ראו README).`
+        : `נשלחו ${r.sent} מתוך ${r.count} הודעות בוואטסאפ${r.failed ? `, ${r.failed} נכשלו` : ''}.`}
+      נמענים: ${r.scope}.</p>
+    <div class="bc-results">
+      ${r.messages.map((m) => html`
+        <div class="bc-row">
+          <span><b>${m.soldier_name}</b> <span class="sub">· ${m.platoon_name} · <span class="mono">${fmtPhone(m.phone)}</span></span></span>
+          ${manual && !window.MAFLAG_DEMO
+            ? html`<a class="btn small" target="_blank" rel="noopener" href="${m.whatsapp_url}" data-wa>שליחה בוואטסאפ</a>`
+            : html`<span class="badge ${m.status}">${STATUS_LABEL[m.status] ?? m.status}</span>`}
+        </div>`)}
+    </div>
+    <details style="margin-top:10px"><summary>ההודעה שנשלחה לחייל הראשון</summary><div class="msg-preview">${r.messages[0]?.body ?? ''}</div></details>
+    <div class="actions" style="margin-top:12px"><button class="secondary" data-close>סגירה</button></div>`);
+  modalBody.querySelectorAll('[data-wa]').forEach((a) => a.addEventListener('click', () => {
+    a.textContent = 'נפתח ✓';
+    a.classList.add('secondary');
+  }));
+}
+
 async function renderHome() {
-  const [summary, platoons] = await Promise.all([api('/summary'), api('/platoons')]);
+  const [summary, platoons, schedule] = await Promise.all([api('/summary'), api('/platoons'), api('/schedule')]);
   view.innerHTML = html`
     <div class="home-hero">
       <img class="home-logo" src="logo.png" alt="סמל ימ&quot;ח מסייעת">
       <div>
         <h1>ימ"ח מסייעת</h1>
-        <p class="sub">בחר מחלקה כדי לנהל את החיילים ואת הציוד שבחתימתם.</p>
+        <p class="sub">${summary.soldiers} חיילים ב-${platoons.length} מחלקות. בחר מחלקה כדי לנהל את החיילים ואת הציוד שבחתימתם.</p>
       </div>
     </div>
     ${stockBanners(summary)}
-    <div class="stats">
-      <div class="stat"><div class="v">${summary.soldiers}</div><div class="l">חיילים</div></div>
-      <div class="stat"><div class="v">${summary.item_types}</div><div class="l">סוגי פריטים</div></div>
-    </div>
+    ${servicePanel(schedule)}
     <div class="grid cards">
       ${platoons.map((p) => html`
         <a class="panel card unit-card" href="#/platoon/${p.id}">
@@ -240,6 +475,7 @@ async function renderHome() {
     ${summary.message_channel === 'simulated' && !window.MAFLAG_DEMO ? html`
       <p class="sub" style="margin-top:24px">הודעות לחיילים פועלות במצב הדמיה: כל הודעה נשמרת ביומן ההודעות, ואפשר לשלוח אותה בוואטסאפ בלחיצה. לשליחת SMS אוטומטית יש להגדיר חשבון Twilio (ראו README).</p>` : ''}`;
   bindRowLinks();
+  bindServicePanel(schedule, platoons);
 }
 
 function bindRowLinks(root = view) {

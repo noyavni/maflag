@@ -6,7 +6,7 @@ import { createAuth } from '../server/auth.js';
 import { ValidationError } from '../server/validate.js';
 
 const TOKEN_KEY = 'maflag-demo-session';
-const DB_KEY = 'maflag-demo-db-v7'; // גרסה חדשה של נתוני הדוגמה: 3 פריטי ציוד מחלקתי לכל מחלקה
+const DB_KEY = 'maflag-demo-db-v8'; // גרסה חדשה של נתוני הדוגמה: יום גיוס ויום שחרור
 const storage = (() => { try { localStorage.setItem('__t', '1'); localStorage.removeItem('__t'); return localStorage; } catch { return null; } })();
 const memory = {};
 const getItem = (k) => (storage ? storage.getItem(k) : memory[k] ?? null);
@@ -59,6 +59,16 @@ export function createDemoApi({ confirmBase }) {
       category: qs.get('category'), from: qs.get('from'), to: qs.get('to'), text: qs.get('q'),
     });
   });
+  add('GET', '/schedule', () => store.getSchedule());
+  add('PUT', '/schedule', (ctx, b) => store.setSchedule(ctx.user, b), { admin: true });
+  add('POST', '/broadcast', (ctx, b) => {
+    const { text, scope, recipients } = store.broadcastRecipients(b);
+    const results = recipients.map((r) => ({ ...r, status: 'simulated' }));
+    const messages = store.logBroadcast(ctx.user, { text, scope, results, channel: 'simulated' });
+    return [201, { scope, channel: 'simulated', count: results.length, sent: 0, failed: 0,
+      messages: messages.map((m, k) => ({ ...m, soldier_name: `${results[k].soldier.first_name} ${results[k].soldier.last_name}`,
+        platoon_name: results[k].soldier.platoon_name, whatsapp_url: '#' })) }];
+  }, { admin: true });
   add('GET', '/alerts/status', (ctx) => store.alertStatus(ctx.user.id));
   add('GET', '/alerts', (ctx) => store.listAlerts(ctx.user.id));
   add('POST', '/alerts/seen', (ctx) => { store.markAlertsSeen(ctx.user.id); return [204, null]; });

@@ -108,6 +108,14 @@ CREATE UNIQUE INDEX IF NOT EXISTS ux_assignments_unit ON assignments(unit_id) WH
 CREATE INDEX IF NOT EXISTS ix_assignments_soldier ON assignments(soldier_id);
 CREATE INDEX IF NOT EXISTS ix_assignments_item ON assignments(item_id);
 
+-- הגדרות כלליות של המערכת (למשל יום גיוס ויום שחרור).
+CREATE TABLE IF NOT EXISTS settings (
+  key         TEXT PRIMARY KEY,
+  value       TEXT NOT NULL,
+  updated_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%d %H:%M:%f', 'now')),
+  updated_by  INTEGER REFERENCES users(id)
+);
+
 -- הודעות מערכת: התראות על מלאי שעומד להיגמר או שנגמר.
 CREATE TABLE IF NOT EXISTS notifications (
   id          INTEGER PRIMARY KEY,

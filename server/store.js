@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import { tx } from './db.js';
 import { ValidationError, validateSoldier, positiveInt } from './validate.js';
+import { gregorianWithDay, hebrewDate } from '../public/calendar.js';
 
 const SOLDIER_COLS = 's.id, s.platoon_id, s.first_name, s.last_name, s.personal_number, s.id_number, s.phone, s.role';
 
@@ -26,11 +27,11 @@ export const AUDIT_CATEGORIES = [
   { key: 'sign', label: 'החתמות', actions: ['sign'] },
   { key: 'return', label: 'זיכויים', actions: ['return'] },
   { key: 'add', label: 'הוספות', actions: ['soldier_create', 'item_create', 'user_create'] },
-  { key: 'update', label: 'עדכונים', actions: ['soldier_update', 'item_update', 'user_update', 'password_change'] },
+  { key: 'update', label: 'עדכונים', actions: ['soldier_update', 'item_update', 'user_update', 'password_change', 'schedule_update'] },
   { key: 'stock', label: 'עדכוני מלאי', actions: ['stock'] },
   { key: 'delete', label: 'מחיקות', actions: ['soldier_delete', 'item_delete'] },
   { key: 'confirm', label: 'אישורי חיילים', actions: ['confirm'] },
-  { key: 'message', label: 'הודעות', actions: ['message'] },
+  { key: 'message', label: 'הודעות', actions: ['message', 'broadcast'] },
   { key: 'session', label: 'כניסות ויציאות', actions: ['login', 'logout'] },
 ];
 /** מלאי זמין של 5 יחידות ומטה = מלאי נמוך (כתום). 0 = אזל (אדום). */
@@ -568,13 +569,91 @@ export function createStore(db) {
       return { categories: AUDIT_CATEGORIES.map(({ key, label }) => ({ key, label })), users, soldiers };
     },
 
-    logMessage(actor, { soldier_id, transaction_id, phone, body, channel, status, error }) {
+    logMessage(actor, { soldier_id, transaction_id, phone, body, channel, status, error, quiet = false }) {
       const id = Number(q(`INSERT INTO messages (soldier_id, transaction_id, phone, body, channel, status, error, user_id)
                            VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
         .run(soldier_id, transaction_id ?? null, phone, body, channel, status, error ?? null, actor?.id ?? null).lastInsertRowid);
       const statusText = { sent: 'נשלחה ב-SMS', simulated: 'נשמרה (מצב הדמיה)', failed: `נכשלה: ${error ?? ''}` }[status] ?? status;
-      audit(actor, 'message', { soldier_id, details: `הודעה עם רשימת הציוד לטלפון ${phone} – ${statusText}` });
+      if (!quiet) audit(actor, 'message', { soldier_id, details: `הודעה עם רשימת הציוד לטלפון ${phone} – ${statusText}` });
       return q('SELECT * FROM messages WHERE id = ?').get(id);
+    },
+
+    // ---------- יום גיוס ויום שחרור ----------
+    getSchedule() {
+      const rows = q(`SELECT s.key, s.value, s.updated_at, u.display_name AS updated_by
+                      FROM settings s LEFT JOIN users u ON u.id = s.updated_by
+                      WHERE s.key IN ('enlist_date', 'enlist_time', 'release_date', 'release_time')`).all();
+      const get = (k) => rows.find((r) => r.key === k)?.value ?? null;
+      const last = rows.sort((a, b) => (a.updated_at < b.updated_at ? 1 : -1))[0];
+      return {
+        enlist_date: get('enlist_date'), enlist_time: get('enlist_time') ?? '00:00',
+        release_date: get('release_date'), release_time: get('release_time') ?? '00:00',
+        updated_at: last?.updated_at ?? null, updated_by: last?.updated_by ?? null,
+      };
+    },
+
+    /** עדכון יום הגיוס ויום השחרור (מנהל בלבד – נבדק בנתיב). */
+    setSchedule(actor, input) {
+      const isDate = (v) => /^\d{4}-\d\d-\d\d$/.test(v) && !Number.isNaN(Date.parse(v + 'T00:00:00Z'))
+        && new Date(v + 'T00:00:00Z').toISOString().startsWith(v);
+      const isTime = (v) => /^([01]\d|2[0-3]):[0-5]\d$/.test(v);
+      const next = {
+        enlist_date: String(input.enlist_date ?? '').trim(), enlist_time: String(input.enlist_time || '00:00').trim(),
+        release_date: String(input.release_date ?? '').trim(), release_time: String(input.release_time || '00:00').trim(),
+      };
+      if (!isDate(next.enlist_date)) throw new ValidationError('תאריך יום הגיוס אינו תקין');
+      if (!isDate(next.release_date)) throw new ValidationError('תאריך יום השחרור אינו תקין');
+      if (!isTime(next.enlist_time) || !isTime(next.release_time)) throw new ValidationError('שעה אינה תקינה (HH:MM)');
+      if (`${next.release_date} ${next.release_time}` <= `${next.enlist_date} ${next.enlist_time}`)
+        throw new ValidationError('יום השחרור חייב להיות אחרי יום הגיוס');
+      const current = store.getSchedule();
+      const fmt = (d, t) => (d ? `${gregorianWithDay(d)} ${t}` : 'לא נקבע');
+      const changes = [];
+      if (current.enlist_date !== next.enlist_date || current.enlist_time !== next.enlist_time)
+        changes.push(`יום גיוס: ${fmt(current.enlist_date, current.enlist_time)} ← ${fmt(next.enlist_date, next.enlist_time)}`);
+      if (current.release_date !== next.release_date || current.release_time !== next.release_time)
+        changes.push(`יום שחרור: ${fmt(current.release_date, current.release_time)} ← ${fmt(next.release_date, next.release_time)}`);
+      if (!changes.length) return current;
+      tx(db, () => {
+        const up = q(`INSERT INTO settings (key, value, updated_by) VALUES (?, ?, ?)
+                      ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_by = excluded.updated_by,
+                      updated_at = strftime('%Y-%m-%d %H:%M:%f', 'now')`);
+        for (const [k, v] of Object.entries(next)) up.run(k, v, actor?.id ?? null);
+        audit(actor, 'schedule_update', { details: changes.join('; ') });
+      });
+      return store.getSchedule();
+    },
+
+    // ---------- הודעה לכל החיילים ----------
+    /** מכין הודעה אישית לכל חייל (או לחיילי המחלקות שנבחרו). */
+    broadcastRecipients(input) {
+      const text = String(input.text ?? '').trim();
+      if (!text) throw new ValidationError('יש לכתוב את תוכן ההודעה');
+      if (text.length > 1000) throw new ValidationError('ההודעה ארוכה מדי (עד 1000 תווים)');
+      const ids = Array.isArray(input.platoon_ids) && input.platoon_ids.length ? input.platoon_ids.map(Number) : null;
+      const soldiers = q(`SELECT ${SOLDIER_COLS}, p.name AS platoon_name FROM soldiers s JOIN platoons p ON p.id = s.platoon_id
+                          ORDER BY s.platoon_id, s.id`).all().filter((s) => !ids || ids.includes(s.platoon_id));
+      if (!soldiers.length) throw new ValidationError('לא נבחרו חיילים');
+      const sch = store.getSchedule();
+      const when = (d, t) => (d ? `${gregorianWithDay(d)}${t && t !== '00:00' ? ` בשעה ${t}` : ''} (${hebrewDate(d)})` : 'טרם נקבע');
+      const fill = (s) => text
+        .replaceAll('{שם מלא}', `${s.first_name} ${s.last_name}`).replaceAll('{שם}', s.first_name)
+        .replaceAll('{מחלקה}', s.platoon_name).replaceAll('{תפקיד}', s.role || '')
+        .replaceAll('{יום גיוס}', when(sch.enlist_date, sch.enlist_time)).replaceAll('{יום שחרור}', when(sch.release_date, sch.release_time));
+      const platoons = ids ? q('SELECT name FROM platoons WHERE id IN (' + ids.map(() => '?').join(',') + ')').all(...ids).map((p) => p.name) : null;
+      return { text, scope: platoons ? platoons.join(', ') : 'כל החיילים', recipients: soldiers.map((s) => ({ soldier: s, body: fill(s) })) };
+    },
+
+    /** רישום הודעה כללית שנשלחה: הודעה לכל חייל ביומן ההודעות, ופעולה אחת ביומן הפעולות. */
+    logBroadcast(actor, { text, scope, results, channel }) {
+      const messages = results.map((r) => store.logMessage(actor, {
+        soldier_id: r.soldier.id, phone: r.soldier.phone, body: r.body, channel, status: r.status, error: r.error, quiet: true,
+      }));
+      const count = (st) => results.filter((r) => r.status === st).length;
+      const statusText = [count('sent') && `${count('sent')} נשלחו`, count('simulated') && `${count('simulated')} נשמרו לשליחה ידנית`,
+        count('failed') && `${count('failed')} נכשלו`].filter(Boolean).join(', ');
+      audit(actor, 'broadcast', { details: `הודעה כללית ל${scope} (${results.length} חיילים: ${statusText}): ${text}` });
+      return messages;
     },
 
     summary() {

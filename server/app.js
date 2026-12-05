@@ -106,6 +106,36 @@ export function createApp({ db, notifier, secureCookies = false, publicUrl = '' 
       category: req.query.category, from: req.query.from, to: req.query.to, text: req.query.q,
     }));
   });
+  api.get('/schedule', (req, res) => res.json(store.getSchedule()));
+  api.put('/schedule', adminOnly, (req, res) => res.json(store.setSchedule(req.user, req.body)));
+
+  // הודעה כללית לחיילים (מנהל בלבד). נשלחת לכל חייל בנפרד, עם שמו.
+  api.post('/broadcast', adminOnly, async (req, res) => {
+    const { text, scope, recipients } = store.broadcastRecipients(req.body);
+    const results = new Array(recipients.length);
+    let next = 0;
+    const worker = async () => {
+      while (next < recipients.length) {
+        const k = next++;
+        const r = recipients[k];
+        let outcome;
+        try { outcome = await notifier.send(r.soldier.phone, r.body); } catch (err) { outcome = { status: 'failed', error: String(err.message || err) }; }
+        results[k] = { ...r, ...outcome };
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(5, recipients.length) }, worker));
+    const messages = store.logBroadcast(req.user, { text, scope, results, channel: notifier.channel });
+    res.status(201).json({
+      scope, channel: notifier.channel, count: results.length,
+      sent: results.filter((r) => r.status === 'sent').length,
+      failed: results.filter((r) => r.status === 'failed').length,
+      messages: messages.map((m, k) => ({
+        ...m, soldier_name: `${results[k].soldier.first_name} ${results[k].soldier.last_name}`,
+        platoon_name: results[k].soldier.platoon_name, whatsapp_url: whatsappLink(m.phone, m.body),
+      })),
+    });
+  });
+
   api.get('/alerts/status', (req, res) => res.json(store.alertStatus(req.user.id)));
   api.get('/alerts', (req, res) => res.json(store.listAlerts(req.user.id)));
   api.post('/alerts/seen', (req, res) => { store.markAlertsSeen(req.user.id); res.status(204).end(); });

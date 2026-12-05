@@ -233,3 +233,37 @@ tr.stock-out td:first-child { box-shadow: inset -4px 0 0 var(--stock-out); }
 .unit-group-head h3 { margin: 0; font-size: 1.05rem; }
 .unit-group-head .btn { margin-inline-start: auto; }
 .unit-art.tiny { width: 34px; max-width: 34px; flex: none; filter: none; }
+
+/* יום גיוס, יום שחרור ושעון עצר */
+.service-panel { margin-bottom: 20px; }
+.il-strip { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 18px; padding: 8px 12px; margin: -4px -4px 14px;
+  background: #eef0e8; border-radius: 6px; font-size: .95rem; }
+.il-clock { font-size: 1.25rem; font-weight: 700; color: var(--brand); direction: ltr; }
+.il-holiday { color: #4b2f73; font-weight: 600; margin-inline-start: auto; }
+.countdown { text-align: center; padding: 6px 0 14px; }
+.cd-title { font-weight: 700; font-size: 1.05rem; margin-bottom: 10px; }
+.cd-digits { display: flex; justify-content: center; gap: 12px; direction: ltr; flex-direction: row-reverse; }
+.cd-box { background: var(--brand); color: #fff; border-radius: 10px; padding: 10px 6px 8px; min-width: 92px; box-shadow: 0 3px 8px rgba(0,0,0,.15); }
+.cd-num { font-size: 2.4rem; font-weight: 800; line-height: 1; }
+.cd-unit { font-size: .85rem; opacity: .85; margin-top: 4px; }
+.cd-progress { height: 8px; background: #e3e7dc; border-radius: 99px; overflow: hidden; margin: 14px auto 6px; max-width: 520px; }
+.cd-bar { height: 100%; width: 0; background: linear-gradient(90deg, #6f8a4f, var(--brand)); border-radius: 99px; transition: width .5s; }
+.dates { margin-top: 4px; }
+.date-card { border: 1px solid var(--line); border-radius: var(--radius); padding: 12px 14px; }
+.date-label { font-size: .85rem; color: var(--muted); font-weight: 700; }
+.date-main { font-size: 1.2rem; font-weight: 700; margin: 2px 0; }
+.date-sub { color: var(--muted); }
+.date-tags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.service-actions { margin-top: 14px; justify-content: space-between; }
+.date-field { border: 1px solid var(--line); border-radius: var(--radius); padding: 8px 12px 10px; }
+.date-field legend { font-weight: 700; padding: 0 4px; }
+.date-preview { margin: 6px 0 0; min-height: 1.2em; color: #4b2f73; }
+.bc-tokens { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.bc-units { border: 1px solid var(--line); border-radius: var(--radius); padding: 8px 12px; display: flex; flex-wrap: wrap; gap: 6px 16px; }
+.bc-units legend { font-weight: 700; padding: 0 4px; }
+.bc-units .check { display: flex; align-items: center; gap: 6px; font-weight: normal; }
+.bc-units .check input { width: auto; }
+.bc-results { max-height: 300px; overflow: auto; border: 1px solid var(--line); border-radius: var(--radius); }
+.bc-row { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 6px 10px; border-bottom: 1px solid var(--line); }
+@media (max-width: 600px) { .cd-box { min-width: 66px; } .cd-num { font-size: 1.7rem; } .il-holiday { margin-inline-start: 0; } }
+.cd-box .cd-num { text-align: center; }

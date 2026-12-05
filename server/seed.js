@@ -122,6 +122,11 @@ export function seedDatabase(db, { platoons = PLATOON_NAMES, soldiersPerPlatoon 
         [...used].sort().forEach((s) => insUnit.run(itemId, s));
       }
     }
+    // יום גיוס ויום שחרור לדוגמה: גיוס לפני שבועיים, שחרור בעוד חודשיים (שעון ישראל)
+    const today = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Jerusalem' });
+    const shift = (n) => new Date(Date.parse(today + 'T12:00:00Z') + n * 864e5).toISOString().slice(0, 10);
+    const insSetting = db.prepare('INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)');
+    for (const [k, v] of [['enlist_date', shift(-14)], ['enlist_time', '08:00'], ['release_date', shift(60)], ['release_time', '16:00']]) insSetting.run(k, v);
     db.exec('COMMIT');
   } catch (err) {
     db.exec('ROLLBACK');
