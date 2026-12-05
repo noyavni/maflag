@@ -4,13 +4,17 @@ import initSqlJs from 'sql.js/dist/sql-asm-memory-growth.js';
 import { createDemoApi, loadSavedDb, resetDemo } from './api.js';
 import { confirmationHtml } from '../server/confirm-page.js';
 import { connectSharedDb, createSync } from './shared.js';
+import { connectFirestore } from './firestore-db.js';
+import { FIREBASE_CONFIG } from './firebase-config.js';
 
 window.MAFLAG_DEMO = true;
 
 (async function start() {
   globalThis.__SQL = await initSqlJs();
+  // בתוך claude.ai: המאגר של ה-artifact. באתר העצמאי: Firebase. אחרת: הדגמה מקומית.
   const sharedDb = await connectSharedDb();
-  if (sharedDb) return startShared(sharedDb);
+  if (sharedDb) return startShared(sharedDb, { confirmLinks: false });
+  if (FIREBASE_CONFIG) return startShared(connectFirestore(FIREBASE_CONFIG), { confirmLinks: true });
   let api;
   try {
     globalThis.__DEMO_DB_BYTES = loadSavedDb();
@@ -96,7 +100,7 @@ function setupPhone(api) {
 }
 
 // ---------- מצב משותף: כל המשתמשים עובדים על אותם נתונים ----------
-async function startShared(db) {
+async function startShared(db, { confirmLinks }) {
   window.MAFLAG_DEMO = false;
   window.MAFLAG_SHARED = true;
   const pill = setupSyncPill();
@@ -105,7 +109,7 @@ async function startShared(db) {
   const make = (bytes) => {
     try { globalThis.__DEMO_DB?.db.close(); } catch { /* ignore */ }
     globalThis.__DEMO_DB_BYTES = bytes;
-    api = createDemoApi({ confirmBase: '', shared: true, persistLocal: false });
+    api = createDemoApi({ confirmBase: location.href.split('#')[0], shared: true, persistLocal: false, confirmLinks });
   };
   const exportBytes = () => globalThis.__DEMO_DB.db.export();
   const view = document.getElementById('view');
@@ -125,6 +129,13 @@ async function startShared(db) {
       : 'בדקו את החיבור לאינטרנט ונסו לרענן את הדף.'}</p></div>`;
     return;
   }
+
+  // החייל פתח את קישור האישור שקיבל בוואטסאפ: מציגים רק את עמוד האישור, בלי התחברות
+  const confirmMatch = location.hash.match(/^#\/c\/([\w-]+)$/);
+  if (confirmMatch) return soldierConfirmPage(confirmMatch[1], () => api, (token) => sync.mutate(make, async () => {
+    const result = api.confirm(token);
+    return { result, bytes: exportBytes() };
+  }));
 
   const realFetch = window.fetch.bind(window);
   window.fetch = async (url, opts = {}) => {
@@ -186,4 +197,33 @@ function setupSyncPill() {
     el.hidden = false;
     if (state === 'saved') t = setTimeout(() => { el.hidden = true; }, 1800);
   };
+}
+
+/** עמוד האישור של החייל (כמו /c/<token> בשרת), במסך מלא. */
+function soldierConfirmPage(token, getApi, confirm) {
+  document.querySelectorAll('link[rel=stylesheet], header, .sync-pill').forEach((el) => el.remove());
+  const render = () => {
+    const doc = new DOMParser().parseFromString(confirmationHtml(getApi().confirmationPage(token)), 'text/html');
+    document.title = doc.title;
+    document.head.querySelector('style[data-confirm]')?.remove();
+    const style = document.createElement('style');
+    style.dataset.confirm = '';
+    style.textContent = doc.querySelector('style').textContent;
+    document.head.appendChild(style);
+    document.body.replaceChildren(doc.querySelector('main'));
+    document.querySelector('form')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const btn = e.target.querySelector('button');
+      btn.disabled = true;
+      btn.textContent = 'שולח…';
+      try { await confirm(token); } catch (err) {
+        console.error(err);
+        btn.disabled = false;
+        btn.textContent = 'לא הצלחנו לשמור, נסו שוב';
+        return;
+      }
+      render();
+    });
+  };
+  render();
 }

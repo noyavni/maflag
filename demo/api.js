@@ -14,7 +14,9 @@ const getItem = (k) => (storage ? storage.getItem(k) : memory[k] ?? null);
 const setItem = (k, v) => { try { storage ? storage.setItem(k, v) : (memory[k] = v); } catch { memory[k] = v; } };
 const removeItem = (k) => { try { storage?.removeItem(k); } catch { /* ignore */ } delete memory[k]; };
 
-export function createDemoApi({ confirmBase, shared = false, persistLocal = true }) {
+export function createDemoApi({ confirmBase, shared = false, persistLocal = true, confirmLinks = !shared }) {
+  // קישור אישור לחייל: בהדגמה – נפתח מעל המערכת; באתר העצמאי – כתובת האתר עם #/c/<token>
+  const confirmPrefix = shared ? `${confirmBase}#/c/` : `${confirmBase}/c/`;
   const db = openDb(':memory:');
   seedDatabase(db);
   const store = createStore(db);
@@ -33,8 +35,8 @@ export function createDemoApi({ confirmBase, shared = false, persistLocal = true
   function notify(actor, soldierId, type, result) {
     const soldier = store.getSoldier(soldierId);
     // בגרסה המשותפת אין קישור אישור: החייל משיב "מאשר" בוואטסאפ והמשתמש מסמן זאת במערכת
-    const confirmUrl = !shared && type !== 'return' && soldier.pending_token ? `${confirmBase}/c/${soldier.pending_token}` : null;
-    const body = buildEquipmentMessage(soldier, { type, lines: result.lines }, soldier.equipment, confirmUrl, { replyConfirm: shared });
+    const confirmUrl = confirmLinks && type !== 'return' && soldier.pending_token ? `${confirmPrefix}${soldier.pending_token}` : null;
+    const body = buildEquipmentMessage(soldier, { type, lines: result.lines }, soldier.equipment, confirmUrl, { replyConfirm: !confirmLinks });
     const message = store.logMessage(actor, {
       soldier_id: soldierId, transaction_id: result.transaction_id, phone: soldier.phone, body,
       channel: 'simulated', status: 'simulated',

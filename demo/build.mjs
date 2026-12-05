@@ -4,7 +4,16 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 const root = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
-const out = path.join(root, 'demo-dist');
+// --site: אתר עצמאי (site-dist) עם Firebase; בלי – הגרסה ל-claude.ai (demo-dist), בלי Firebase
+const site = process.argv.includes('--site');
+const out = path.join(root, site ? 'site-dist' : 'demo-dist');
+const noFirestore = {
+  name: 'no-firestore',
+  setup(b) {
+    b.onResolve({ filter: /firestore-db\.js$/ }, () => ({ path: 'firestore-stub', namespace: 'stub' }));
+    b.onLoad({ filter: /.*/, namespace: 'stub' }, () => ({ contents: 'export const connectFirestore = () => null;' }));
+  },
+};
 fs.rmSync(out, { recursive: true, force: true });
 fs.mkdirSync(out);
 
@@ -23,19 +32,20 @@ await build({
     'node:fs': path.join(root, 'demo/shims/empty.js'),
     'node:path': path.join(root, 'demo/shims/empty.js'),
   },
+  plugins: site ? [] : [noFirestore],
   logLevel: 'warning',
 });
 
 fs.copyFileSync(path.join(root, 'public/app.js'), path.join(out, 'app.js'));
 fs.copyFileSync(path.join(root, 'public/art.js'), path.join(out, 'art.js'));
 fs.copyFileSync(path.join(root, 'public/calendar.js'), path.join(out, 'calendar.js'));
-for (const f of ['logo.png', 'icon-192.png', 'apple-touch-icon.png']) fs.copyFileSync(path.join(root, 'public', f), path.join(out, f));
+for (const f of ['logo.png', 'icon-192.png', 'apple-touch-icon.png', ...(site ? ['icon-512.png', 'manifest.webmanifest'] : [])]) fs.copyFileSync(path.join(root, 'public', f), path.join(out, f));
 fs.writeFileSync(path.join(out, 'style.css'),
   fs.readFileSync(path.join(root, 'public/style.css'), 'utf8') + '\n' + fs.readFileSync(path.join(root, 'demo/demo.css'), 'utf8'));
 
 let html = fs.readFileSync(path.join(root, 'public/index.html'), 'utf8');
+if (!site) html = html.replace(/\s*<link rel="manifest"[^>]*>/, '');
 html = html
-  .replace(/\s*<link rel="manifest"[^>]*>/, '')
   .replace('<main id="view"></main>', '<main id="view"><div class="panel">טוען את הנתונים…</div></main>')
   .replace('<script src="app.js" type="module"></script>', '<script src="demo.js"></script>');
 fs.writeFileSync(path.join(out, 'index.html'), html);

@@ -8,7 +8,8 @@
     "start": "node --no-warnings=ExperimentalWarning server/index.js",
     "seed": "node --no-warnings=ExperimentalWarning server/seed-cli.js",
     "test": "node --no-warnings=ExperimentalWarning --test test/*.test.js",
-    "build:demo": "node demo/build.mjs"
+    "build:demo": "node demo/build.mjs",
+    "build:site": "node demo/build.mjs --site"
   },
   "engines": {
     "node": ">=22.13"
@@ -18,6 +19,7 @@
   },
   "devDependencies": {
     "esbuild": "^0.25.12",
+    "firebase": "^13.4.0",
     "sql.js": "1.12"
   }
 }

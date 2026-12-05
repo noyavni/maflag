@@ -4,3 +4,4 @@ data/
 *.db-journal
 .env
 demo-dist/
+site-dist/
