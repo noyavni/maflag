@@ -579,6 +579,8 @@ async function renderHome() {
         <p class="sub">${summary.soldiers} חיילים ב-${platoons.length} מחלקות. בחר מחלקה כדי לנהל את החיילים ואת הציוד שבחתימתם.</p>
       </div>
     </div>
+    ${currentUser?.role === 'admin' ? html`<a class="pending-banner" id="pending-users-banner" href="#/users" ${pendingUsers ? '' : raw('hidden')}>
+      👤 <b>${pendingUsers === 1 ? 'בקשת הרשמה אחת ממתינה' : `${pendingUsers} בקשות הרשמה ממתינות`}</b> לאישורך – לחצו לאישור או דחייה</a>` : ''}
     ${stockBanners(summary)}
     ${servicePanel(schedule)}
     <div class="grid cards">
@@ -597,6 +599,7 @@ async function renderHome() {
   bindRowLinks();
   bindServicePanel(schedule, platoons);
   showInstallBanner();
+  if (currentUser?.role === 'admin') refreshPendingUsers();
 }
 
 function bindRowLinks(root = view) {
@@ -1794,11 +1797,28 @@ async function renderSearch(q) {
 // ---------- משתמשים (מנהל מרכזי בלבד) ----------
 async function renderUsers() {
   if (currentUser.role !== 'admin') { view.innerHTML = '<div class="panel">עמוד זה זמין למנהל המרכזי בלבד</div>'; return; }
-  const users = await api('/users');
+  const all = await api('/users');
+  const pending = all.filter((u) => u.pending);
+  const users = all.filter((u) => !u.pending);
   view.innerHTML = html`
     <h1>משתמשים עם גישה למערכת</h1>
     <p class="sub">רק המנהל המרכזי מגדיר מי מורשה להשתמש בתוכנה. כל פעולה של כל משתמש נרשמת ביומן עם שמו, תאריך ושעה.</p>
-    <div class="panel">
+    ${pending.length ? html`
+    <div class="panel pending-panel">
+      <h2>בקשות הרשמה ממתינות לאישורך (${pending.length})</h2>
+      <p class="sub">המשתמש לא יכול להיכנס עד שתאשר. בכניסה הראשונה הסיסמה היא המספר האישי שלו.</p>
+      <table><thead><tr><th>שם מלא</th><th>שם משתמש</th><th>מחלקה</th><th>מספר אישי</th><th>נשלחה</th><th></th></tr></thead><tbody>
+      ${pending.map((u) => html`<tr>
+        <td>${u.soldier ? html`<a href="#/soldier/${u.soldier.id}">${u.display_name}</a>` : u.display_name}</td>
+        <td class="mono">${u.username}</td><td>${u.soldier?.platoon_name ?? '—'}</td><td class="mono">${u.soldier?.personal_number ?? '—'}</td>
+        <td class="when">${fmtDate(u.created_at)}</td>
+        <td class="actions">
+          <button class="small" data-approve="${u.id}">אישור</button>
+          <button class="small secondary danger-outline" data-reject="${u.id}" data-name="${u.display_name}">דחייה</button>
+        </td></tr>`)}
+      </tbody></table>
+    </div>` : ''}
+    <div class="panel" style="margin-top:16px">
       <table><thead><tr><th>שם מלא</th><th>שם משתמש</th><th>תפקיד</th><th>סטטוס</th><th>נוצר</th><th></th></tr></thead><tbody>
       ${users.map((u) => html`<tr>
         <td>${u.display_name}</td><td class="mono">${u.username}</td>
@@ -1832,6 +1852,15 @@ async function renderUsers() {
       renderUsers();
     } catch (err) { toast(err.message, true); }
   });
+  view.querySelectorAll('[data-approve]').forEach((b) => b.addEventListener('click', async () => {
+    try { const u = await api(`/users/${b.dataset.approve}/approve`, { method: 'POST' }); toast(`${u.display_name} אושר ויכול להיכנס`); renderUsers(); refreshPendingUsers(); }
+    catch (err) { toast(err.message, true); }
+  }));
+  view.querySelectorAll('[data-reject]').forEach((b) => b.addEventListener('click', async () => {
+    if (!(await askConfirm(`לדחות את בקשת ההרשמה של ${b.dataset.name}?`, 'דחייה'))) return;
+    try { await api('/users/' + b.dataset.reject, { method: 'DELETE' }); toast('הבקשה נדחתה'); renderUsers(); refreshPendingUsers(); }
+    catch (err) { toast(err.message, true); }
+  }));
   view.querySelectorAll('[data-toggle]').forEach((b) => b.addEventListener('click', async () => {
     const activate = b.dataset.active !== '1';
     if (!activate && !(await askConfirm('להשבית את המשתמש? הגישה שלו לתוכנה תבוטל מיד.', 'השבתה'))) return;
@@ -1868,6 +1897,7 @@ async function showAuth() {
           <label>סיסמה<input name="password" type="password" required ${raw(setup ? 'minlength="8" autocomplete="new-password"' : 'autocomplete="current-password"')}></label>
           <button type="submit" class="auth-submit">${setup ? 'יצירת מנהל וכניסה' : 'כניסה'}</button>
         </form>
+        ${setup ? '' : html`<div class="auth-register"><button type="button" class="link-btn" id="show-register">משתמש חדש? הרשמה למערכת</button></div>`}
         <div class="auth-foot">🔒 גישה למורשים בלבד · כל פעולה מתועדת ביומן</div>
       </div>
     </div>`;
@@ -1877,6 +1907,43 @@ async function showAuth() {
       const { user } = await api(setup ? '/auth/setup' : '/auth/login', { method: 'POST', body: formData(e.target) });
       onLogin(user);
     } catch (err) { toast(err.message, true); }
+  });
+  document.getElementById('show-register')?.addEventListener('click', showRegister);
+}
+
+/** הרשמה עצמית: הכניסה למערכת רק אחרי אישור המנהל המרכזי. הסיסמה הראשונית = המספר האישי. */
+function showRegister() {
+  const card = document.querySelector('.auth-card');
+  const form = document.getElementById('auth-form');
+  card.querySelector('.auth-divider span').textContent = 'הרשמה למערכת';
+  document.getElementById('show-register').parentElement.hidden = true;
+  form.outerHTML = html`
+    <form id="register-form" class="stack auth-form">
+      <p class="sub auth-note">כותבים שם פרטי ושם משפחה בדיוק כפי שהם מופיעים ברשימת המחלקה, ובוחרים שם משתמש.
+        <b>הסיסמה הראשונית היא המספר האישי שלך</b>, ואפשר לשנות אותה אחרי הכניסה.
+        הכניסה תתאפשר רק אחרי אישור המנהל המרכזי.</p>
+      <label>שם מלא (פרטי ומשפחה)<input name="display_name" required autocomplete="name"></label>
+      <label>שם משתמש (באנגלית)<input name="username" required autocomplete="username" dir="ltr" pattern="[A-Za-z0-9._\-]{3,32}"
+        title="3–32 תווים באנגלית, ספרות, נקודה, מקף או קו תחתון"></label>
+      <button type="submit" class="auth-submit">שליחת בקשת הרשמה</button>
+      <button type="button" class="link-btn" id="back-login">חזרה לכניסה</button>
+    </form>`.toString();
+  document.getElementById('back-login').addEventListener('click', showAuth);
+  document.getElementById('register-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const btn = e.target.querySelector('[type=submit]');
+    btn.disabled = true;
+    try {
+      const { user } = await api('/auth/register', { method: 'POST', body: formData(e.target) });
+      e.target.outerHTML = html`
+        <div class="auth-done">
+          <div class="auth-done-icon">✓</div>
+          <p><b>בקשת ההרשמה נשלחה למנהל המרכזי.</b></p>
+          <p>אחרי האישור נכנסים עם שם המשתמש <b dir="ltr">${user.username}</b> והסיסמה הראשונית – <b>המספר האישי שלך</b>.</p>
+          <button type="button" class="auth-submit" id="back-login2">חזרה לכניסה</button>
+        </div>`.toString();
+      document.getElementById('back-login2').addEventListener('click', showAuth);
+    } catch (err) { toast(err.message, true); btn.disabled = false; }
   });
 }
 
@@ -1908,21 +1975,38 @@ function onLogin(user) {
     history.replaceState(null, '', '#/');
     showAuth();
   });
-  document.getElementById('change-pass').addEventListener('click', () => {
+  document.getElementById('change-pass').addEventListener('click', () => changePasswordDialog(false));
+  function changePasswordDialog(first) {
     openModal(html`
-      <h2>שינוי סיסמה</h2>
+      <h2>${first ? 'ברוך הבא! מומלץ להחליף סיסמה' : 'שינוי סיסמה'}</h2>
+      ${first ? html`<p class="sub">הסיסמה הנוכחית שלך היא המספר האישי. כדאי לבחור סיסמה אישית (לפחות 8 תווים).</p>` : ''}
       <form id="pass-form" class="stack">
         <label>סיסמה נוכחית<input name="current_password" type="password" required autocomplete="current-password"></label>
         <label>סיסמה חדשה<input name="new_password" type="password" required minlength="8" autocomplete="new-password"></label>
-        <div class="actions"><button type="submit">שמירה</button><button type="button" class="secondary" data-close>ביטול</button></div>
+        <div class="actions"><button type="submit">שמירה</button><button type="button" class="secondary" data-close>${first ? 'אחר כך' : 'ביטול'}</button></div>
       </form>`);
     document.getElementById('pass-form').addEventListener('submit', async (e) => {
       e.preventDefault();
-      try { await api('/auth/password', { method: 'POST', body: formData(e.target) }); modal.close(); toast('הסיסמה עודכנה'); }
-      catch (err) { toast(err.message, true); }
+      try {
+        await api('/auth/password', { method: 'POST', body: formData(e.target) });
+        modal.close(); toast('הסיסמה עודכנה');
+        if (currentUser) currentUser.must_change_password = 0;
+      } catch (err) { toast(err.message, true); }
     });
-  });
+  }
   router();
+  if (user.must_change_password) setTimeout(() => changePasswordDialog(true), 600);
+  if (user.role === 'admin') refreshPendingUsers();
+}
+
+/** בקשות הרשמה שממתינות לאישור: תג בתפריט "משתמשים" ובאנר בעמוד הראשי. */
+let pendingUsers = 0;
+async function refreshPendingUsers() {
+  try { pendingUsers = (await api('/auth/status')).pending_registrations ?? 0; } catch { return; }
+  const nav = document.getElementById('nav-users');
+  if (nav) nav.dataset.badge = pendingUsers || '';
+  const banner = document.getElementById('pending-users-banner');
+  if (banner) banner.hidden = !pendingUsers, banner.querySelector('b').textContent = pendingUsers === 1 ? 'בקשת הרשמה אחת ממתינה' : `${pendingUsers} בקשות הרשמה ממתינות`;
 }
 
 (async function boot() {

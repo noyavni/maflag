@@ -608,3 +608,41 @@ test('guardian angels cannot be signed on equipment', async () => {
   assert.equal(rep.status, 200);
   assert.ok(rep.data.soldiers.every((s) => Array.isArray(s.equipment)));
 });
+
+test('self registration: password is the personal number; login only after the central admin approves', async () => {
+  await admin('/soldiers', { method: 'POST', body: { platoon_id: 1, first_name: 'דנה', last_name: 'כהנא', personal_number: '7000011' } });
+  const newbie = client();
+  const notFound = await newbie('/auth/register', { method: 'POST', body: { display_name: 'מישהו שלא קיים', username: 'ghost' } });
+  assert.equal(notFound.status, 404);
+  const r = await newbie('/auth/register', { method: 'POST', body: { display_name: ' דנה   כהנא ', username: 'dana' } });
+  assert.equal(r.status, 201);
+  assert.equal(r.data.user.pending, 1);
+  assert.equal((await newbie('/auth/register', { method: 'POST', body: { display_name: 'דנה כהנא', username: 'dana2' } })).status, 409, 'אותו חייל פעמיים');
+
+  const early = await newbie('/auth/login', { method: 'POST', body: { username: 'dana', password: '7000011' } });
+  assert.equal(early.status, 403, 'לפני אישור אי אפשר להיכנס');
+  assert.equal((await admin('/auth/status')).data.pending_registrations, 1);
+  assert.equal((await operator('/users/99/approve', { method: 'POST' })).status, 403, 'רק המנהל המרכזי מאשר');
+
+  const pendingUser = (await admin('/users')).data.find((u) => u.username === 'dana');
+  assert.equal(pendingUser.soldier.personal_number, '7000011');
+  assert.equal((await operator(`/users/${pendingUser.id}/approve`, { method: 'POST' })).status, 403);
+  assert.equal((await admin(`/users/${pendingUser.id}/approve`, { method: 'POST' })).status, 200);
+
+  assert.equal((await newbie('/auth/login', { method: 'POST', body: { username: 'dana', password: 'wrong-pass' } })).status, 401);
+  const ok = await newbie('/auth/login', { method: 'POST', body: { username: 'dana', password: '7000011' } });
+  assert.equal(ok.status, 200);
+  assert.equal(ok.data.user.must_change_password, 1);
+  assert.equal((await newbie('/auth/password', { method: 'POST', body: { current_password: '7000011', new_password: 'my-own-pass' } })).status, 204);
+  assert.equal((await newbie('/auth/status')).data.user.must_change_password, 0);
+
+  // דחייה: הבקשה נמחקת
+  const other = client();
+  await admin('/soldiers', { method: 'POST', body: { platoon_id: 1, first_name: 'רון', last_name: 'לוי', personal_number: '7000009' } });
+  await other('/auth/register', { method: 'POST', body: { display_name: 'רון לוי', username: 'ron' } });
+  const ron = (await admin('/users')).data.find((u) => u.username === 'ron');
+  assert.equal((await admin(`/users/${ron.id}`, { method: 'DELETE' })).status, 204);
+  assert.equal((await other('/auth/login', { method: 'POST', body: { username: 'ron', password: '7000009' } })).status, 401);
+  const log = (await admin('/audit?q=הרשמה')).data;
+  assert.ok(log.some((a) => a.action === 'user_approve') && log.some((a) => a.action === 'user_reject'));
+});

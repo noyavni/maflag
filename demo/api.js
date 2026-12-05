@@ -49,7 +49,9 @@ export function createDemoApi({ confirmBase, shared = false, persistLocal = true
   const add = (method, pattern, handler, { open = false, admin = false } = {}) =>
     routes.push({ method, re: new RegExp('^' + pattern.replace(/:id/g, '(\\d+)') + '$'), handler, open, admin });
 
-  add('GET', '/auth/status', (ctx) => ({ needs_setup: !auth.hasUsers(), user: ctx.user }), { open: true });
+  add('GET', '/auth/status', (ctx) => ({ needs_setup: !auth.hasUsers(), user: ctx.user,
+    pending_registrations: ctx.user?.role === 'admin' ? auth.pendingCount() : undefined }), { open: true });
+  add('POST', '/auth/register', (ctx, b) => [201, { user: auth.register(b) }], { open: true });
   add('POST', '/auth/setup', (ctx, b) => { auth.setupAdmin(b); const r = auth.login(b.username, b.password); setItem(TOKEN_KEY, r.token); return [201, { user: r.user }]; }, { open: true });
   add('POST', '/auth/login', (ctx, b) => { const r = auth.login(b.username, b.password); setItem(TOKEN_KEY, r.token); return { user: r.user }; }, { open: true });
   add('POST', '/auth/logout', (ctx) => { auth.logout(ctx.token); removeItem(TOKEN_KEY); return [204, null]; }, { open: true });
@@ -58,6 +60,8 @@ export function createDemoApi({ confirmBase, shared = false, persistLocal = true
   add('GET', '/users', () => auth.listUsers(), { admin: true });
   add('POST', '/users', (ctx, b) => [201, auth.createUser(ctx.user, b)], { admin: true });
   add('PUT', '/users/:id', (ctx, b, id) => auth.updateUser(ctx.user, id, b), { admin: true });
+  add('POST', '/users/:id/approve', (ctx, b, id) => auth.approveUser(ctx.user, id), { admin: true });
+  add('DELETE', '/users/:id', (ctx, b, id) => { auth.rejectUser(ctx.user, id); return [204, null]; }, { admin: true });
   add('GET', '/audit', (ctx, b, _, qs) => {
     const userId = ctx.user.role === 'admin' ? (qs.get('user_id') === 'none' ? 'none' : Number(qs.get('user_id')) || undefined) : ctx.user.id;
     return store.listAudit({

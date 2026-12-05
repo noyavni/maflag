@@ -27,10 +27,10 @@ const CONFIRM_COLS = `
 export const AUDIT_CATEGORIES = [
   { key: 'sign', label: 'החתמות', actions: ['sign'] },
   { key: 'return', label: 'זיכויים', actions: ['return'] },
-  { key: 'add', label: 'הוספות', actions: ['soldier_create', 'soldier_import', 'item_create', 'user_create'] },
+  { key: 'add', label: 'הוספות', actions: ['soldier_create', 'soldier_import', 'item_create', 'user_create', 'user_register', 'user_approve'] },
   { key: 'update', label: 'עדכונים', actions: ['soldier_update', 'item_update', 'user_update', 'password_change', 'schedule_update'] },
   { key: 'stock', label: 'עדכוני מלאי', actions: ['stock'] },
-  { key: 'delete', label: 'מחיקות', actions: ['soldier_delete', 'item_delete'] },
+  { key: 'delete', label: 'מחיקות', actions: ['soldier_delete', 'item_delete', 'user_reject'] },
   { key: 'confirm', label: 'אישורי חיילים', actions: ['confirm'] },
   { key: 'message', label: 'הודעות', actions: ['message', 'broadcast'] },
   { key: 'session', label: 'כניסות ויציאות', actions: ['login', 'logout'] },

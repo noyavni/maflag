@@ -377,3 +377,13 @@ h1, h2, h3 { font-weight: 600; }
 .guardian { color: #8a6d0f; font-weight: 600; white-space: nowrap; }
 tr.guardian-row td { background: #fffbea; }
 tr.guardian-row td:nth-child(2) { white-space: nowrap; font-weight: 600; color: #8a6d0f; }
+
+/* הרשמה עצמית ואישור המנהל */
+.link-btn { background: none; border: 0; color: var(--olive, #4b5d3a); text-decoration: underline; padding: 4px; font: inherit; cursor: pointer; box-shadow: none; }
+.auth-register { text-align: center; margin-top: 10px; }
+.auth-done { text-align: center; line-height: 1.6; }
+.auth-done-icon { width: 52px; height: 52px; border-radius: 50%; background: #e6efd9; color: #3d6b2a; font-size: 1.8rem; line-height: 52px; margin: 0 auto 8px; }
+.pending-banner { display: block; background: #fff3c4; border: 1px solid #e8c547; border-radius: 10px; padding: 12px 14px; margin: 0 0 14px; color: #5a4300; text-decoration: none; }
+.pending-panel { border-color: #e8c547; background: #fffdf3; }
+#nav-users[data-badge]:not([data-badge=""])::after { content: attr(data-badge); display: inline-block; min-width: 18px; height: 18px; line-height: 18px;
+  margin-inline-start: 6px; padding: 0 5px; border-radius: 9px; background: #c0392b; color: #fff; font-size: .75rem; text-align: center; }

@@ -12,6 +12,9 @@ CREATE TABLE IF NOT EXISTS users (
   role           TEXT NOT NULL CHECK (role IN ('admin', 'operator')),
   active         INTEGER NOT NULL DEFAULT 1,
   alerts_seen_id INTEGER NOT NULL DEFAULT 0,  -- הודעת המערכת האחרונה שהמשתמש ראה
+  pending        INTEGER NOT NULL DEFAULT 0,  -- נרשם לבד וממתין לאישור המנהל המרכזי
+  soldier_id     INTEGER,                     -- החייל שהמשתמש נרשם בשמו (בהרשמה עצמית)
+  must_change_password INTEGER NOT NULL DEFAULT 0, -- הסיסמה עדיין המספר האישי
   created_at     TEXT NOT NULL DEFAULT (strftime('%Y-%m-%d %H:%M:%f', 'now'))
 );
 
@@ -187,6 +190,9 @@ function migrate(db) {
   if (!itemCols.includes('stock_level')) db.exec("ALTER TABLE items ADD COLUMN stock_level TEXT NOT NULL DEFAULT 'ok'");
   const userCols = db.prepare('PRAGMA table_info(users)').all().map((c) => c.name);
   if (!userCols.includes('alerts_seen_id')) db.exec('ALTER TABLE users ADD COLUMN alerts_seen_id INTEGER NOT NULL DEFAULT 0');
+  if (!userCols.includes('pending')) db.exec('ALTER TABLE users ADD COLUMN pending INTEGER NOT NULL DEFAULT 0');
+  if (!userCols.includes('soldier_id')) db.exec('ALTER TABLE users ADD COLUMN soldier_id INTEGER');
+  if (!userCols.includes('must_change_password')) db.exec('ALTER TABLE users ADD COLUMN must_change_password INTEGER NOT NULL DEFAULT 0');
   db.exec('CREATE INDEX IF NOT EXISTS ix_audit_user ON audit_log(user_id, id)');
   db.exec('CREATE UNIQUE INDEX IF NOT EXISTS ux_transactions_token ON transactions(confirm_token) WHERE confirm_token IS NOT NULL');
 }

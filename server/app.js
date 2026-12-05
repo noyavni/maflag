@@ -61,8 +61,11 @@ export function createApp({ db, notifier, secureCookies = false, publicUrl = '',
   // ---------- כניסה והגדרה ראשונית (ללא התחברות) ----------
   api.get('/auth/status', (req, res) => {
     const user = auth.userForToken(parseCookies(req.headers.cookie)[SESSION_COOKIE]);
-    res.json({ needs_setup: !auth.hasUsers(), user });
+    res.json({ needs_setup: !auth.hasUsers(), user, pending_registrations: user?.role === 'admin' ? auth.pendingCount() : undefined });
   });
+
+  // הרשמה עצמית: נכנסת לתור אישור של המנהל המרכזי
+  api.post('/auth/register', (req, res) => res.status(201).json({ user: auth.register(req.body) }));
 
   api.post('/auth/setup', (req, res) => {
     auth.setupAdmin(req.body);
@@ -101,6 +104,8 @@ export function createApp({ db, notifier, secureCookies = false, publicUrl = '',
   api.get('/users', adminOnly, (req, res) => res.json(auth.listUsers()));
   api.post('/users', adminOnly, (req, res) => res.status(201).json(auth.createUser(req.user, req.body)));
   api.put('/users/:id', adminOnly, (req, res) => res.json(auth.updateUser(req.user, id(req), req.body)));
+  api.post('/users/:id/approve', adminOnly, (req, res) => res.json(auth.approveUser(req.user, id(req))));
+  api.delete('/users/:id', adminOnly, (req, res) => { auth.rejectUser(req.user, id(req)); res.status(204).end(); });
   api.get('/audit', (req, res) => {
     // משתמש רגיל רואה רק את הפעולות שלו; המנהל רואה הכל ויכול לסנן לפי משתמש.
     const userId = req.user.role === 'admin' ? (req.query.user_id === 'none' ? 'none' : Number(req.query.user_id) || undefined) : req.user.id;
