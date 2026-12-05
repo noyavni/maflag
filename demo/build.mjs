@@ -29,12 +29,13 @@ await build({
 fs.copyFileSync(path.join(root, 'public/app.js'), path.join(out, 'app.js'));
 fs.copyFileSync(path.join(root, 'public/art.js'), path.join(out, 'art.js'));
 fs.copyFileSync(path.join(root, 'public/calendar.js'), path.join(out, 'calendar.js'));
-fs.copyFileSync(path.join(root, 'public/logo.png'), path.join(out, 'logo.png'));
+for (const f of ['logo.png', 'icon-192.png', 'apple-touch-icon.png']) fs.copyFileSync(path.join(root, 'public', f), path.join(out, f));
 fs.writeFileSync(path.join(out, 'style.css'),
   fs.readFileSync(path.join(root, 'public/style.css'), 'utf8') + '\n' + fs.readFileSync(path.join(root, 'demo/demo.css'), 'utf8'));
 
 let html = fs.readFileSync(path.join(root, 'public/index.html'), 'utf8');
 html = html
+  .replace(/\s*<link rel="manifest"[^>]*>/, '')
   .replace('<title>ימ"ח מסייעת</title>', '<title>ימ"ח מסייעת – הדגמה</title>')
   .replace('<main id="view"></main>', '<main id="view"><div class="panel">טוען את ההדגמה…</div></main>')
   .replace('<script src="app.js" type="module"></script>', '<script src="demo.js"></script>');

@@ -86,6 +86,20 @@ function toast(text, isError = false) {
   toastTimer = setTimeout(() => (el.hidden = true), isError ? 6000 : 3000);
 }
 
+// בטלפון: כל טבלה עטופה בתיבה שגוללת לצדדים, כדי שהעמוד עצמו לא יתרחב מעבר למסך
+function wrapTables(root) {
+  root.querySelectorAll('table').forEach((t) => {
+    if (t.parentElement.classList.contains('table-scroll')) return;
+    const box = document.createElement('div');
+    box.className = 'table-scroll';
+    t.replaceWith(box);
+    box.appendChild(t);
+  });
+}
+const tableObserver = new MutationObserver(() => { wrapTables(view); wrapTables(modalBody); });
+tableObserver.observe(view, { childList: true, subtree: true });
+tableObserver.observe(modalBody, { childList: true, subtree: true });
+
 function openModal(content) {
   modalBody.innerHTML = content;
   modal.showModal();

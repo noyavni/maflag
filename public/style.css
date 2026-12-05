@@ -269,3 +269,39 @@ tr.stock-out td:first-child { box-shadow: inset -4px 0 0 var(--stock-out); }
 .cd-box .cd-num { text-align: center; }
 .row-actions { white-space: nowrap; }
 .row-actions button + button { margin-inline-start: 4px; }
+
+/* ---------- טלפון נייד ---------- */
+.table-scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; max-width: 100%; }
+.table-scroll > table { min-width: 100%; }
+html { -webkit-text-size-adjust: 100%; }
+body { padding-bottom: env(safe-area-inset-bottom); }
+.topbar { padding-top: max(10px, env(safe-area-inset-top)); }
+@media (max-width: 600px) {
+  /* בטלפון: טקסט בשדות בגודל 16 כדי שהאייפון לא יגדיל את המסך בכל לחיצה */
+  input, select, textarea { font-size: 16px; }
+  button, .btn { min-height: 40px; }
+  button.small, .btn.small { min-height: 34px; padding: 4px 12px; }
+  h1 { font-size: 1.45rem; }
+  h2 { font-size: 1.1rem; }
+  .panel { padding: 14px; }
+  th, td { padding: 8px 8px; }
+  th { white-space: nowrap; }
+  table { font-size: .9rem; }
+  .row { flex-direction: column; gap: 8px; }
+  .row > label { width: 100%; }
+  .actions > button, .actions > .btn { flex: 1 1 auto; }
+  /* חלונות נפתחים מלמטה, כמו אפליקציה */
+  dialog { width: 100vw; max-width: 100vw; max-height: 92vh; margin: auto 0 0; border-radius: 16px 16px 0 0; }
+  #modal-body { padding: 18px 16px calc(18px + env(safe-area-inset-bottom)); }
+  .inv-toolbar { position: static; }
+  .inv-jump { margin-inline-start: 0; width: 100%; }
+  .inv-jump a { flex: 1; text-align: center; }
+  .unit-group { padding: 8px; }
+  .unit-group-head { flex-wrap: wrap; }
+  .log-users { grid-template-columns: 1fr; }
+  .log-filter label { flex: 1 1 100%; }
+  .service-actions { flex-direction: column; align-items: stretch; }
+  .il-strip { font-size: .88rem; gap: 4px 12px; }
+  .user-menu-list { inset-inline-end: auto; inset-inline-start: 0; }
+  .toast { inset-inline: 12px; transform: none; text-align: center; bottom: calc(16px + env(safe-area-inset-bottom)); max-width: none; }
+}

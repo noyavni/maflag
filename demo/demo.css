@@ -21,3 +21,13 @@
   .phone-overlay { flex-direction: column-reverse; justify-content: flex-start; gap: 14px; }
   .phone-side { max-width: 360px; text-align: center; }
 }
+@media (max-width: 600px) {
+  .demo-bar { padding: 8px 14px; font-size: .82rem; }
+  /* בטלפון אמיתי: "הטלפון של החייל" תופס את כל המסך, בלי מסגרת */
+  .phone-overlay { padding: 0; gap: 0; align-items: stretch; }
+  .phone { width: 100%; max-width: none; height: auto; flex: 1; border-radius: 0; padding: 0; box-shadow: none; }
+  .phone-notch { display: none; }
+  .phone-screen { border-radius: 0; }
+  .phone-side { max-width: none; padding: 10px 14px; background: #2c3a26; font-size: .9rem; }
+  .phone-side button { margin-top: 4px; }
+}
