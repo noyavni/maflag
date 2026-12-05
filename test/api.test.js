@@ -426,3 +426,42 @@ test('broadcast: admin sends a personal message to all (or selected units) soldi
   assert.match(log[0].details, /הודעה כללית לצלפים/);
   assert.ok((await admin('/messages?limit=500')).data.some((m) => m.body === 'תדריך צלפים מחר'));
 });
+
+test('admin edits any item (name, category, assignment); conflicts blocked; full history', async () => {
+  const items = (await admin('/items')).data;
+  const helmet = items.find((i) => i.name === 'קסדה');
+  assert.equal((await operator(`/items/${helmet.id}`, { method: 'PUT', body: { name: 'x' } })).status, 403);
+
+  // שינוי שם וקטגוריה
+  const renamed = await admin(`/items/${helmet.id}`, { method: 'PUT', body: { name: 'קסדת לוחם', category: 'מיגון אישי' } });
+  assert.equal(renamed.status, 200);
+  assert.equal(renamed.data.name, 'קסדת לוחם');
+  assert.equal((await admin(`/items/${helmet.id}`, { method: 'PUT', body: { name: 'מימייה' } })).status, 409);
+  assert.equal((await admin(`/items/${helmet.id}`, { method: 'PUT', body: { name: '  ' } })).status, 400);
+
+  // קסדות חתומות אצל חיילים מכמה מחלקות → לא ניתן להפוך לציוד מחלקתי של מחלקה אחת
+  const units = (await admin('/platoons')).data;
+  const holders = (await admin(`/items/${helmet.id}`)).data.holders;
+  assert.ok(holders.length > 0);
+  const other = units.find((p) => !holders.every((h) => h.platoon_name === p.name));
+  const blocked = await admin(`/items/${helmet.id}`, { method: 'PUT', body: { platoon_id: other.id } });
+  assert.equal(blocked.status, 409);
+  assert.match(blocked.data.error, /יש לזכות/);
+
+  // פריט שאינו חתום – אפשר להעביר לכל מקום ובחזרה
+  const bag = items.find((i) => i.name === 'שק שינה');
+  const mortars = units.find((p) => p.name === 'מרגמות');
+  assert.equal((await admin(`/items/${bag.id}`, { method: 'PUT', body: { platoon_id: mortars.id } })).data.platoon_name, 'מרגמות');
+  assert.ok((await admin(`/platoons/${mortars.id}`)).data.equipment.some((i) => i.id === bag.id));
+  assert.equal((await admin(`/items/${bag.id}`, { method: 'PUT', body: { platoon_id: null } })).data.platoon_id, null);
+
+  const audit = (await admin('/audit?category=update')).data.filter((a) => a.action === 'item_update');
+  assert.ok(audit.some((a) => /שם: קסדה ← קסדת לוחם; קטגוריה: מיגון ← מיגון אישי/.test(a.details)));
+  assert.ok(audit.some((a) => /שק שינה: שיוך: מלאי כללי ← ציוד מחלקתי של מרגמות/.test(a.details)));
+
+  const history = (await admin(`/items/${helmet.id}`)).data.history;
+  assert.ok(history.some((h) => h.action === 'item_update'));
+  assert.ok(history.some((h) => h.action === 'sign' && /חתם על/.test(h.details) && h.user_name));
+  assert.ok(history.some((h) => h.action === 'return'));
+  assert.ok(history.every((h, k) => k === 0 || history[k - 1].created_at >= h.created_at));
+});

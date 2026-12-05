@@ -267,3 +267,5 @@ tr.stock-out td:first-child { box-shadow: inset -4px 0 0 var(--stock-out); }
 .bc-row { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 6px 10px; border-bottom: 1px solid var(--line); }
 @media (max-width: 600px) { .cd-box { min-width: 66px; } .cd-num { font-size: 1.7rem; } .il-holiday { margin-inline-start: 0; } }
 .cd-box .cd-num { text-align: center; }
+.row-actions { white-space: nowrap; }
+.row-actions button + button { margin-inline-start: 4px; }

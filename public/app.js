@@ -137,7 +137,7 @@ const TYPE_LABEL = { sign: 'חתימה', return: 'זיכוי', stock: 'מלאי'
 const ACTION_LABEL = {
   sign: ['חתימה', 'sign'], return: ['זיכוי', 'return'], stock: ['עדכון מלאי', 'stock'],
   soldier_create: ['הוספת חייל', ''], soldier_update: ['עדכון פרטים', ''], soldier_delete: ['מחיקת חייל', 'low'],
-  item_create: ['פריט חדש', 'stock'], item_update: ['שיוך פריט', 'stock'], item_delete: ['מחיקת פריט', 'low'],
+  item_create: ['פריט חדש', 'stock'], item_update: ['עריכת פריט', 'stock'], item_delete: ['מחיקת פריט', 'low'],
   schedule_update: ['יום גיוס/שחרור', 'confirm'], broadcast: ['הודעה כללית', 'sign'],
   message: ['הודעה', ''], login: ['כניסה', ''], logout: ['יציאה', ''],
   confirm: ['אישור החייל', 'confirm'],
@@ -573,7 +573,8 @@ async function renderPlatoon(platoonId) {
             <td>${i.name}</td><td>${i.category}</td><td>${i.serialized ? 'לפי מספר סידורי' : 'כמותי'}</td>
             <td class="num">${i.total}</td><td class="num">${i.assigned}</td>
             <td class="num">${stockCell(i)}</td>
-            <td class="num"><button class="small" data-sign-item="${i.id}" ${i.available && p.soldiers.length ? '' : raw('disabled title="אין מלאי זמין"')}>החתמה</button></td>
+            <td class="num row-actions"><button class="small" data-sign-item="${i.id}" ${i.available && p.soldiers.length ? '' : raw('disabled title="אין מלאי זמין"')}>החתמה</button>
+              ${currentUser.role === 'admin' ? html`<button class="small secondary" data-edit-item="${i.id}">עריכה</button>` : ''}</td>
           </tr>`)}
         </tbody>
       </table>` : raw('<div class="empty">עדיין אין ציוד ייעודי ליחידה</div>')}
@@ -600,6 +601,8 @@ async function renderPlatoon(platoonId) {
       if (cell) cell.innerHTML = confirmMark(x);
     }
   });
+  view.querySelectorAll('[data-edit-item]').forEach((b) => b.addEventListener('click', () =>
+    editItemDialog(p.equipment.find((i) => i.id === Number(b.dataset.editItem)), () => renderPlatoon(platoonId)).catch((err) => toast(err.message, true))));
   view.querySelectorAll('[data-sign-item]').forEach((b) => b.addEventListener('click', () =>
     signDedicated(p, p.equipment.find((i) => i.id === Number(b.dataset.signItem))).catch((err) => toast(err.message, true))));
   bindNewItemForm(document.getElementById('add-unit-item'), { platoon_id: Number(platoonId) }, () => renderPlatoon(platoonId));
@@ -1008,6 +1011,42 @@ function bindNewItemForm(form, fixed, done) {
 
 const assignLabel = (i) => (i.platoon_name ? html`<span class="badge dedicated">ציוד מחלקתי · ${i.platoon_name}</span>` : html`<span class="badge">מלאי כללי</span>`);
 
+/** עריכת פריט (מנהל בלבד): שם, קטגוריה ושיוך – מלאי כללי או ציוד מחלקתי של כל מחלקה. */
+async function editItemDialog(item, after) {
+  const [platoons, items] = await Promise.all([api('/platoons'), api('/items')]);
+  const holders = item.holders ?? (await api('/items/' + item.id)).holders;
+  const holderUnits = [...new Set(holders.map((h) => h.platoon_name))];
+  openModal(html`
+    <h2>עריכת פריט</h2>
+    <form id="edit-item" class="stack">
+      <label>שם הפריט<input name="name" required maxlength="80" value="${item.name}"></label>
+      <label>קטגוריה<input name="category" list="edit-cats" maxlength="40" value="${item.category}"></label>
+      <datalist id="edit-cats">${[...new Set(items.map((i) => i.category))].map((c) => html`<option value="${c}">`)}</datalist>
+      <label>שיוך
+        <select name="platoon_id">
+          <option value="">מלאי כללי – כל המחלקות יכולות לחתום</option>
+          ${platoons.map((p) => html`<option value="${p.id}" ${p.id === item.platoon_id ? 'selected' : ''}>ציוד מחלקתי – ${p.name}</option>`)}
+        </select></label>
+      <p class="sub" style="margin:0">אופן ניהול: ${item.serialized ? 'לפי מספר סידורי' : 'כמותי'} (לא ניתן לשינוי). כמויות מעדכנים ב"עדכון מלאי" בעמוד הפריט.</p>
+      ${holderUnits.length ? html`<p class="sub" style="margin:0">כרגע חתום אצל חיילים מ: ${holderUnits.join(', ')}.
+        שיוך לציוד מחלקתי של מחלקה אחרת יתאפשר רק אחרי זיכוי.</p>` : ''}
+      <p class="sub" style="margin:0">כל שינוי נרשם ביומן הפעולות ובהיסטוריית הפריט, עם הערך הקודם והחדש.</p>
+      <div class="actions"><button type="submit">שמירת שינויים</button><button type="button" class="secondary" data-close>ביטול</button></div>
+    </form>`);
+  const form = document.getElementById('edit-item');
+  form.name.select();
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const d = formData(form);
+    try {
+      const updated = await api('/items/' + item.id, { method: 'PUT', body: { name: d.name, category: d.category, platoon_id: Number(d.platoon_id) || null } });
+      modal.close();
+      toast(`${updated.name} עודכן`);
+      after(updated);
+    } catch (err) { toast(err.message, true); }
+  });
+}
+
 /** מחיקת פריט מהמלאי (מנהל בלבד). פריט שנמצא בחתימת חייל לא ניתן למחוק. */
 function deleteItemFlow(item, after) {
   if (item.assigned > 0) {
@@ -1051,7 +1090,8 @@ async function renderInventory() {
           <td>${i.name}</td><td>${i.category}</td><td>${i.serialized ? 'לפי מספר סידורי' : 'כמותי'}</td>
           <td class="num">${i.total}</td><td class="num">${i.assigned}</td>
           <td class="num">${stockCell(i)}</td>
-          ${isAdmin ? html`<td class="num"><button class="small secondary danger-outline" data-del-item="${i.id}"
+          ${isAdmin ? html`<td class="num row-actions"><button class="small secondary" data-edit-item="${i.id}" title="עריכת שם, קטגוריה ושיוך">עריכה</button>
+            <button class="small secondary danger-outline" data-del-item="${i.id}"
             title="${i.assigned ? 'יש לזכות את כל היחידות לפני מחיקה' : 'מחיקת הפריט מהמלאי'}">מחיקה</button></td>` : ''}
         </tr>`)}
       </tbody>
@@ -1110,6 +1150,8 @@ async function renderInventory() {
   }));
   view.querySelectorAll('[data-del-item]').forEach((b) => b.addEventListener('click', () =>
     deleteItemFlow(items.find((i) => i.id === Number(b.dataset.delItem)), renderInventory)));
+  view.querySelectorAll('[data-edit-item]').forEach((b) => b.addEventListener('click', () =>
+    editItemDialog(items.find((i) => i.id === Number(b.dataset.editItem)), renderInventory).catch((err) => toast(err.message, true))));
   const invSearch = document.getElementById('inv-search');
   const filterInventory = () => {
     const words = normalize(invSearch.value).split(' ').filter(Boolean);
@@ -1137,23 +1179,16 @@ async function renderInventory() {
 }
 
 async function renderItem(itemId) {
-  const [item, platoons] = await Promise.all([api('/items/' + itemId), api('/platoons')]);
+  const item = await api('/items/' + itemId);
   view.innerHTML = html`
     <div class="crumbs"><a href="#/inventory">מלאי</a> / ${item.platoon_name ? html`ציוד מחלקתי · <a href="#/platoon/${item.platoon_id}">${item.platoon_name}</a> / ` : 'מלאי כללי / '}${item.name}</div>
     <div class="actions" style="justify-content:space-between">
       <h1>${item.name}</h1>
-      ${currentUser.role === 'admin' ? html`<button class="secondary danger-outline" id="delete-item">מחיקת פריט</button>` : ''}
+      ${currentUser.role === 'admin' ? html`<div class="actions">
+        <button class="secondary" id="edit-item-btn">עריכת פריט ושיוך</button>
+        <button class="secondary danger-outline" id="delete-item">מחיקת פריט</button></div>` : ''}
     </div>
     <p class="sub">${item.category} · ${item.serialized ? 'מנוהל לפי מספר סידורי' : 'פריט כמותי'} · ${assignLabel(item)}</p>
-    ${currentUser.role === 'admin' ? html`
-    <form id="assign" class="actions" style="margin-bottom:16px">
-      <label style="flex:0 1 300px">שיוך הפריט
-        <select name="platoon_id">
-          <option value="">מלאי כללי – כל המחלקות יכולות לחתום</option>
-          ${platoons.map((p) => html`<option value="${p.id}" ${p.id === item.platoon_id ? 'selected' : ''}>ציוד מחלקתי של ${p.name} בלבד</option>`)}
-        </select></label>
-      <button type="submit" class="secondary" style="align-self:end">שמירת שיוך</button>
-    </form>` : ''}
     <div class="stats">
       <div class="stat"><div class="v">${item.total}</div><div class="l">סה"כ במלאי</div></div>
       <div class="stat"><div class="v">${item.assigned}</div><div class="l">בחתימה</div></div>
@@ -1185,18 +1220,28 @@ async function renderItem(itemId) {
     <div class="panel" style="margin-top:16px">
       <h2>יחידות זמינות (${item.available})</h2>
       <div class="mono" style="line-height:1.9">${item.units.filter((u) => !u.soldier_id).map((u) => u.serial).join(' · ') || '—'}</div>
-    </div>` : ''}`;
+    </div>` : ''}
+    <div class="panel" style="margin-top:16px">
+      <h2>היסטוריית הפריט</h2>
+      <p class="sub" style="margin-top:0">כל מה שקרה לפריט: הוספה, עריכה ושיוך, עדכוני מלאי, חתימות וזיכויים – מי ביצע ומתי.</p>
+      ${item.history.length ? html`
+      <table class="log-table">
+        <thead><tr><th style="width:170px">תאריך ושעה</th><th style="width:170px">בוצע ע"י</th><th style="width:120px">פעולה</th><th>פירוט</th></tr></thead>
+        <tbody>
+        ${item.history.map((j) => html`
+          <tr ${raw(j.soldier_id ? `class="clickable" data-href="#/soldier/${j.soldier_id}"` : '')}>
+            <td class="when">${fmtDate(j.created_at)}</td>
+            <td class="who">${j.user_name ?? '—'}${j.user_role ? html`<div class="sub" style="margin:0;font-size:.78rem">${ROLE_NAME[j.user_role]}</div>` : ''}</td>
+            <td>${actionBadge(j.action)}</td><td>${j.details}</td>
+          </tr>`)}
+        </tbody>
+      </table>` : raw('<div class="empty">אין היסטוריה עדיין</div>')}
+    </div>`;
   bindRowLinks();
   document.getElementById('delete-item')?.addEventListener('click', () =>
     deleteItemFlow(item, () => { location.hash = '#/inventory'; }));
-  document.getElementById('assign')?.addEventListener('submit', async (e) => {
-    e.preventDefault();
-    try {
-      await api('/items/' + itemId, { method: 'PUT', body: { platoon_id: Number(e.target.platoon_id.value) || null } });
-      toast('השיוך עודכן');
-      renderItem(itemId);
-    } catch (err) { toast(err.message, true); }
-  });
+  document.getElementById('edit-item-btn')?.addEventListener('click', () =>
+    editItemDialog(item, () => renderItem(itemId)).catch((err) => toast(err.message, true)));
   document.getElementById('stock').addEventListener('submit', async (e) => {
     e.preventDefault();
     const d = formData(e.target);

@@ -292,7 +292,7 @@ export function createStore(db) {
         ? q(`SELECT u.id, u.serial, a.soldier_id FROM item_units u
              LEFT JOIN assignments a ON a.unit_id = u.id WHERE u.item_id = ? ORDER BY u.serial`).all(id)
         : [];
-      return { ...item, holders, units };
+      return { ...item, holders, units, history: store.itemHistory(id) };
     },
 
     availableSerials(itemId) {
@@ -321,16 +321,61 @@ export function createStore(db) {
       });
     },
 
-    /** שיוך פריט ליחידה (ציוד ייעודי) או החזרתו לציוד הכללי (platoon_id ריק). */
-    setItemPlatoon(actor, id, platoonId) {
+    /**
+     * עריכת פריט: שם, קטגוריה ושיוך (מלאי כללי או ציוד מחלקתי של מחלקה כלשהי).
+     * כל שינוי נרשם ביומן הפעולות עם הערך הקודם והחדש.
+     */
+    updateItem(actor, id, input = {}) {
       const item = requireItem(id);
-      const newId = platoonId ? Number(platoonId) : null;
-      const platoon = newId ? requirePlatoon(newId) : null;
-      if ((item.platoon_id ?? null) === newId) return item;
-      q('UPDATE items SET platoon_id = ? WHERE id = ?').run(newId, id);
-      audit(actor, 'item_update', { item_id: id,
-        details: `${item.name}: שיוך ${item.platoon_name ? `ייעודי ל${item.platoon_name}` : 'כללי'} ← ${platoon ? `ייעודי ל${platoon.name}` : 'כללי'}` });
+      const name = input.name !== undefined ? String(input.name).trim().replace(/\s+/g, ' ') : item.name;
+      const category = input.category !== undefined ? String(input.category).trim() || 'כללי' : item.category;
+      const newPid = input.platoon_id !== undefined ? (input.platoon_id ? Number(input.platoon_id) : null) : item.platoon_id ?? null;
+      if (!name) throw new ValidationError('חסר שם פריט');
+      if (name.length > 80 || category.length > 40) throw new ValidationError('שם הפריט (עד 80 תווים) או הקטגוריה (עד 40) ארוכים מדי');
+      if (name !== item.name && q('SELECT 1 FROM items WHERE name = ? AND id <> ?').get(name, id))
+        throw new ValidationError(`כבר קיים פריט בשם ${name}`, 409);
+      const platoon = newPid ? requirePlatoon(newPid) : null;
+      if (newPid && newPid !== item.platoon_id) {
+        // ציוד מחלקתי חייב להיות חתום רק על חיילי אותה מחלקה
+        const c = q(`SELECT COALESCE(SUM(a.quantity), 0) AS n, GROUP_CONCAT(DISTINCT p.name) AS units
+                     FROM assignments a JOIN soldiers s ON s.id = a.soldier_id JOIN platoons p ON p.id = s.platoon_id
+                     WHERE a.item_id = ? AND s.platoon_id <> ?`).get(id, newPid);
+        if (c.n > 0) throw new ValidationError(
+          `לא ניתן לשייך את ${item.name} לציוד המחלקתי של ${platoon.name}: ${c.n} יחידות חתומות על חיילים מ${c.units}. יש לזכות אותן קודם.`, 409);
+      }
+      const where = (pid, pname) => (pid ? `ציוד מחלקתי של ${pname}` : 'מלאי כללי');
+      const changes = [];
+      if (name !== item.name) changes.push(`שם: ${item.name} ← ${name}`);
+      if (category !== item.category) changes.push(`קטגוריה: ${item.category} ← ${category}`);
+      if (newPid !== (item.platoon_id ?? null)) changes.push(`שיוך: ${where(item.platoon_id, item.platoon_name)} ← ${where(newPid, platoon?.name)}`);
+      if (!changes.length) return item;
+      q('UPDATE items SET name = ?, category = ?, platoon_id = ? WHERE id = ?').run(name, category, newPid, id);
+      audit(actor, 'item_update', { item_id: id, details: `עריכת פריט ${item.name}: ${changes.join('; ')}` });
       return requireItem(id);
+    },
+
+    /** שיוך בלבד (תאימות לאחור). */
+    setItemPlatoon(actor, id, platoonId) {
+      return store.updateItem(actor, id, { platoon_id: platoonId });
+    },
+
+    /** היסטוריית הפריט: הוספה, עריכה, עדכוני מלאי, חתימות וזיכויים – מהחדש לישן. */
+    itemHistory(id, limit = 200) {
+      const audits = q(`${journalSql} WHERE l.item_id = ? ORDER BY l.id DESC LIMIT ?`).all(id, limit);
+      const moves = q(`
+        SELECT t.id, t.type AS action, t.created_at, u.display_name AS user_name, u.role AS user_role,
+               s.id AS soldier_id, s.first_name, s.last_name, p.name AS platoon_name,
+               SUM(l.quantity) AS qty, GROUP_CONCAT(l.serial, ', ') AS serials
+        FROM transaction_lines l JOIN transactions t ON t.id = l.transaction_id
+        LEFT JOIN users u ON u.id = t.user_id LEFT JOIN soldiers s ON s.id = t.soldier_id LEFT JOIN platoons p ON p.id = s.platoon_id
+        WHERE l.item_id = ? AND t.type IN ('sign', 'return')
+        GROUP BY t.id ORDER BY t.id DESC LIMIT ?`).all(id, limit)
+        .map((m) => ({
+          ...m,
+          details: `${m.first_name ? `${m.first_name} ${m.last_name} (${m.platoon_name})` : 'חייל שנמחק'} ${m.action === 'sign' ? 'חתם על' : 'זוכה על'} `
+            + `${m.qty} יח'${m.serials ? ` – צ' ${m.serials}` : ''}`,
+        }));
+      return [...audits, ...moves].sort((a, b) => (a.created_at < b.created_at ? 1 : -1)).slice(0, limit);
     },
 
     /**

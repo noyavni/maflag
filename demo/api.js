@@ -97,7 +97,7 @@ export function createDemoApi({ confirmBase }) {
   add('GET', '/items/:id', (ctx, b, id) => store.getItem(id));
   add('GET', '/items/:id/available-serials', (ctx, b, id) => store.availableSerials(id));
   add('DELETE', '/items/:id', (ctx, b, id) => { store.deleteItem(ctx.user, id, b?.reason); return [204, null]; }, { admin: true });
-  add('PUT', '/items/:id', (ctx, b, id) => store.setItemPlatoon(ctx.user, id, b.platoon_id), { admin: true });
+  add('PUT', '/items/:id', (ctx, b, id) => store.updateItem(ctx.user, id, b ?? {}), { admin: true });
   add('POST', '/items/:id/stock', (ctx, b, id) => store.adjustStock(ctx.user, id, b));
   add('GET', '/transactions', (ctx, b, _, qs) => store.listTransactions(Math.min(Number(qs.get('limit')) || 100, 500)));
   add('GET', '/messages', (ctx, b, _, qs) => store.listMessages(Math.min(Number(qs.get('limit')) || 100, 500)));
