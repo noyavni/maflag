@@ -729,7 +729,7 @@ async function renderPlatoon(platoonId) {
         ${p.soldiers.map((s) => html`
           <tr class="clickable${isGuardian(s) ? ' guardian-row' : ''}" data-href="#/soldier/${s.id}">
             <td class="num" data-confirm="${s.id}">${confirmMark(s)}</td>
-            <td>${s.first_name}</td><td>${s.last_name}</td><td>${roleText(s)}</td>
+            <td>${isGuardian(s) ? raw(WINGS_SVG) : ''} ${s.first_name}</td><td>${s.last_name}</td><td>${roleText(s)}</td>
             <td class="mono">${s.personal_number ?? '—'}</td><td class="mono">${s.id_number ?? '—'}</td>
             <td class="mono">${fmtPhone(s.phone)}</td><td class="num">${s.items_signed}</td>
           </tr>`)}
