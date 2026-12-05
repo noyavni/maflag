@@ -41,7 +41,7 @@ export function createApp({ db, notifier, secureCookies = false, publicUrl = '',
     const soldier = store.getSoldier(soldierId);
     // בזיכוי נשלחת הודעה לידיעה בלבד, בלי קישור אישור
     const confirmUrl = type !== 'return' && soldier.pending_token ? `${baseUrl(req)}/c/${soldier.pending_token}` : null;
-    const body = buildEquipmentMessage(soldier, { type, lines: result.lines }, soldier.equipment, confirmUrl);
+    const body = buildEquipmentMessage(soldier, { type, lines: result.lines }, soldier.equipment, confirmUrl, { sender: actor?.display_name });
     let outcome;
     try {
       outcome = await notifier.send(soldier.phone, body);
@@ -113,7 +113,7 @@ export function createApp({ db, notifier, secureCookies = false, publicUrl = '',
 
   // הודעה כללית לחיילים (מנהל בלבד). נשלחת לכל חייל בנפרד, עם שמו.
   api.post('/broadcast', adminOnly, async (req, res) => {
-    const { text, scope, recipients } = store.broadcastRecipients(req.body);
+    const { text, scope, recipients } = store.broadcastRecipients(req.body, req.user);
     const results = new Array(recipients.length);
     let next = 0;
     const worker = async () => {

@@ -36,7 +36,7 @@ export function createDemoApi({ confirmBase, shared = false, persistLocal = true
     const soldier = store.getSoldier(soldierId);
     // בגרסה המשותפת אין קישור אישור: החייל משיב "מאשר" בוואטסאפ והמשתמש מסמן זאת במערכת
     const confirmUrl = confirmLinks && type !== 'return' && soldier.pending_token ? `${confirmPrefix}${soldier.pending_token}` : null;
-    const body = buildEquipmentMessage(soldier, { type, lines: result.lines }, soldier.equipment, confirmUrl, { replyConfirm: !confirmLinks });
+    const body = buildEquipmentMessage(soldier, { type, lines: result.lines }, soldier.equipment, confirmUrl, { replyConfirm: !confirmLinks, sender: actor?.display_name });
     const message = store.logMessage(actor, {
       soldier_id: soldierId, transaction_id: result.transaction_id, phone: soldier.phone, body,
       channel: 'simulated', status: 'simulated',
@@ -67,7 +67,7 @@ export function createDemoApi({ confirmBase, shared = false, persistLocal = true
   add('GET', '/schedule', () => store.getSchedule());
   add('PUT', '/schedule', (ctx, b) => store.setSchedule(ctx.user, b), { admin: true });
   add('POST', '/broadcast', (ctx, b) => {
-    const { text, scope, recipients } = store.broadcastRecipients(b);
+    const { text, scope, recipients } = store.broadcastRecipients(b, ctx.user);
     const results = recipients.map((r) => ({ ...r, status: 'simulated' }));
     const messages = store.logBroadcast(ctx.user, { text, scope, results, channel: 'simulated' });
     return [201, { scope, channel: 'simulated', count: results.length, sent: 0, failed: 0,
