@@ -14,7 +14,7 @@ export function confirmationHtml(page) {
     const list = page.equipment.length
       ? `<ul>${page.equipment.map((e) => `<li>${esc(e.item_name)}${e.serial ? ` <span class="ltr">(צ' ${esc(e.serial)})</span>` : ''}${e.quantity > 1 ? ` × ${e.quantity}` : ''}</li>`).join('')}</ul>`
       : '<p>אין ציוד בחתימתך כעת.</p>';
-    const head = `<h1>שלום ${esc(s.first_name)} ${esc(s.last_name)}</h1><p class="muted">מ.א. ${esc(s.personal_number)}</p>`;
+    const head = `<h1>שלום ${esc(s.first_name)} ${esc(s.last_name)}</h1>${s.personal_number ? `<p class="muted">מ.א. ${esc(s.personal_number)}</p>` : ''}`;
     if (page.state === 'confirmed') {
       content = `${head}<div class="ok">★ אישרת את קבלת הציוד<br><small>${esc(fmtIsrael(page.confirmed_at))}</small></div><h2>הציוד שבחתימתך</h2>${list}`;
     } else if (page.state === 'superseded') {

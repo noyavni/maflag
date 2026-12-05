@@ -133,8 +133,7 @@ export function rosterFromRows(rows, existingNames = []) {
     const name = `${s.first_name} ${s.last_name}`.trim();
     const reason = !s.platoon ? 'חסרה מחלקה'
       : !s.first_name || !s.last_name ? 'חסר שם'
-      : !s.personal_number ? 'חסר מספר אישי'
-      : !/^\d{7}$/.test(s.personal_number) ? `מספר אישי לא תקין (${s.personal_number}) – צריך 7 ספרות`
+      : s.personal_number && !/^\d{7}$/.test(s.personal_number) ? `מספר אישי לא תקין (${s.personal_number}) – צריך 7 ספרות`
       : null;
     if (reason) problems.push({ line, name, reason });
     else soldiers.push(s);

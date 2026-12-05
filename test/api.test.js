@@ -510,6 +510,7 @@ test('old databases: ID number and phone become optional without losing soldiers
   const cols = db.prepare('PRAGMA table_info(soldiers)').all();
   assert.equal(cols.find((c) => c.name === 'id_number').notnull, 0);
   assert.equal(cols.find((c) => c.name === 'phone').notnull, 0);
+  assert.equal(cols.find((c) => c.name === 'personal_number').notnull, 0);
   assert.equal(db.prepare('SELECT phone FROM soldiers WHERE id = 7').get().phone, '0521234567');
   db.close();
   fs.rmSync(path.dirname(file), { recursive: true, force: true });
@@ -528,9 +529,9 @@ test('roster from Excel rows: platoon numbers map to unit names; bad rows are re
     ['9', '', '', 'בלי', 'מספר'],
     ['מפלג', '33333333', '', 'ארוך', 'מדי'],
   ]);
-  assert.deepEqual(r.soldiers.map((s) => [s.platoon, s.personal_number, s.first_name]), [['האמרים', '1111111', 'נועם'], ['חפ"ק', '2222222', 'דנה']]);
+  assert.deepEqual(r.soldiers.map((s) => [s.platoon, s.personal_number, s.first_name]), [['האמרים', '1111111', 'נועם'], ['חפ"ק', '2222222', 'דנה'], ['צלפים', '', 'בלי']]);
   assert.equal(r.soldiers[0].role, undefined, 'תפקיד לא מיובא');
-  assert.deepEqual(r.problems.map((p) => p.line), [4, 5]);
+  assert.deepEqual(r.problems.map((p) => p.line), [5], 'רק מספר אישי לא תקין נדחה; בלי מספר – מיובא');
   assert.equal(r.hasPhone, false);
 });
 
@@ -544,13 +545,16 @@ test('import replaces all soldiers (admin only); soldiers without a phone get no
   const before = (await admin('/summary')).data;
   const r = await admin('/soldiers/import', { method: 'POST', body: { rows, replace: true } });
   assert.equal(r.status, 200);
-  assert.equal(r.data.added, 2);
+  assert.equal(r.data.added, 3, 'גם חייל בלי מספר אישי מיובא');
   assert.equal(r.data.removed, before.soldiers);
   assert.ok(r.data.returned_units > 0, 'ציוד של החיילים שנמחקו חזר למחסן');
-  assert.equal(r.data.skipped.length, 1);
-  assert.equal(r.data.without_phone, 1);
+  assert.equal(r.data.skipped.length, 0);
+  assert.equal(r.data.without_phone, 2);
   const after = (await admin('/summary')).data;
-  assert.equal(after.soldiers, 2);
+  assert.equal(after.soldiers, 3);
+  const daniel = (await admin('/soldiers?q=לולו')).data[0];
+  assert.equal(daniel.personal_number, null);
+  assert.equal((await admin(`/soldiers/${daniel.id}`, { method: 'PUT', body: { personal_number: '7000002' } })).data.personal_number, '7000002');
   assert.equal(after.assigned_units, 0);
   const platoons = (await admin('/platoons')).data;
   assert.equal(platoons.find((p) => p.name === 'רחפנים').soldier_count, 1);
@@ -567,7 +571,7 @@ test('import replaces all soldiers (admin only); soldiers without a phone get no
 
   const b = await admin('/broadcast', { method: 'POST', body: { text: 'בדיקה' } });
   assert.equal(b.data.count, 1);
-  assert.deepEqual(b.data.missing_phone, ['נועם אביעד']);
+  assert.deepEqual(b.data.missing_phone.sort(), ['דניאל בן לולו', 'נועם אביעד']);
   const onlyMissing = await admin('/broadcast', { method: 'POST', body: { text: 'בדיקה', platoon_ids: [platoons.find((p) => p.name === 'רחפנים').id] } });
   assert.equal(onlyMissing.status, 400);
 

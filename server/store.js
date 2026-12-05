@@ -43,7 +43,7 @@ const LEVEL_RANK = { ok: 0, low: 1, out: 2 };
 const UTC_STAMP = /^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d(\.\d{1,3})?$/;
 
 const lineText = (r) => `${r.item_name}${r.serial ? ` (צ' ${r.serial})` : ''}${r.quantity > 1 ? ` × ${r.quantity}` : ''}`;
-const soldierText = (s) => `${s.first_name} ${s.last_name} (מ.א. ${s.personal_number})`;
+const soldierText = (s) => `${s.first_name} ${s.last_name} (${s.personal_number ? `מ.א. ${s.personal_number}` : 'ללא מ.א.'})`;
 
 /** רושם פעולה ביומן הביקורת: מי ביצע (actor), מה, ועל איזה חייל/פריט. */
 export function createAudit(db) {
@@ -304,8 +304,8 @@ export function createStore(db) {
         try {
           if (!platoon) throw new ValidationError('חסרה מחלקה');
           const v = validateSoldier({ ...r, id_number: '' });
-          if (seen.has(v.personal_number)) throw new ValidationError('מספר אישי מופיע פעמיים בקובץ');
-          seen.add(v.personal_number);
+          if (v.personal_number && seen.has(v.personal_number)) throw new ValidationError('מספר אישי מופיע פעמיים בקובץ');
+          if (v.personal_number) seen.add(v.personal_number);
           valid.push({ ...v, platoon, hasPhone: Boolean(String(r.phone ?? '').trim()) });
         } catch (err) {
           if (!(err instanceof ValidationError)) throw err;
@@ -324,9 +324,9 @@ export function createStore(db) {
         }
         let removed = 0, returnedUnits = 0;
         if (replace) {
-          const keep = new Set(valid.map((v) => v.personal_number));
+          const keep = new Set(valid.map((v) => v.personal_number).filter(Boolean));
           for (const old of q('SELECT id, personal_number FROM soldiers').all()) {
-            if (keep.has(old.personal_number)) continue;
+            if (old.personal_number && keep.has(old.personal_number)) continue;
             returnedUnits += q('SELECT COALESCE(SUM(quantity), 0) AS n FROM assignments WHERE soldier_id = ?').get(old.id).n;
             q('DELETE FROM assignments WHERE soldier_id = ?').run(old.id);
             q('DELETE FROM messages WHERE soldier_id = ?').run(old.id);
@@ -338,7 +338,10 @@ export function createStore(db) {
         let added = 0, updated = 0;
         for (const v of valid) {
           const pid = platoonId.get(v.platoon);
-          const existing = q('SELECT id FROM soldiers WHERE personal_number = ?').get(v.personal_number);
+          // חייל קיים: לפי מספר אישי, ובלי מספר – לפי שם מלא של חייל שגם לו אין מספר
+          const existing = v.personal_number
+            ? q('SELECT id FROM soldiers WHERE personal_number = ?').get(v.personal_number)
+            : q('SELECT id FROM soldiers WHERE personal_number IS NULL AND first_name = ? AND last_name = ?').get(v.first_name, v.last_name);
           if (existing) {
             q(`UPDATE soldiers SET platoon_id = ?, first_name = ?, last_name = ?${v.hasPhone ? ', phone = ?' : ''} WHERE id = ?`)
               .run(...[pid, v.first_name, v.last_name, ...(v.hasPhone ? [v.phone] : []), existing.id]);
@@ -826,7 +829,7 @@ export const noPhoneMessage = (soldier, body) => ({
 
 export function buildEquipmentMessage(soldier, action, equipment, confirmUrl, { replyConfirm = false, sender = null } = {}) {
   const fmt = (r) => `• ${r.item_name}${r.serial ? ` (צ' ${r.serial})` : ''}${r.quantity > 1 ? ` × ${r.quantity}` : ''}`;
-  const head = `${GREETING}\n(${soldier.first_name} ${soldier.last_name}, מ.א. ${soldier.personal_number})`;
+  const head = `${GREETING}\n(${soldier.first_name} ${soldier.last_name}${soldier.personal_number ? `, מ.א. ${soldier.personal_number}` : ''})`;
   const actionText = {
     sign: `חתמת כעת בימ"ח מסייעת על:\n${action.lines.map(fmt).join('\n')}\n`,
     return: `זוכית כעת בימ"ח מסייעת על הציוד הבא, והוא הוחזר למחסן:\n${action.lines.map(fmt).join('\n')}\n`,

@@ -42,7 +42,7 @@ export function toE164(phone) {
 export function validateSoldier(input) {
   const first_name = String(input.first_name ?? '').trim();
   const last_name = String(input.last_name ?? '').trim();
-  const personal_number = String(input.personal_number ?? '').trim();
+  const personal_number = String(input.personal_number ?? '').trim() || null; // לא חובה
   // ת.ז. וטלפון אינם חובה; אם הוזנו – חייבים להיות תקינים
   const idRaw = String(input.id_number ?? '').trim();
   const id_number = idRaw ? idRaw.padStart(9, '0') : null;
@@ -52,7 +52,7 @@ export function validateSoldier(input) {
 
   if (!first_name) throw new ValidationError('חסר שם פרטי');
   if (!last_name) throw new ValidationError('חסר שם משפחה');
-  if (!/^\d{7}$/.test(personal_number)) throw new ValidationError('מספר אישי חייב להכיל 7 ספרות');
+  if (personal_number && !/^\d{7}$/.test(personal_number)) throw new ValidationError('מספר אישי חייב להכיל 7 ספרות');
   if (id_number && !isValidIsraeliId(id_number)) throw new ValidationError('תעודת זהות אינה תקינה');
   if (phoneRaw && !phone) throw new ValidationError('מספר טלפון נייד אינו תקין (05X-XXXXXXX)');
   if (role.length > 40) throw new ValidationError('תפקיד: עד 40 תווים');

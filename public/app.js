@@ -386,6 +386,8 @@ function importDialog(platoons) {
         <tr><td><b>סה"כ</b></td><td class="num"><b>${roster.soldiers.length}</b></td></tr></tbody></table>
       ${roster.problems.length ? html`<div class="warn-box" style="margin-top:8px"><b>${roster.problems.length} שורות לא ייובאו</b> (אפשר להוסיף אותם ידנית אחר כך):
         <ul style="margin:6px 0 0">${roster.problems.map((p) => html`<li>שורה ${p.line}: ${p.name || '—'} – ${p.reason}</li>`)}</ul></div>` : ''}
+      ${roster.soldiers.some((s) => !s.personal_number) ? html`<p class="sub" style="margin-top:8px">ייובאו בלי מספר אישי (להשלים בהמשך):
+        ${roster.soldiers.filter((s) => !s.personal_number).map((s) => `${s.first_name} ${s.last_name}`).join(', ')}.</p>` : ''}
       ${roster.hasPhone ? '' : html`<p class="warn-box" style="margin-top:8px">בקובץ אין עמודת טלפון: החיילים ייובאו בלי מספר טלפון, ולא ניתן יהיה לשלוח להם הודעות עד שיתווסף מספר
         (בעמוד החייל, או בייבוא נוסף של קובץ עם עמודת "טלפון" במצב "הוספה ועדכון").</p>`}
       ${replace && current ? html`<p class="warn-box" style="margin-top:8px;background:#fde2e1;border-color:#e0a3a0">
@@ -611,7 +613,7 @@ function soldierFields(s = {}) {
       <label>שם משפחה<input name="last_name" required value="${s.last_name ?? ''}"></label>
     </div>
     <div class="row">
-      <label>מספר אישי<input name="personal_number" required inputmode="numeric" pattern="\\d{7}" maxlength="7" value="${s.personal_number ?? ''}"></label>
+      <label>מספר אישי<input name="personal_number" inputmode="numeric" pattern="\\d{7}" maxlength="7" value="${s.personal_number ?? ''}"></label>
       <label>תעודת זהות (לא חובה)<input name="id_number" inputmode="numeric" pattern="\\d{5,9}" maxlength="9" value="${s.id_number ?? ''}"></label>
       <label>טלפון נייד<input name="phone" inputmode="tel" placeholder="05X-XXXXXXX" value="${s.phone ? fmtPhone(s.phone) : ''}"></label>
     </div>
@@ -673,7 +675,7 @@ async function renderPlatoon(platoonId) {
           <tr class="clickable" data-href="#/soldier/${s.id}">
             <td class="num" data-confirm="${s.id}">${confirmMark(s)}</td>
             <td>${s.first_name}</td><td>${s.last_name}</td><td>${roleText(s)}</td>
-            <td class="mono">${s.personal_number}</td><td class="mono">${s.id_number ?? '—'}</td>
+            <td class="mono">${s.personal_number ?? '—'}</td><td class="mono">${s.id_number ?? '—'}</td>
             <td class="mono">${fmtPhone(s.phone)}</td><td class="num">${s.items_signed}</td>
           </tr>`)}
         </tbody>
@@ -754,7 +756,7 @@ async function renderSoldier(soldierId) {
         <dl class="info-list">
           <dt>מחלקה</dt><dd>${s.platoon_name}</dd>
           <dt>תפקיד</dt><dd>${roleText(s)}</dd>
-          <dt>מספר אישי</dt><dd class="mono">${s.personal_number}</dd>
+          <dt>מספר אישי</dt><dd>${s.personal_number ? html`<span class="mono">${s.personal_number}</span>` : html`<span class="warn-text">חסר – יש להשלים ב"עריכת פרטים"</span>`}</dd>
           <dt>תעודת זהות</dt><dd class="mono">${s.id_number ?? '—'}</dd>
           <dt>טלפון</dt><dd>${s.phone ? html`<span class="mono">${fmtPhone(s.phone)}</span>`
             : html`<span class="warn-text">אין מספר – לא ניתן לשלוח הודעות. הוסיפו ב"עריכת פרטים".</span>`}</dd>
@@ -1651,7 +1653,7 @@ async function renderLog() {
     const lines = [['תאריך ושעה', 'בוצע ע"י', 'תפקיד במערכת', 'פעולה', 'חייל', 'פריט', 'פירוט'].map(cell).join(',')];
     for (const j of rows) {
       lines.push([fmtDate(j.created_at), who(j), ROLE_NAME[j.user_role] ?? '', (ACTION_LABEL[j.action] ?? [j.action])[0],
-        j.first_name ? `${j.first_name} ${j.last_name} (${j.personal_number})` : '', j.item_name ?? '', j.details].map(cell).join(','));
+        j.first_name ? `${j.first_name} ${j.last_name} (${j.personal_number ?? 'ללא מ.א.'})` : '', j.item_name ?? '', j.details].map(cell).join(','));
     }
     const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob(['﻿' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' }));
@@ -1727,7 +1729,7 @@ async function renderSearch(q) {
       ${rows.length ? html`
       <table><thead><tr><th>שם</th><th>מחלקה</th><th>תפקיד</th><th>מספר אישי</th><th>תעודת זהות</th><th>טלפון</th></tr></thead><tbody>
       ${rows.map((s) => html`<tr class="clickable" data-href="#/soldier/${s.id}"><td>${fullName(s)} ${confirmMark(s)}</td><td>${s.platoon_name}</td><td>${roleText(s)}</td>
-        <td class="mono">${s.personal_number}</td><td class="mono">${s.id_number ?? '—'}</td><td class="mono">${fmtPhone(s.phone)}</td></tr>`)}
+        <td class="mono">${s.personal_number ?? '—'}</td><td class="mono">${s.id_number ?? '—'}</td><td class="mono">${fmtPhone(s.phone)}</td></tr>`)}
       </tbody></table>` : raw('<div class="empty">לא נמצאו חיילים</div>')}
     </div>`;
   bindRowLinks();

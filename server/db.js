@@ -43,7 +43,7 @@ CREATE TABLE IF NOT EXISTS soldiers (
   platoon_id      INTEGER NOT NULL REFERENCES platoons(id),
   first_name      TEXT NOT NULL,
   last_name       TEXT NOT NULL,
-  personal_number TEXT NOT NULL UNIQUE,
+  personal_number TEXT UNIQUE,               -- לא חובה (חייל שמספרו יעודכן בהמשך)
   id_number       TEXT UNIQUE,               -- לא חובה (למשל בייבוא מאקסל בלי ת.ז.)
   phone           TEXT,                      -- לא חובה; בלי טלפון לא נשלחות הודעות לחייל
   role            TEXT NOT NULL DEFAULT '',  -- תפקיד ביחידה (מ"מ, צלף, מפעיל רחפן...)
@@ -157,9 +157,10 @@ function migrate(db) {
   if (!cols.includes('confirmed_at')) db.exec('ALTER TABLE transactions ADD COLUMN confirmed_at TEXT');
   const soldierCols = db.prepare('PRAGMA table_info(soldiers)').all().map((c) => c.name);
   if (!soldierCols.includes('role')) db.exec("ALTER TABLE soldiers ADD COLUMN role TEXT NOT NULL DEFAULT ''");
-  // ת.ז. וטלפון הפכו ללא-חובה: בונים את הטבלה מחדש (SQLite לא יודע להסיר NOT NULL)
-  const idCol = db.prepare('PRAGMA table_info(soldiers)').all().find((c) => c.name === 'id_number');
-  if (idCol?.notnull) {
+  // מספר אישי, ת.ז. וטלפון הפכו ללא-חובה: בונים את הטבלה מחדש (SQLite לא יודע להסיר NOT NULL)
+  const strict = db.prepare('PRAGMA table_info(soldiers)').all()
+    .some((c) => ['personal_number', 'id_number', 'phone'].includes(c.name) && c.notnull);
+  if (strict) {
     db.exec('PRAGMA foreign_keys = OFF');
     db.exec(`BEGIN;
       CREATE TABLE soldiers_new (
@@ -167,7 +168,7 @@ function migrate(db) {
         platoon_id      INTEGER NOT NULL REFERENCES platoons(id),
         first_name      TEXT NOT NULL,
         last_name       TEXT NOT NULL,
-        personal_number TEXT NOT NULL UNIQUE,
+        personal_number TEXT UNIQUE,
         id_number       TEXT UNIQUE,
         phone           TEXT,
         role            TEXT NOT NULL DEFAULT '',
