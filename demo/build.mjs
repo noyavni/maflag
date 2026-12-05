@@ -58,4 +58,5 @@ html = html
   .replace('<link rel="stylesheet" href="style.css">', `<link rel="stylesheet" href="style.css?v=${VERSION}">`)
   .replace('<script src="app.js" type="module"></script>', `<script src="demo.js?v=${VERSION}"></script>`);
 fs.writeFileSync(path.join(out, 'index.html'), html);
+if (site) fs.writeFileSync(path.join(out, 'version.json'), JSON.stringify({ version: VERSION }));
 for (const f of fs.readdirSync(out)) console.log(f, fs.statSync(path.join(out, f)).size);

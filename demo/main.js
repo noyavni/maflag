@@ -9,7 +9,26 @@ import { SUPABASE_CONFIG } from './supabase-config.js';
 
 window.MAFLAG_DEMO = true;
 
+/**
+ * האתר העצמאי: אם הטלפון טען עותק ישן מהזיכרון (מטמון), טוענים מחדש את הגרסה העדכנית.
+ * כתובת עם ?v=<גרסה> עוקפת את המטמון של הדף עצמו.
+ */
+async function ensureLatestVersion() {
+  if (typeof __SITE__ === 'undefined' || !__SITE__) return;
+  try {
+    const res = await fetch(`version.json?t=${Date.now()}`, { cache: 'no-store' });
+    const { version } = await res.json();
+    if (!version || version === __VERSION__) return;
+    const tried = sessionStorage.getItem('maflag-reload-for');
+    if (tried === version) return; // כבר ניסינו פעם אחת – לא נכנסים ללולאה
+    sessionStorage.setItem('maflag-reload-for', version);
+    location.replace(`${location.pathname}?v=${version}${location.hash}`);
+    await new Promise(() => {}); // עוצרים כאן עד שהדף החדש נטען
+  } catch { /* בלי רשת או בלי version.json – ממשיכים עם מה שיש */ }
+}
+
 (async function start() {
+  await ensureLatestVersion();
   globalThis.__SQL = await initSqlJs();
   // בתוך claude.ai: המאגר של ה-artifact. באתר העצמאי: Supabase. אחרת: שמירה מקומית.
   const sharedDb = await connectSharedDb();
