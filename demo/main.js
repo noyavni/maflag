@@ -46,7 +46,7 @@ window.MAFLAG_DEMO = true;
 
   const s = document.createElement('script');
   s.type = 'module';
-  s.src = 'app.js';
+  s.src = typeof __VERSION__ !== 'undefined' ? `app.js?v=${__VERSION__}` : 'app.js';
   document.body.appendChild(s);
 })();
 
@@ -186,7 +186,7 @@ async function startShared(db, { confirmLinks }) {
 
   const s = document.createElement('script');
   s.type = 'module';
-  s.src = 'app.js';
+  s.src = typeof __VERSION__ !== 'undefined' ? `app.js?v=${__VERSION__}` : 'app.js';
   document.body.appendChild(s);
 }
 

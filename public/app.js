@@ -1061,7 +1061,7 @@ window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); inst
 window.addEventListener('appinstalled', () => { installEvent = null; updateInstallUi(); toast('המערכת נוספה למסך הבית 📱'); });
 const isStandalone = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
 const isIos = () => /iPhone|iPad|iPod/i.test(navigator.userAgent);
-const canOfferInstall = () => !window.MAFLAG_DEMO && window.parent === window && !isStandalone() && (!!installEvent || isPhone());
+const canOfferInstall = () => !window.MAFLAG_DEMO && window.parent === window && !isStandalone();
 const INSTALL_DISMISSED = 'maflag-install-dismissed';
 
 function updateInstallUi() {
@@ -1078,7 +1078,9 @@ async function installApp() {
   }
   openModal(html`
     <h2>📱 הוספה למסך הבית</h2>
-    ${isIos() ? html`
+    ${!isPhone() && !installEvent ? html`
+      <p>במחשב (Chrome / Edge): לוחצים על סמל ההתקנה בצד שורת הכתובת, או בתפריט ⋮ ← "הוספה למסך / התקנה".</p>
+      <p>בטלפון: פותחים את אותה כתובת בטלפון, ובעמוד הראשי מופיע הכפתור "הוספה למסך הבית".</p>` : isIos() ? html`
       <ol class="install-steps">
         <li>פותחים את האתר ב-<b>Safari</b> (לא בתוך וואטסאפ או אפליקציה אחרת).</li>
         <li>לוחצים על כפתור <b>השיתוף</b> (ריבוע עם חץ למעלה) בתחתית המסך.</li>
@@ -1667,16 +1669,25 @@ async function showAuth() {
   const status = await api('/auth/status');
   document.body.classList.add('logged-out');
   const setup = status.needs_setup;
+  const today = israelNow();
   view.innerHTML = html`
-    <div class="panel auth-box">
-      <h1>${setup ? 'הגדרת מנהל מרכזי' : 'כניסה למערכת'}</h1>
-      <p class="sub">${setup ? 'זוהי הפעלה ראשונה. המשתמש שייווצר כאן יהיה המנהל המרכזי, והוא יגדיר מי מורשה לגשת לתוכנה.' : 'ימ"ח מסייעת – גישה למורשים בלבד.'}</p>
-      <form id="auth-form" class="stack">
-        ${setup ? raw('<label>שם מלא (יופיע ביומן)<input name="display_name" required></label>') : ''}
-        <label>שם משתמש<input name="username" required autocomplete="username" dir="ltr"></label>
-        <label>סיסמה<input name="password" type="password" required ${raw(setup ? 'minlength="8" autocomplete="new-password"' : 'autocomplete="current-password"')}></label>
-        <div class="actions"><button type="submit">${setup ? 'צור מנהל והיכנס' : 'כניסה'}</button></div>
-      </form>
+    <div class="auth-screen">
+      <div class="auth-card">
+        <div class="auth-emblem"><img src="logo.png" alt="סמל ימ&quot;ח מסייעת – לוחם עם קסדה"></div>
+        <div class="auth-kicker">פלוגה מסייעת</div>
+        <h1 class="auth-title">ימ"ח מסייעת</h1>
+        <p class="auth-motto">כל פריט במקומו · כל לוחם מצויד</p>
+        <div class="auth-date">${today.gregorian} · ${today.hebrew}</div>
+        <div class="auth-divider"><span>${setup ? 'הפעלה ראשונה' : 'כניסה למערכת'}</span></div>
+        ${setup ? html`<p class="sub auth-note">המשתמש שייווצר כאן יהיה המנהל המרכזי, והוא יגדיר מי מורשה לגשת למערכת.</p>` : ''}
+        <form id="auth-form" class="stack auth-form">
+          ${setup ? raw('<label>שם מלא (יופיע ביומן)<input name="display_name" required></label>') : ''}
+          <label>שם משתמש<input name="username" required autocomplete="username" dir="ltr"></label>
+          <label>סיסמה<input name="password" type="password" required ${raw(setup ? 'minlength="8" autocomplete="new-password"' : 'autocomplete="current-password"')}></label>
+          <button type="submit" class="auth-submit">${setup ? 'יצירת מנהל וכניסה' : 'כניסה'}</button>
+        </form>
+        <div class="auth-foot">🔒 גישה למורשים בלבד · כל פעולה מתועדת ביומן</div>
+      </div>
     </div>`;
   document.getElementById('auth-form').addEventListener('submit', async (e) => {
     e.preventDefault();
