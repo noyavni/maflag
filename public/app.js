@@ -159,7 +159,7 @@ const ACTION_LABEL = {
 };
 const actionBadge = (a) => html`<span class="badge ${(ACTION_LABEL[a] ?? [])[1] ?? ''}">${(ACTION_LABEL[a] ?? [a])[0]}</span>`;
 let currentUser = null;
-const STATUS_LABEL = { sent: 'נשלחה', simulated: 'הדמיה', failed: 'נכשלה' };
+const STATUS_LABEL = { sent: 'נשלחה', simulated: window.MAFLAG_DEMO ? 'הדמיה' : 'בוואטסאפ', failed: 'נכשלה' };
 
 /** כוכב צהוב = החייל אישר את הציוד; שעון חול = ממתין לאישור החייל. */
 function confirmBox(s) {

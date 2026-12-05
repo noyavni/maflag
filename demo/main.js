@@ -226,7 +226,7 @@ function setupSyncPill() {
 
 /** עמוד האישור של החייל (כמו /c/<token> בשרת), במסך מלא. */
 function soldierConfirmPage(token, getApi, confirm) {
-  document.querySelectorAll('link[rel=stylesheet], header, .sync-pill').forEach((el) => el.remove());
+  document.querySelectorAll('link[rel=stylesheet][href^="style.css"], header, .sync-pill').forEach((el) => el.remove());
   const render = () => {
     const doc = new DOMParser().parseFromString(confirmationHtml(getApi().confirmationPage(token)), 'text/html');
     document.title = doc.title;

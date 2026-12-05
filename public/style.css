@@ -10,7 +10,7 @@
   --danger: #a33a2c;
   --warn: #b7791f;
   --radius: 8px;
-  font-family: "Segoe UI", "Rubik", "Arial Hebrew", Arial, sans-serif;
+  font-family: "Rubik", "Segoe UI", "Arial Hebrew", Arial, sans-serif;
   color: var(--ink);
   background: var(--bg);
 }
@@ -59,7 +59,7 @@ th { color: var(--muted); font-weight: 600; font-size: .85rem; background: #fafb
 td.num, th.num { text-align: center; font-variant-numeric: tabular-nums; }
 tr.clickable { cursor: pointer; }
 tr.clickable:hover td { background: #f2f5ee; }
-.mono { font-family: ui-monospace, Consolas, monospace; direction: ltr; unicode-bidi: embed; }
+.mono { font-family: inherit; font-variant-numeric: tabular-nums; letter-spacing: .01em; direction: ltr; unicode-bidi: embed; }
 
 .badge { display: inline-block; padding: 2px 8px; border-radius: 99px; font-size: .78rem; background: #e7ebe1; color: var(--ink); }
 .badge.sign { background: #e1efe6; color: #1f5a3a; }
@@ -355,3 +355,12 @@ body.logged-out main { padding-top: 0; }
 .auth-submit { width: 100%; min-height: 48px; font-size: 1.05rem; margin-top: 4px;
   background: linear-gradient(180deg, #56693f, #3e4f2f); border-color: #3e4f2f; }
 .auth-foot { margin-top: 16px; font-size: .8rem; color: var(--muted); }
+
+/* תמיד בצבעים בהירים וקריאים – גם כשהטלפון במצב כהה (טקסט כהה על רקע בהיר) */
+:root { color-scheme: light only; }
+dialog, #modal-body, details, summary, .panel, .msg-preview, .bc-row, .bc-results, label, legend { color: var(--ink); }
+dialog { background: #fff; }
+.msg-preview { color: #1f2a1f; background: #eef3e8; }
+input, select, textarea { color: var(--ink); background: #fff; -webkit-text-fill-color: var(--ink); }
+input::placeholder, textarea::placeholder { color: #8a948a; -webkit-text-fill-color: #8a948a; }
+h1, h2, h3 { font-weight: 600; }
