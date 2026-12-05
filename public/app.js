@@ -998,9 +998,10 @@ function showMessageResult(title, message) {
     simulated: window.MAFLAG_DEMO
       ? (message.confirm_url ? 'בגרסת ההדגמה לא נשלחות הודעות אמיתיות. אפשר לפתוח את ההודעה כאילו הייתם החייל ולאשר.'
         : 'בגרסת ההדגמה לא נשלחות הודעות אמיתיות. זו ההודעה שהחייל יקבל.')
-      : window.MAFLAG_SHARED ? (/מאשר$/m.test(message.body)
-        ? 'לחצו על "שליחה בוואטסאפ" כדי לשלוח לחייל את ההודעה בשם עזרא, רס"פ מסייעת. כשהחייל ישיב "מאשר", סמנו זאת בעמוד החייל (כפתור ליד "אישור החייל").'
-        : 'לחצו על "שליחה בוואטסאפ" כדי לשלוח לחייל את ההודעה בשם עזרא, רס"פ מסייעת.')
+      : window.MAFLAG_SHARED ? `${isPhone() && window.parent === window
+        ? 'וואטסאפ נפתח עם ההודעה לחייל – לחצו "שלח". אם לא נפתח, לחצו על "שליחה בוואטסאפ".'
+        : 'לחצו על "שליחה בוואטסאפ" כדי לשלוח לחייל את ההודעה בשם עזרא, רס"פ מסייעת.'}${/מאשר$/m.test(message.body)
+        ? ' כשהחייל ישיב "מאשר", סמנו זאת בעמוד החייל (כפתור ליד "אישור החייל").' : ''}`
       : message.confirm_url ? 'לחצו על "שליחה בוואטסאפ" כדי לשלוח לחייל את ההודעה עם קישור האישור.'
         : 'לחצו על "שליחה בוואטסאפ" כדי לשלוח לחייל את ההודעה.',
     failed: `השליחה האוטומטית נכשלה (${message.error ?? ''}). אפשר לשלוח בוואטסאפ.`,
@@ -1018,6 +1019,16 @@ function showMessageResult(title, message) {
         : message.status !== 'sent' && !window.MAFLAG_DEMO ? html`<a class="btn" target="_blank" rel="noopener" href="${message.whatsapp_url}">שליחה בוואטסאפ</a>` : ''}
       <button class="secondary" data-close>סגירה</button>
     </div>`);
+  // בטלפון: וואטסאפ של המנהל נפתח מיד, עם החייל וההודעה מוכנים – נשאר רק ללחוץ "שלח"
+  if (message.status !== 'sent' && !window.MAFLAG_DEMO) openWhatsAppApp(message.whatsapp_url);
+}
+
+const isPhone = () => /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+/** פותח את אפליקציית וואטסאפ בטלפון (whatsapp://) עם ההודעה. במחשב או בתוך מסגרת – לא נפתח לבד. */
+function openWhatsAppApp(url) {
+  const m = /^https:\/\/wa\.me\/(\d+)\?text=(.*)$/.exec(url ?? '');
+  if (!m || !isPhone() || window.parent !== window) return;
+  setTimeout(() => { location.href = `whatsapp://send?phone=${m[1]}&text=${m[2]}`; }, 400);
 }
 
 // ---------- טופס פריט חדש (משותף לעמוד המלאי ולעמוד היחידה) ----------
