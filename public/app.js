@@ -27,7 +27,11 @@ async function api(path, options = {}) {
     headers: { 'Content-Type': 'application/json', ...(options.headers || {}) },
     body: options.body ? JSON.stringify(options.body) : undefined,
   });
-  if (res.status === 204) return null;
+  const changed = options.method && options.method !== 'GET' && !path.startsWith('/auth/');
+  if (res.status === 204) {
+    if (changed) refreshAlerts();
+    return null;
+  }
   const data = await res.json().catch(() => ({}));
   if (res.status === 401 && !path.startsWith('/auth/')) {
     currentUser = null;
@@ -35,8 +39,41 @@ async function api(path, options = {}) {
     throw new Error(data.error || 'נדרשת התחברות');
   }
   if (!res.ok) throw new Error(data.error || `שגיאה ${res.status}`);
+  // כל שינוי (החתמה, זיכוי, עדכון מלאי...) עשוי ליצור הודעת מערכת על מלאי
+  if (changed) refreshAlerts();
   return data;
 }
+
+// ---------- מצב מלאי והודעות מערכת ----------
+const LOW_STOCK = 5; // 5 יחידות זמינות ומטה = כתום; 0 = אדום
+const stockLevelOf = (i) => (i.available <= 0 ? 'out' : i.available <= LOW_STOCK ? 'low' : 'ok');
+const stockRowClass = (i) => ({ out: 'stock-out', low: 'stock-low' })[stockLevelOf(i)] ?? '';
+function stockCell(i) {
+  const level = stockLevelOf(i);
+  if (level === 'out') return html`<span class="badge out" title="אזל מהמלאי">0 · אזל</span>`;
+  if (level === 'low') return html`<span class="badge warn" title="מלאי נמוך: ${LOW_STOCK} יחידות ומטה">${i.available}</span>`;
+  return String(i.available);
+}
+const alertText = (n) => (n.kind === 'stock_out'
+  ? `${n.item_name} אזל מהמלאי (0 מתוך ${n.total})`
+  : `מלאי נמוך: ${n.item_name} – נותרו ${n.available} יחידות זמינות מתוך ${n.total}`);
+
+let lastUnread = null;
+async function refreshAlerts() {
+  if (!currentUser) return;
+  try {
+    const st = await api('/alerts/status');
+    const badge = document.getElementById('alerts-count');
+    badge.hidden = !st.unread;
+    badge.textContent = st.unread;
+    badge.classList.toggle('out', st.out > 0);
+    if (lastUnread !== null && st.unread > lastUnread && !location.hash.startsWith('#/alerts')) {
+      toast(`התקבלה הודעת מערכת חדשה על מלאי (${st.unread} שלא נקראו) – ראו "הודעות מערכת"`);
+    }
+    lastUnread = st.unread;
+  } catch { /* לא מפריע לעבודה */ }
+}
+setInterval(refreshAlerts, 20000);
 
 let toastTimer;
 function toast(text, isError = false) {
@@ -141,6 +178,7 @@ const routes = [
   [/^#\/item\/(\d+)$/, renderItem, 'inventory'],
   [/^#\/log(?:\?.*)?$/, renderLog, 'log'],
   [/^#\/messages$/, renderMessages, 'messages'],
+  [/^#\/alerts$/, renderAlerts, 'alerts'],
   [/^#\/users$/, renderUsers, 'users'],
   [/^#\/search\/(.*)$/, renderSearch, ''],
   [/^#\/c\//, async () => {}, ''], // קישור אישור של חייל (בהדגמה מוצג מעל המערכת)
@@ -184,6 +222,7 @@ async function renderHome() {
         <p class="sub">בחר מחלקה כדי לנהל את החיילים ואת הציוד שבחתימתם.</p>
       </div>
     </div>
+    ${stockBanners(summary)}
     <div class="stats">
       <div class="stat"><div class="v">${summary.soldiers}</div><div class="l">חיילים</div></div>
       <div class="stat"><div class="v">${summary.item_types}</div><div class="l">סוגי פריטים</div></div>
@@ -198,14 +237,6 @@ async function renderHome() {
           ${p.pending_confirmations ? html`<div class="meta">⏳ ${p.pending_confirmations} ממתינים לאישור</div>` : ''}
         </a>`)}
     </div>
-    ${summary.low_stock.length ? html`
-      <div class="panel" style="margin-top:24px">
-        <h2>מלאי נמוך</h2>
-        <table><thead><tr><th>פריט</th><th class="num">זמין</th><th class="num">סה"כ</th></tr></thead><tbody>
-        ${summary.low_stock.map((i) => html`<tr class="clickable" data-href="#/item/${i.id}">
-          <td>${i.name}</td><td class="num"><span class="badge low">${i.available}</span></td><td class="num">${i.total}</td></tr>`)}
-        </tbody></table>
-      </div>` : ''}
     ${summary.message_channel === 'simulated' && !window.MAFLAG_DEMO ? html`
       <p class="sub" style="margin-top:24px">הודעות לחיילים פועלות במצב הדמיה: כל הודעה נשמרת ביומן ההודעות, ואפשר לשלוח אותה בוואטסאפ בלחיצה. לשליחת SMS אוטומטית יש להגדיר חשבון Twilio (ראו README).</p>` : ''}`;
   bindRowLinks();
@@ -243,7 +274,7 @@ async function signDedicated(p, item) {
   const serials = item.serialized ? await api(`/items/${item.id}/available-serials`) : [];
   openModal(html`
     <h2>החתמה: ${item.name}</h2>
-    <p class="sub" style="margin-bottom:12px">ציוד ייעודי של ${p.name} · זמין: ${item.available}</p>
+    <p class="sub" style="margin-bottom:12px">ציוד ייעודי של ${p.name} · זמין: ${stockCell(item)}</p>
     <form id="ded-sign" class="stack">
       <label>חייל
         <select name="soldier_id" required>
@@ -302,10 +333,10 @@ async function renderPlatoon(platoonId) {
         <thead><tr><th>פריט</th><th>קטגוריה</th><th>ניהול</th><th class="num">סה"כ</th><th class="num">בחתימה</th><th class="num">זמין</th><th></th></tr></thead>
         <tbody>
         ${p.equipment.map((i) => html`
-          <tr class="clickable" data-href="#/item/${i.id}">
+          <tr class="clickable ${stockRowClass(i)}" data-href="#/item/${i.id}">
             <td>${i.name}</td><td>${i.category}</td><td>${i.serialized ? 'לפי מספר סידורי' : 'כמותי'}</td>
             <td class="num">${i.total}</td><td class="num">${i.assigned}</td>
-            <td class="num">${i.total && i.available / i.total < 0.15 ? html`<span class="badge low">${i.available}</span>` : i.available}</td>
+            <td class="num">${stockCell(i)}</td>
             <td class="num"><button class="small" data-sign-item="${i.id}" ${i.available && p.soldiers.length ? '' : raw('disabled title="אין מלאי זמין"')}>החתמה</button></td>
           </tr>`)}
         </tbody>
@@ -511,7 +542,7 @@ async function renderSoldier(soldierId) {
     list.innerHTML = options.length ? options.map((o, k) => html`
       <li role="option" id="opt-${k}" data-k="${k}" aria-selected="${k === active}" aria-disabled="${o.item.available <= 0}">
         <span class="opt-name">${o.item.platoon_id ? html`<span class="badge dedicated">ייעודי</span> ` : ''}${o.item.name}${o.serial ? html` · צ' <bdi class="mono">${o.serial}</bdi>` : ''}</span>
-        <span class="opt-meta">${o.item.category} · ${o.item.available > 0 ? `זמין: ${o.item.available}` : 'אזל מהמלאי'}</span>
+        <span class="opt-meta ${stockLevelOf(o.item)}">${o.item.category} · ${o.item.available > 0 ? `זמין: ${o.item.available}${o.item.available <= LOW_STOCK ? ' (מלאי נמוך)' : ''}` : 'אזל מהמלאי'}</span>
       </li>`).join('') : '<li class="combo-empty">לא נמצא פריט מתאים</li>';
     list.hidden = false;
     search.setAttribute('aria-expanded', 'true');
@@ -785,10 +816,10 @@ async function renderInventory() {
         <thead><tr><th>פריט</th><th>קטגוריה</th><th>שיוך</th><th>ניהול</th><th class="num">סה"כ</th><th class="num">בחתימה</th><th class="num">זמין</th>${isAdmin ? html`<th></th>` : ''}</tr></thead>
         <tbody>
         ${items.map((i) => html`
-          <tr class="clickable" data-href="#/item/${i.id}" data-text="${normalize(`${i.name} ${i.category} ${i.platoon_name ?? 'כללי'}`)}">
+          <tr class="clickable ${stockRowClass(i)}" data-href="#/item/${i.id}" data-text="${normalize(`${i.name} ${i.category} ${i.platoon_name ?? 'כללי'} ${{ out: 'אזל', low: 'נמוך' }[stockLevelOf(i)] ?? ''}`)}">
             <td>${i.name}</td><td>${i.category}</td><td>${assignLabel(i)}</td><td>${i.serialized ? 'לפי מספר סידורי' : 'כמותי'}</td>
             <td class="num">${i.total}</td><td class="num">${i.assigned}</td>
-            <td class="num">${i.total && i.available / i.total < 0.15 ? html`<span class="badge low">${i.available}</span>` : i.available}</td>
+            <td class="num">${stockCell(i)}</td>
             ${isAdmin ? html`<td class="num"><button class="small secondary danger-outline" data-del-item="${i.id}"
               title="${i.assigned ? 'יש לזכות את כל היחידות לפני מחיקה' : 'מחיקת הפריט מהמלאי'}">מחיקה</button></td>` : ''}
           </tr>`)}
@@ -844,7 +875,7 @@ async function renderItem(itemId) {
     <div class="stats">
       <div class="stat"><div class="v">${item.total}</div><div class="l">סה"כ במלאי</div></div>
       <div class="stat"><div class="v">${item.assigned}</div><div class="l">בחתימה</div></div>
-      <div class="stat"><div class="v">${item.available}</div><div class="l">זמין</div></div>
+      <div class="stat ${stockLevelOf(item)}"><div class="v">${item.available}</div><div class="l">${{ out: 'זמין · אזל מהמלאי', low: 'זמין · מלאי נמוך' }[stockLevelOf(item)] ?? 'זמין'}</div></div>
     </div>
     <div class="grid two">
       <div class="panel">
@@ -1042,6 +1073,47 @@ async function renderLog() {
   });
 }
 
+function stockBanners(summary) {
+  const names = (list) => list.slice(0, 5).map((i) => i.name).join(', ') + (list.length > 5 ? ` ועוד ${list.length - 5}` : '');
+  return html`
+    ${summary.out_of_stock.length ? html`<a class="stock-alert out" href="#/alerts">
+      <b>אזל מהמלאי: ${summary.out_of_stock.length} פריטים</b> – ${names(summary.out_of_stock)}</a>` : ''}
+    ${summary.low_stock.length ? html`<a class="stock-alert low" href="#/alerts">
+      <b>מלאי עומד להיגמר: ${summary.low_stock.length} פריטים</b> (${LOW_STOCK} יחידות זמינות ומטה) – ${names(summary.low_stock)}</a>` : ''}`;
+}
+
+async function renderAlerts() {
+  const data = await api('/alerts');
+  const table = (list, empty) => (list.length ? html`
+    <table><thead><tr><th>פריט</th><th>שיוך</th><th class="num">זמין</th><th class="num">בחתימה</th><th class="num">סה"כ</th></tr></thead><tbody>
+    ${list.map((i) => html`<tr class="clickable ${stockRowClass(i)}" data-href="#/item/${i.id}">
+      <td>${i.name}</td><td>${i.platoon_name ?? 'כללי'}</td><td class="num">${stockCell(i)}</td>
+      <td class="num">${i.assigned}</td><td class="num">${i.total}</td></tr>`)}
+    </tbody></table>` : html`<div class="empty">${empty}</div>`);
+  view.innerHTML = html`
+    <h1>הודעות מערכת</h1>
+    <p class="sub">התראות על מצב המלאי: <span class="badge warn">כתום</span> = ${LOW_STOCK} יחידות זמינות ומטה,
+      <span class="badge out">אדום</span> = אזל מהמלאי. ההתראה נשלחת לכל משתמשי המערכת ברגע שפריט מגיע למצב הזה.</p>
+    <div class="grid two">
+      <div class="panel alert-panel out"><h2>אזל מהמלאי (${data.out_of_stock.length})</h2>${table(data.out_of_stock, 'אין פריטים שאזלו')}</div>
+      <div class="panel alert-panel low"><h2>עומד להיגמר (${data.low_stock.length})</h2>${table(data.low_stock, 'אין פריטים במלאי נמוך')}</div>
+    </div>
+    <div class="panel" style="margin-top:16px">
+      <h2>היסטוריית התראות</h2>
+      ${data.notifications.length ? html`<ul class="alert-list">
+        ${data.notifications.map((n) => html`
+        <li class="${n.kind === 'stock_out' ? 'out' : 'low'} ${n.unread ? 'unread' : ''}">
+          <span class="badge ${n.kind === 'stock_out' ? 'out' : 'warn'}">${n.kind === 'stock_out' ? 'אזל' : 'מלאי נמוך'}</span>
+          <span class="alert-text">${n.item_deleted ? alertText(n) : html`<a href="#/item/${n.item_id}">${alertText(n)}</a>`}
+            ${n.unread ? html`<span class="badge confirm">חדש</span>` : ''}</span>
+          <span class="sub" style="margin:0">${fmtDate(n.created_at)}${n.user_name ? ` · בעקבות פעולה של ${n.user_name}` : ''}</span>
+        </li>`)}
+      </ul>` : raw('<div class="empty">עדיין לא היו התראות</div>')}
+    </div>`;
+  bindRowLinks();
+  if (data.notifications.some((n) => n.unread)) await api('/alerts/seen', { method: 'POST' });
+}
+
 async function renderMessages() {
   const rows = await api('/messages?limit=200');
   view.innerHTML = html`
@@ -1155,13 +1227,23 @@ async function showAuth() {
 
 function onLogin(user) {
   currentUser = user;
+  lastUnread = null;
+  refreshAlerts();
   document.body.classList.remove('logged-out');
   document.getElementById('nav-users').hidden = user.role !== 'admin';
   if (user.role !== 'admin' && location.hash.startsWith('#/users')) history.replaceState(null, '', '#/');
   document.getElementById('user-box').innerHTML = html`
-    <span>${user.display_name}${user.role === 'admin' ? ' (מנהל)' : ''}</span>
-    <button id="change-pass">שינוי סיסמה</button>
-    <button id="logout">יציאה</button>`;
+    <details class="user-menu">
+      <summary title="${user.role === 'admin' ? 'מנהל מרכזי' : 'משתמש'}">${user.display_name} ▾</summary>
+      <div class="user-menu-list">
+        <div class="sub" style="margin:0 0 6px">${user.role === 'admin' ? 'מנהל מרכזי' : 'משתמש'}</div>
+        <button id="change-pass">שינוי סיסמה</button>
+        <button id="logout">יציאה</button>
+      </div>
+    </details>`;
+  const menu = document.querySelector('.user-menu');
+  document.addEventListener('click', (e) => { if (!menu.contains(e.target)) menu.open = false; });
+  menu.querySelectorAll('button').forEach((b) => b.addEventListener('click', () => { menu.open = false; }));
   document.getElementById('logout').addEventListener('click', async () => {
     await api('/auth/logout', { method: 'POST' });
     currentUser = null;

@@ -33,6 +33,11 @@ export const AUDIT_CATEGORIES = [
   { key: 'message', label: 'הודעות', actions: ['message'] },
   { key: 'session', label: 'כניסות ויציאות', actions: ['login', 'logout'] },
 ];
+/** מלאי זמין של 5 יחידות ומטה = מלאי נמוך (כתום). 0 = אזל (אדום). */
+export const LOW_STOCK = 5;
+export const stockLevel = (available) => (available <= 0 ? 'out' : available <= LOW_STOCK ? 'low' : 'ok');
+const LEVEL_RANK = { ok: 0, low: 1, out: 2 };
+
 const UTC_STAMP = /^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d(\.\d{1,3})?$/;
 
 const lineText = (r) => `${r.item_name}${r.serial ? ` (צ' ${r.serial})` : ''}${r.quantity > 1 ? ` × ${r.quantity}` : ''}`;
@@ -67,7 +72,9 @@ export function createStore(db) {
   }
 
   function withAvailable(row) {
-    return row && { ...row, serialized: !!row.serialized, available: row.total - row.assigned };
+    if (!row) return row;
+    const available = row.total - row.assigned;
+    return { ...row, serialized: !!row.serialized, available, stock_level: stockLevel(available) };
   }
 
   function requireSoldier(id) {
@@ -97,6 +104,25 @@ export function createStore(db) {
       return new ValidationError('תעודת זהות כבר קיימת במערכת', 409);
     return err;
   }
+
+  /**
+   * בודק את מצב המלאי של כל הפריטים אחרי פעולה. כשפריט יורד ל-5 יחידות זמינות ומטה, או נגמר,
+   * נוצרת הודעת מערכת. כשהמלאי משתפר המצב רק מתעדכן, כדי שירידה הבאה תתריע שוב.
+   */
+  function checkStock(actor, { silent = false } = {}) {
+    const rows = q('SELECT id, stock_level FROM items WHERE deleted_at IS NULL').all();
+    for (const r of rows) {
+      const item = withAvailable(itemStock(r.id));
+      if (item.stock_level === r.stock_level) continue;
+      q('UPDATE items SET stock_level = ? WHERE id = ?').run(item.stock_level, r.id);
+      if (!silent && LEVEL_RANK[item.stock_level] > LEVEL_RANK[r.stock_level]) {
+        q('INSERT INTO notifications (kind, item_id, available, total, user_id) VALUES (?, ?, ?, ?, ?)')
+          .run(item.stock_level === 'out' ? 'stock_out' : 'stock_low', r.id, item.available, item.total, actor?.id ?? null);
+      }
+    }
+  }
+  // מסד נתונים חדש או ישן: מעדכנים את המצב הנוכחי בלי ליצור התראות
+  checkStock(null, { silent: true });
 
   const store = {
     // ---------- מחלקות ----------
@@ -288,6 +314,8 @@ export function createStore(db) {
         audit(actor, 'item_create', { item_id: id,
           details: `נוסף פריט למלאי: ${name} (${category}${serialized ? ', לפי מספר סידורי' : ''})${platoon ? ` – ציוד ייעודי של ${platoon.name}` : ''}` });
         if (serialized ? normalizeSerials(input.serials).length : Number(input.quantity)) store._addStock(actor, id, input);
+        else q("UPDATE items SET stock_level = 'out' WHERE id = ?").run(id); // פריט חדש בלי מלאי: בלי התראה מיותרת
+        checkStock(actor);
         return requireItem(id);
       });
     },
@@ -327,6 +355,7 @@ export function createStore(db) {
     adjustStock(actor, id, input) {
       return tx(db, () => {
         store._addStock(actor, id, input);
+        checkStock(actor);
         return requireItem(id);
       });
     },
@@ -417,6 +446,7 @@ export function createStore(db) {
         }
         audit(actor, 'sign', { soldier_id: soldierId,
           details: `${soldierText(soldier)} חתם על: ${signed.map(lineText).join(', ')}${note ? ` – ${note}` : ''}` });
+        checkStock(actor);
         return { transaction_id: trx, lines: signed };
       });
     },
@@ -445,6 +475,7 @@ export function createStore(db) {
         }
         audit(actor, 'return', { soldier_id: soldierId,
           details: `${soldierText(soldier)} זוכה על: ${returned.map(lineText).join(', ')}${note ? ` – ${note}` : ''}` });
+        checkStock(actor);
         return { transaction_id: trx, lines: returned };
       });
     },
@@ -490,6 +521,38 @@ export function createStore(db) {
       return q(`${journalSql} ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY l.id DESC LIMIT ?`).all(...args, limit);
     },
 
+    // ---------- הודעות מערכת ----------
+    alertStatus(userId) {
+      const seen = q('SELECT alerts_seen_id FROM users WHERE id = ?').get(userId)?.alerts_seen_id ?? 0;
+      const levels = q(`SELECT stock_level, COUNT(*) AS n FROM items WHERE deleted_at IS NULL GROUP BY stock_level`).all();
+      const count = (l) => levels.find((r) => r.stock_level === l)?.n ?? 0;
+      return {
+        unread: q('SELECT COUNT(*) AS n FROM notifications WHERE id > ?').get(seen).n,
+        out: count('out'), low: count('low'), threshold: LOW_STOCK,
+      };
+    },
+
+    listAlerts(userId, limit = 200) {
+      const seen = q('SELECT alerts_seen_id FROM users WHERE id = ?').get(userId)?.alerts_seen_id ?? 0;
+      const items = store.listItems();
+      const notifications = q(`
+        SELECT n.*, i.name AS item_name, i.deleted_at AS item_deleted, u.display_name AS user_name,
+               CASE WHEN n.id > ? THEN 1 ELSE 0 END AS unread
+        FROM notifications n LEFT JOIN items i ON i.id = n.item_id LEFT JOIN users u ON u.id = n.user_id
+        ORDER BY n.id DESC LIMIT ?`).all(seen, limit);
+      return {
+        threshold: LOW_STOCK,
+        out_of_stock: items.filter((i) => i.stock_level === 'out'),
+        low_stock: items.filter((i) => i.stock_level === 'low').sort((a, b) => a.available - b.available),
+        notifications,
+      };
+    },
+
+    markAlertsSeen(userId) {
+      const last = q('SELECT COALESCE(MAX(id), 0) AS id FROM notifications').get().id;
+      q('UPDATE users SET alerts_seen_id = ? WHERE id = ?').run(last, userId);
+    },
+
     /** סיכום פעולות לכל משתמש: כמה פעולות מכל קטגוריה ומתי הפעולה האחרונה. */
     auditSummary(userId) {
       const sums = AUDIT_CATEGORIES.map((c) =>
@@ -523,7 +586,8 @@ export function createStore(db) {
         total_units: items.reduce((s, i) => s + i.total, 0),
         assigned_units: items.reduce((s, i) => s + i.assigned, 0),
         available_units: items.reduce((s, i) => s + i.available, 0),
-        low_stock: items.filter((i) => i.total > 0 && i.available / i.total < 0.15),
+        out_of_stock: items.filter((i) => i.stock_level === 'out'),
+        low_stock: items.filter((i) => i.stock_level === 'low'),
       };
     },
   };

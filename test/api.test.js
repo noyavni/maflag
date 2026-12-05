@@ -331,3 +331,48 @@ test('activity log: filters by user, action type, date and text; per-user summar
   await operator('/auth/logout', { method: 'POST' });
   assert.ok((await admin(`/audit?user_id=${david.id}&category=session`)).data.some((a) => a.action === 'logout'));
 });
+
+test('stock alerts: 5 or fewer available = low (orange), 0 = out (red), with system notifications', async () => {
+  const created = (await admin('/items', { method: 'POST', body: { name: 'מצפן', category: 'ניווט', quantity: 8 } })).data;
+  assert.equal(created.stock_level, 'ok');
+  const before = (await admin('/alerts/status')).data;
+
+  // 8 → 5 זמינות: מלאי נמוך
+  let r = await admin('/soldiers/8/sign', { method: 'POST', body: { lines: [{ item_id: created.id, quantity: 3 }] } });
+  assert.equal(r.status, 201);
+  let alerts = (await admin('/alerts')).data;
+  assert.ok(alerts.low_stock.some((i) => i.id === created.id && i.available === 5));
+  assert.equal(alerts.notifications[0].kind, 'stock_low');
+  assert.equal(alerts.notifications[0].item_name, 'מצפן');
+  assert.equal(alerts.notifications[0].available, 5);
+  assert.equal(alerts.notifications[0].user_name, 'מנהל המחסן');
+  assert.equal((await admin('/alerts/status')).data.unread, before.unread + 1);
+
+  // ירידה נוספת בתוך "נמוך" לא שולחת התראה חוזרת
+  await admin('/soldiers/8/sign', { method: 'POST', body: { lines: [{ item_id: created.id, quantity: 1 }] } });
+  assert.equal((await admin('/alerts/status')).data.unread, before.unread + 1);
+
+  // 4 → 0: אזל
+  await admin('/soldiers/9/sign', { method: 'POST', body: { lines: [{ item_id: created.id, quantity: 4 }] } });
+  alerts = (await admin('/alerts')).data;
+  assert.ok(alerts.out_of_stock.some((i) => i.id === created.id));
+  assert.equal(alerts.notifications[0].kind, 'stock_out');
+  const summary = (await admin('/summary')).data;
+  assert.ok(summary.out_of_stock.some((i) => i.id === created.id));
+
+  // כל משתמש מסמן כנקרא בנפרד
+  await admin('/alerts/seen', { method: 'POST' });
+  assert.equal((await admin('/alerts/status')).data.unread, 0);
+  await operator('/auth/login', { method: 'POST', body: { username: 'david', password: 'david-pass' } });
+  assert.ok((await operator('/alerts/status')).data.unread > 0);
+
+  // החזרת מלאי מעדכנת את המצב, וירידה חוזרת מתריעה שוב
+  const soldier9 = (await admin('/soldiers/9')).data;
+  const held = soldier9.equipment.find((e) => e.item_id === created.id);
+  await admin('/soldiers/9/return', { method: 'POST', body: { lines: [{ assignment_id: held.assignment_id }] } });
+  await admin(`/items/${created.id}/stock`, { method: 'POST', body: { delta: 10 } });
+  assert.equal((await admin(`/items/${created.id}`)).data.stock_level, 'ok');
+  assert.equal((await admin('/alerts/status')).data.unread, 0);
+  await admin(`/items/${created.id}/stock`, { method: 'POST', body: { delta: -9 } });
+  assert.equal((await admin('/alerts/status')).data.unread, 1);
+});

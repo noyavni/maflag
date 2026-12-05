@@ -11,6 +11,7 @@ CREATE TABLE IF NOT EXISTS users (
   password_hash  TEXT NOT NULL,
   role           TEXT NOT NULL CHECK (role IN ('admin', 'operator')),
   active         INTEGER NOT NULL DEFAULT 1,
+  alerts_seen_id INTEGER NOT NULL DEFAULT 0,  -- הודעת המערכת האחרונה שהמשתמש ראה
   created_at     TEXT NOT NULL DEFAULT (strftime('%Y-%m-%d %H:%M:%f', 'now'))
 );
 
@@ -60,7 +61,9 @@ CREATE TABLE IF NOT EXISTS items (
   -- ציוד ייעודי: שייך ליחידה אחת ורק חייליה יכולים לחתום עליו. NULL = ציוד כללי של הפלוגה.
   platoon_id  INTEGER REFERENCES platoons(id),
   -- מחיקה "רכה": הפריט יורד מהמלאי אך נשאר בהיסטוריה (חתימות, זיכויים, יומנים).
-  deleted_at  TEXT
+  deleted_at  TEXT,
+  -- מצב המלאי האחרון שנבדק (ok / low / out), כדי לשלוח התראה רק כשהמצב מחמיר
+  stock_level TEXT NOT NULL DEFAULT 'ok'
 );
 
 CREATE TABLE IF NOT EXISTS item_units (
@@ -105,6 +108,17 @@ CREATE UNIQUE INDEX IF NOT EXISTS ux_assignments_unit ON assignments(unit_id) WH
 CREATE INDEX IF NOT EXISTS ix_assignments_soldier ON assignments(soldier_id);
 CREATE INDEX IF NOT EXISTS ix_assignments_item ON assignments(item_id);
 
+-- הודעות מערכת: התראות על מלאי שעומד להיגמר או שנגמר.
+CREATE TABLE IF NOT EXISTS notifications (
+  id          INTEGER PRIMARY KEY,
+  kind        TEXT NOT NULL CHECK (kind IN ('stock_low', 'stock_out')),
+  item_id     INTEGER REFERENCES items(id),
+  available   INTEGER NOT NULL,
+  total       INTEGER NOT NULL,
+  user_id     INTEGER REFERENCES users(id),  -- מי ביצע את הפעולה שגרמה להתראה
+  created_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%d %H:%M:%f', 'now'))
+);
+
 CREATE TABLE IF NOT EXISTS messages (
   id              INTEGER PRIMARY KEY,
   soldier_id      INTEGER NOT NULL REFERENCES soldiers(id),
@@ -138,6 +152,9 @@ function migrate(db) {
   const itemCols = db.prepare('PRAGMA table_info(items)').all().map((c) => c.name);
   if (!itemCols.includes('platoon_id')) db.exec('ALTER TABLE items ADD COLUMN platoon_id INTEGER REFERENCES platoons(id)');
   if (!itemCols.includes('deleted_at')) db.exec('ALTER TABLE items ADD COLUMN deleted_at TEXT');
+  if (!itemCols.includes('stock_level')) db.exec("ALTER TABLE items ADD COLUMN stock_level TEXT NOT NULL DEFAULT 'ok'");
+  const userCols = db.prepare('PRAGMA table_info(users)').all().map((c) => c.name);
+  if (!userCols.includes('alerts_seen_id')) db.exec('ALTER TABLE users ADD COLUMN alerts_seen_id INTEGER NOT NULL DEFAULT 0');
   db.exec('CREATE INDEX IF NOT EXISTS ix_audit_user ON audit_log(user_id, id)');
   db.exec('CREATE UNIQUE INDEX IF NOT EXISTS ux_transactions_token ON transactions(confirm_token) WHERE confirm_token IS NOT NULL');
 }

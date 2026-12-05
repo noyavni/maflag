@@ -6,7 +6,7 @@ import { createAuth } from '../server/auth.js';
 import { ValidationError } from '../server/validate.js';
 
 const TOKEN_KEY = 'maflag-demo-session';
-const DB_KEY = 'maflag-demo-db-v5'; // גרסה חדשה של נתוני הדוגמה: תפקידים לחיילים
+const DB_KEY = 'maflag-demo-db-v6'; // גרסה חדשה של נתוני הדוגמה: התראות מלאי
 const storage = (() => { try { localStorage.setItem('__t', '1'); localStorage.removeItem('__t'); return localStorage; } catch { return null; } })();
 const memory = {};
 const getItem = (k) => (storage ? storage.getItem(k) : memory[k] ?? null);
@@ -59,6 +59,9 @@ export function createDemoApi({ confirmBase }) {
       category: qs.get('category'), from: qs.get('from'), to: qs.get('to'), text: qs.get('q'),
     });
   });
+  add('GET', '/alerts/status', (ctx) => store.alertStatus(ctx.user.id));
+  add('GET', '/alerts', (ctx) => store.listAlerts(ctx.user.id));
+  add('POST', '/alerts/seen', (ctx) => { store.markAlertsSeen(ctx.user.id); return [204, null]; });
   add('GET', '/audit/summary', (ctx) => store.auditSummary(ctx.user.role === 'admin' ? undefined : ctx.user.id));
 
   add('GET', '/summary', () => ({ ...store.summary(), message_channel: 'simulated' }));

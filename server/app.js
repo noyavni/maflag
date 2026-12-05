@@ -106,6 +106,9 @@ export function createApp({ db, notifier, secureCookies = false, publicUrl = '' 
       category: req.query.category, from: req.query.from, to: req.query.to, text: req.query.q,
     }));
   });
+  api.get('/alerts/status', (req, res) => res.json(store.alertStatus(req.user.id)));
+  api.get('/alerts', (req, res) => res.json(store.listAlerts(req.user.id)));
+  api.post('/alerts/seen', (req, res) => { store.markAlertsSeen(req.user.id); res.status(204).end(); });
   api.get('/audit/summary', (req, res) => res.json(store.auditSummary(req.user.role === 'admin' ? undefined : req.user.id)));
 
   api.get('/summary', (req, res) => res.json({ ...store.summary(), message_channel: notifier.channel }));
