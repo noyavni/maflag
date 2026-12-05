@@ -310,3 +310,8 @@ body { padding-bottom: env(safe-area-inset-bottom); }
 /* תוכן ארוך (קישורים, הודעות, טבלאות) לא מרחיב את העמוד בטלפון */
 .row > *, .grid > *, .panel { min-width: 0; }
 .msg-preview { overflow-wrap: anywhere; }
+.install-banner { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between;
+  background: #eef3e8; border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; margin-bottom: 16px; }
+.install-banner[hidden] { display: none; }
+.install-actions { display: flex; gap: 8px; }
+.install-steps { padding-inline-start: 22px; line-height: 1.9; }

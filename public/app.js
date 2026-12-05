@@ -465,7 +465,7 @@ function showBroadcastResult(r) {
         <div class="bc-row">
           <span><b>${m.soldier_name}</b> <span class="sub">· ${m.platoon_name} · <span class="mono">${fmtPhone(m.phone)}</span></span></span>
           ${manual && !window.MAFLAG_DEMO
-            ? html`<a class="btn small" target="_blank" rel="noopener" href="${m.whatsapp_url}" data-wa>שליחה בוואטסאפ</a>`
+            ? waLink(m.whatsapp_url, 'שליחה בוואטסאפ', 'btn small')
             : html`<span class="badge ${m.status}">${STATUS_LABEL[m.status] ?? m.status}</span>`}
         </div>`)}
     </div>
@@ -503,6 +503,7 @@ async function renderHome() {
       <p class="sub" style="margin-top:24px">הודעות לחיילים פועלות במצב הדמיה: כל הודעה נשמרת ביומן ההודעות, ואפשר לשלוח אותה בוואטסאפ בלחיצה. לשליחת SMS אוטומטית יש להגדיר חשבון Twilio (ראו README).</p>` : ''}`;
   bindRowLinks();
   bindServicePanel(schedule, platoons);
+  showInstallBanner();
 }
 
 function bindRowLinks(root = view) {
@@ -1016,7 +1017,7 @@ function showMessageResult(title, message) {
     <div class="actions" style="margin-top:14px">
       ${window.MAFLAG_DEMO && message.confirm_url
         ? html`<a class="btn" href="#/c/${message.confirm_url.split('/c/')[1]}" data-close>פתיחת ההודעה בטלפון של החייל (הדגמה)</a>`
-        : message.status !== 'sent' && !window.MAFLAG_DEMO ? html`<a class="btn" target="_blank" rel="noopener" href="${message.whatsapp_url}">שליחה בוואטסאפ</a>` : ''}
+        : message.status !== 'sent' && !window.MAFLAG_DEMO ? waLink(message.whatsapp_url, 'שליחה בוואטסאפ') : ''}
       <button class="secondary" data-close>סגירה</button>
     </div>`);
   // בטלפון: וואטסאפ של המנהל נפתח מיד, עם החייל וההודעה מוכנים – נשאר רק ללחוץ "שלח"
@@ -1024,11 +1025,90 @@ function showMessageResult(title, message) {
 }
 
 const isPhone = () => /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
-/** פותח את אפליקציית וואטסאפ בטלפון (whatsapp://) עם ההודעה. במחשב או בתוך מסגרת – לא נפתח לבד. */
-function openWhatsAppApp(url) {
+const isAndroid = () => /Android/i.test(navigator.userAgent);
+/**
+ * כתובת שפותחת את וואטסאפ הפרטי (לא העסקי) עם החייל וההודעה.
+ * אנדרואיד: intent לאפליקציה com.whatsapp בלבד (וואטסאפ עסקי הוא com.whatsapp.w4b), ואם אינה מותקנת – wa.me.
+ * אייפון: whatsapp:// . במחשב: wa.me (וואטסאפ ווב / דסקטופ).
+ */
+function personalWhatsAppUrl(url) {
   const m = /^https:\/\/wa\.me\/(\d+)\?text=(.*)$/.exec(url ?? '');
-  if (!m || !isPhone() || window.parent !== window) return;
-  setTimeout(() => { location.href = `whatsapp://send?phone=${m[1]}&text=${m[2]}`; }, 400);
+  if (!m || window.parent !== window) return url;
+  if (isAndroid()) {
+    return `intent://send?phone=${m[1]}&text=${m[2]}#Intent;scheme=whatsapp;package=com.whatsapp;`
+      + `S.browser_fallback_url=${encodeURIComponent(url)};end`;
+  }
+  if (isPhone()) return `whatsapp://send?phone=${m[1]}&text=${m[2]}`;
+  return url;
+}
+/** קישור "שליחה בוואטסאפ": בטלפון – לוואטסאפ הפרטי, בלי לשונית חדשה. */
+const waLink = (url, label, cls = 'btn') => {
+  const href = personalWhatsAppUrl(url);
+  return href === url
+    ? html`<a class="${cls}" target="_blank" rel="noopener" href="${url}" data-wa>${label}</a>`
+    : html`<a class="${cls}" href="${href}" data-wa>${label}</a>`;
+};
+/** פותח את וואטסאפ הפרטי בטלפון מיד אחרי הפעולה. במחשב או בתוך מסגרת – לא נפתח לבד. */
+function openWhatsAppApp(url) {
+  const href = personalWhatsAppUrl(url);
+  if (!isPhone() || href === url) return;
+  setTimeout(() => { location.href = href; }, 400);
+}
+
+// ---------- הוספה למסך הבית (כמו אפליקציה) ----------
+let installEvent = null;
+window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); installEvent = e; updateInstallUi(); });
+window.addEventListener('appinstalled', () => { installEvent = null; updateInstallUi(); toast('המערכת נוספה למסך הבית 📱'); });
+const isStandalone = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+const isIos = () => /iPhone|iPad|iPod/i.test(navigator.userAgent);
+const canOfferInstall = () => !window.MAFLAG_DEMO && window.parent === window && !isStandalone() && (!!installEvent || isPhone());
+const INSTALL_DISMISSED = 'maflag-install-dismissed';
+
+function updateInstallUi() {
+  document.querySelectorAll('[data-install]').forEach((el) => { el.hidden = !canOfferInstall(); });
+}
+
+async function installApp() {
+  if (installEvent) { // אנדרואיד/Chrome: חלון ההתקנה של הדפדפן
+    installEvent.prompt();
+    await installEvent.userChoice.catch(() => {});
+    installEvent = null;
+    updateInstallUi();
+    return;
+  }
+  openModal(html`
+    <h2>📱 הוספה למסך הבית</h2>
+    ${isIos() ? html`
+      <ol class="install-steps">
+        <li>פותחים את האתר ב-<b>Safari</b> (לא בתוך וואטסאפ או אפליקציה אחרת).</li>
+        <li>לוחצים על כפתור <b>השיתוף</b> (ריבוע עם חץ למעלה) בתחתית המסך.</li>
+        <li>גוללים ובוחרים <b>"הוספה למסך הבית"</b> ← <b>"הוסף"</b>.</li>
+      </ol>` : html`
+      <ol class="install-steps">
+        <li>פותחים את האתר ב-<b>Chrome</b>.</li>
+        <li>לוחצים על התפריט <b>⋮</b> בפינה העליונה.</li>
+        <li>בוחרים <b>"הוספה למסך הבית"</b> או <b>"התקנת אפליקציה"</b> ← <b>"הוסף"</b>.</li>
+      </ol>`}
+    <p class="sub">אחרי זה המערכת תיפתח מהאייקון במסך הבית, במסך מלא, כמו אפליקציה.</p>
+    <div class="actions"><button class="secondary" data-close>סגירה</button></div>`);
+}
+
+function showInstallBanner() {
+  let dismissed = false;
+  try { dismissed = localStorage.getItem(INSTALL_DISMISSED) === '1'; } catch { /* ignore */ }
+  if (dismissed || !canOfferInstall()) return;
+  const bar = document.createElement('div');
+  bar.className = 'install-banner';
+  bar.dataset.install = '';
+  bar.innerHTML = html`<span>📱 אפשר להוסיף את המערכת למסך הבית ולפתוח אותה כמו אפליקציה.</span>
+    <span class="install-actions"><button type="button" class="small" id="install-now">הוספה למסך הבית</button>
+    <button type="button" class="small secondary" id="install-later">לא עכשיו</button></span>`;
+  view.prepend(bar);
+  bar.querySelector('#install-now').addEventListener('click', installApp);
+  bar.querySelector('#install-later').addEventListener('click', () => {
+    try { localStorage.setItem(INSTALL_DISMISSED, '1'); } catch { /* ignore */ }
+    bar.remove();
+  });
 }
 
 // ---------- טופס פריט חדש (משותף לעמוד המלאי ולעמוד היחידה) ----------
@@ -1620,12 +1700,15 @@ function onLogin(user) {
       <div class="user-menu-list">
         <div class="sub" style="margin:0 0 6px">${user.role === 'admin' ? 'מנהל מרכזי' : 'משתמש'}</div>
         <button id="change-pass">שינוי סיסמה</button>
+        <button id="install-menu" data-install hidden>📱 הוספה למסך הבית</button>
         <button id="logout">יציאה</button>
       </div>
     </details>`;
   const menu = document.querySelector('.user-menu');
   document.addEventListener('click', (e) => { if (!menu.contains(e.target)) menu.open = false; });
   menu.querySelectorAll('button').forEach((b) => b.addEventListener('click', () => { menu.open = false; }));
+  document.getElementById('install-menu').addEventListener('click', installApp);
+  updateInstallUi();
   document.getElementById('logout').addEventListener('click', async () => {
     await api('/auth/logout', { method: 'POST' });
     currentUser = null;
