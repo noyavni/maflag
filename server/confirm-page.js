@@ -8,7 +8,7 @@ const fmtIsrael = (s) => new Date(s.replace(' ', 'T') + 'Z').toLocaleString('he-
 export function confirmationHtml(page) {
   let content;
   if (!page) {
-    content = '<h1>הקישור אינו תקף</h1><p>יש לפנות לימ"ח מסייעת.</p>';
+    content = '<h1>הקישור אינו תקף</h1><p>יש לפנות למפל"ג מסייעת.</p>';
   } else {
     const s = page.soldier;
     const list = page.equipment.length
@@ -22,7 +22,7 @@ export function confirmationHtml(page) {
     } else {
       content = `${head}<h2>הציוד שבחתימתך</h2>${list}
         <form method="post"><button type="submit">אני מאשר/ת שקיבלתי את הציוד</button></form>
-        <p class="muted">במקרה של אי-התאמה אין לאשר, ויש לפנות לימ"ח מסייעת.</p>`;
+        <p class="muted">במקרה של אי-התאמה אין לאשר, ויש לפנות למפל"ג מסייעת.</p>`;
     }
   }
   return `<!DOCTYPE html><html lang="he" dir="rtl"><head><meta charset="utf-8">

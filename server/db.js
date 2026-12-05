@@ -44,8 +44,8 @@ CREATE TABLE IF NOT EXISTS soldiers (
   first_name      TEXT NOT NULL,
   last_name       TEXT NOT NULL,
   personal_number TEXT NOT NULL UNIQUE,
-  id_number       TEXT NOT NULL UNIQUE,
-  phone           TEXT NOT NULL,
+  id_number       TEXT UNIQUE,               -- לא חובה (למשל בייבוא מאקסל בלי ת.ז.)
+  phone           TEXT,                      -- לא חובה; בלי טלפון לא נשלחות הודעות לחייל
   role            TEXT NOT NULL DEFAULT '',  -- תפקיד ביחידה (מ"מ, צלף, מפעיל רחפן...)
   created_at      TEXT NOT NULL DEFAULT (strftime('%Y-%m-%d %H:%M:%f', 'now'))
 );
@@ -157,6 +157,29 @@ function migrate(db) {
   if (!cols.includes('confirmed_at')) db.exec('ALTER TABLE transactions ADD COLUMN confirmed_at TEXT');
   const soldierCols = db.prepare('PRAGMA table_info(soldiers)').all().map((c) => c.name);
   if (!soldierCols.includes('role')) db.exec("ALTER TABLE soldiers ADD COLUMN role TEXT NOT NULL DEFAULT ''");
+  // ת.ז. וטלפון הפכו ללא-חובה: בונים את הטבלה מחדש (SQLite לא יודע להסיר NOT NULL)
+  const idCol = db.prepare('PRAGMA table_info(soldiers)').all().find((c) => c.name === 'id_number');
+  if (idCol?.notnull) {
+    db.exec('PRAGMA foreign_keys = OFF');
+    db.exec(`BEGIN;
+      CREATE TABLE soldiers_new (
+        id              INTEGER PRIMARY KEY,
+        platoon_id      INTEGER NOT NULL REFERENCES platoons(id),
+        first_name      TEXT NOT NULL,
+        last_name       TEXT NOT NULL,
+        personal_number TEXT NOT NULL UNIQUE,
+        id_number       TEXT UNIQUE,
+        phone           TEXT,
+        role            TEXT NOT NULL DEFAULT '',
+        created_at      TEXT NOT NULL DEFAULT (strftime('%Y-%m-%d %H:%M:%f', 'now'))
+      );
+      INSERT INTO soldiers_new (id, platoon_id, first_name, last_name, personal_number, id_number, phone, role, created_at)
+        SELECT id, platoon_id, first_name, last_name, personal_number, id_number, phone, role, created_at FROM soldiers;
+      DROP TABLE soldiers;
+      ALTER TABLE soldiers_new RENAME TO soldiers;
+      COMMIT;`);
+    db.exec('PRAGMA foreign_keys = ON');
+  }
   const itemCols = db.prepare('PRAGMA table_info(items)').all().map((c) => c.name);
   if (!itemCols.includes('platoon_id')) db.exec('ALTER TABLE items ADD COLUMN platoon_id INTEGER REFERENCES platoons(id)');
   if (!itemCols.includes('deleted_at')) db.exec('ALTER TABLE items ADD COLUMN deleted_at TEXT');

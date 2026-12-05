@@ -364,3 +364,9 @@ dialog { background: #fff; }
 input, select, textarea { color: var(--ink); background: #fff; -webkit-text-fill-color: var(--ink); }
 input::placeholder, textarea::placeholder { color: #8a948a; -webkit-text-fill-color: #8a948a; }
 h1, h2, h3 { font-weight: 600; }
+
+/* ייבוא חיילים מאקסל */
+#import-form .check { display: flex; align-items: flex-start; gap: 8px; font-weight: normal; }
+#import-form .check input { width: auto; margin-top: 4px; }
+#import-preview ul { padding-inline-start: 20px; max-height: 160px; overflow: auto; }
+.warn-text { color: #8a5a00; font-size: .9rem; }

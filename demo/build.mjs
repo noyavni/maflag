@@ -9,7 +9,7 @@ const root = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..')
 const site = process.argv.includes('--site');
 // גרסה לפי תוכן הקבצים: כל עדכון מגיע לטלפון מיד, בלי להיתקע בזיכרון המטמון של הדפדפן
 const VERSION = crypto.createHash('sha1')
-  .update(['public/app.js', 'public/art.js', 'public/calendar.js', 'public/sender.js', 'public/style.css', 'demo/demo.css', 'demo/main.js', 'demo/api.js', 'demo/shared.js', 'demo/supabase-config.js', 'server/store.js']
+  .update(['public/app.js', 'public/art.js', 'public/calendar.js', 'public/sender.js', 'public/roster.js', 'public/style.css', 'demo/demo.css', 'demo/main.js', 'demo/api.js', 'demo/shared.js', 'demo/supabase-config.js', 'server/store.js', 'server/db.js', 'server/validate.js', 'server/confirm-page.js']
     .map((f) => fs.readFileSync(path.join(root, f), 'utf8')).join('\n'))
   .digest('hex').slice(0, 10);
 const out = path.join(root, site ? 'site-dist' : 'demo-dist');
@@ -44,10 +44,11 @@ await build({
 });
 
 fs.writeFileSync(path.join(out, 'app.js'), fs.readFileSync(path.join(root, 'public/app.js'), 'utf8')
-  .replace("from './art.js'", `from './art.js?v=${VERSION}'`).replace("from './calendar.js'", `from './calendar.js?v=${VERSION}'`).replace("from './sender.js'", `from './sender.js?v=${VERSION}'`));
+  .replace("from './art.js'", `from './art.js?v=${VERSION}'`).replace("from './calendar.js'", `from './calendar.js?v=${VERSION}'`).replace("from './sender.js'", `from './sender.js?v=${VERSION}'`).replace("from './roster.js'", `from './roster.js?v=${VERSION}'`));
 fs.copyFileSync(path.join(root, 'public/art.js'), path.join(out, 'art.js'));
 fs.copyFileSync(path.join(root, 'public/calendar.js'), path.join(out, 'calendar.js'));
 fs.copyFileSync(path.join(root, 'public/sender.js'), path.join(out, 'sender.js'));
+fs.copyFileSync(path.join(root, 'public/roster.js'), path.join(out, 'roster.js'));
 for (const f of ['logo.png', 'icon-192.png', 'apple-touch-icon.png', ...(site ? ['icon-512.png', 'manifest.webmanifest'] : [])]) fs.copyFileSync(path.join(root, 'public', f), path.join(out, f));
 fs.writeFileSync(path.join(out, 'style.css'),
   fs.readFileSync(path.join(root, 'public/style.css'), 'utf8') + '\n' + fs.readFileSync(path.join(root, 'demo/demo.css'), 'utf8'));

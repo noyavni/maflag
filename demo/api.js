@@ -1,7 +1,7 @@
 // "שרת" שרץ בתוך הדפדפן: אותם נתיבי API כמו server/app.js, מעל אותה לוגיקה (store / auth).
 import { openDb } from '../server/db.js';
 import { seedDatabase } from '../server/seed.js';
-import { createStore, createAudit, buildEquipmentMessage } from '../server/store.js';
+import { createStore, createAudit, buildEquipmentMessage, noPhoneMessage } from '../server/store.js';
 import { createAuth } from '../server/auth.js';
 import { ValidationError } from '../server/validate.js';
 import { whatsappLink } from '../server/notify.js';
@@ -34,6 +34,7 @@ export function createDemoApi({ confirmBase, shared = false, persistLocal = true
 
   function notify(actor, soldierId, type, result) {
     const soldier = store.getSoldier(soldierId);
+    if (!soldier.phone) return noPhoneMessage(soldier, buildEquipmentMessage(soldier, { type, lines: result.lines }, soldier.equipment, null, { replyConfirm: !confirmLinks, sender: actor?.display_name }));
     // בגרסה המשותפת אין קישור אישור: החייל משיב "מאשר" בוואטסאפ והמשתמש מסמן זאת במערכת
     const confirmUrl = confirmLinks && type !== 'return' && soldier.pending_token ? `${confirmPrefix}${soldier.pending_token}` : null;
     const body = buildEquipmentMessage(soldier, { type, lines: result.lines }, soldier.equipment, confirmUrl, { replyConfirm: !confirmLinks, sender: actor?.display_name });
@@ -67,10 +68,10 @@ export function createDemoApi({ confirmBase, shared = false, persistLocal = true
   add('GET', '/schedule', () => store.getSchedule());
   add('PUT', '/schedule', (ctx, b) => store.setSchedule(ctx.user, b), { admin: true });
   add('POST', '/broadcast', (ctx, b) => {
-    const { text, scope, recipients } = store.broadcastRecipients(b, ctx.user);
+    const { text, scope, recipients, missing_phone } = store.broadcastRecipients(b, ctx.user);
     const results = recipients.map((r) => ({ ...r, status: 'simulated' }));
     const messages = store.logBroadcast(ctx.user, { text, scope, results, channel: 'simulated' });
-    return [201, { scope, channel: 'simulated', count: results.length, sent: 0, failed: 0,
+    return [201, { scope, channel: 'simulated', count: results.length, missing_phone, sent: 0, failed: 0,
       messages: messages.map((m, k) => ({ ...m, soldier_name: `${results[k].soldier.first_name} ${results[k].soldier.last_name}`,
         platoon_name: results[k].soldier.platoon_name, whatsapp_url: shared ? whatsappLink(m.phone, m.body) : '#' })) }];
   }, { admin: true });
@@ -84,6 +85,7 @@ export function createDemoApi({ confirmBase, shared = false, persistLocal = true
   add('GET', '/platoons/:id', (ctx, b, id) => store.getPlatoon(id));
   add('GET', '/soldiers', (ctx, b, _, qs) => store.searchSoldiers(qs.get('q') ?? ''));
   add('POST', '/soldiers', (ctx, b) => [201, store.createSoldier(ctx.user, b)]);
+  add('POST', '/soldiers/import', (ctx, b) => store.importSoldiers(ctx.user, b), { admin: true });
   add('GET', '/soldiers/:id', (ctx, b, id) => store.getSoldier(id));
   add('PUT', '/soldiers/:id', (ctx, b, id) => store.updateSoldier(ctx.user, id, b));
   add('DELETE', '/soldiers/:id', (ctx, b, id) => { store.deleteSoldier(ctx.user, id); return [204, null]; });

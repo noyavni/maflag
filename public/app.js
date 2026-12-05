@@ -1,6 +1,7 @@
 // ממשק ימ"ח מסייעת – אפליקציית עמוד יחיד ללא תלויות.
 import { platoonArt } from './art.js';
 import { GREETING, senderSignature } from './sender.js';
+import { readXlsxRows, rosterFromRows } from './roster.js';
 import { israelNow, israelLocalToDate, gregorianWithDay, hebrewDate, holidayOn, nextHoliday, weekdayOf, splitDuration, todayInIsrael } from './calendar.js';
 
 const view = document.getElementById('view');
@@ -145,7 +146,7 @@ const fmtDate = (s) => {
     hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false,
   });
 };
-const fmtPhone = (p) => (p && p.length === 10 ? `${p.slice(0, 3)}-${p.slice(3)}` : p);
+const fmtPhone = (p) => (!p ? '—' : p.length === 10 ? `${p.slice(0, 3)}-${p.slice(3)}` : p);
 const fullName = (s) => `${s.first_name} ${s.last_name}`;
 const itemLabel = (r) => `${r.item_name}${r.serial ? ` (צ' ${r.serial})` : ''}`;
 const TYPE_LABEL = { sign: 'חתימה', return: 'זיכוי', stock: 'מלאי' };
@@ -291,7 +292,8 @@ function servicePanel(sch) {
       <div class="actions service-actions">
         ${isAdmin ? html`
           <button class="secondary" id="edit-schedule">עריכת יום גיוס ויום שחרור</button>
-          <button id="broadcast">שליחת הודעה לכל החיילים בוואטסאפ</button>`
+          <button id="broadcast">שליחת הודעה לכל החיילים בוואטסאפ</button>
+          <button class="secondary" id="import-soldiers">ייבוא חיילים מאקסל</button>`
           : html`<span class="sub" style="margin:0">רק המנהל יכול לעדכן את יום הגיוס ויום השחרור.</span>`}
         ${sch.updated_by ? html`<span class="sub" style="margin:0">עודכן לאחרונה ע"י ${sch.updated_by} · ${fmtDate(sch.updated_at)}</span>` : ''}
       </div>
@@ -347,6 +349,91 @@ function bindServicePanel(sch, platoons) {
   tickTimer = setInterval(tick, 1000);
   $('edit-schedule')?.addEventListener('click', () => editSchedule(sch));
   $('broadcast')?.addEventListener('click', () => broadcastDialog(sch, platoons));
+  $('import-soldiers')?.addEventListener('click', () => importDialog(platoons));
+}
+
+// ---------- ייבוא חיילים מאקסל ----------
+/** הקובץ נקרא בדפדפן בלבד; למערכת נשלחים רק מחלקה, שם, מספר אישי וטלפון (בלי ת.ז. ותפקיד). */
+function importDialog(platoons) {
+  const current = platoons.reduce((n, p) => n + p.soldier_count, 0);
+  openModal(html`
+    <h2>ייבוא חיילים מאקסל</h2>
+    <p class="sub">קובץ xlsx עם עמודות "מחלקה", "מספר אישי", "שם פרטי", "שם משפחה" ואם יש – "טלפון".
+      ת.ז. ותפקיד לא מיובאים. מחלקות 5–9: 5 רחפנים, 6 האמרים, 7 מרגמות, 8 גיל, 9 צלפים; מפל"ג; חפ"ק מ"פ/סמ"פ ← חפ"ק.</p>
+    <form id="import-form" class="stack">
+      <label>קובץ אקסל<input type="file" name="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" required></label>
+      <fieldset class="stack" style="border:0;padding:0;margin:0">
+        <label class="check"><input type="radio" name="mode" value="replace" checked>
+          החלפה: מחיקת כל ${current} החיילים הנוכחיים והכנסת הרשימה מהקובץ</label>
+        <label class="check"><input type="radio" name="mode" value="merge">
+          הוספה ועדכון בלבד (חיילים קיימים לפי מספר אישי מתעדכנים, למשל להוספת טלפונים)</label>
+      </fieldset>
+      <div id="import-preview"></div>
+      <div class="actions"><button type="submit" id="import-go" disabled>ייבוא</button><button type="button" class="secondary" data-close>ביטול</button></div>
+    </form>`);
+  const form = document.getElementById('import-form');
+  const preview = document.getElementById('import-preview');
+  const go = document.getElementById('import-go');
+  let roster = null;
+  const show = () => {
+    if (!roster) return;
+    const by = {};
+    for (const s of roster.soldiers) by[s.platoon] = (by[s.platoon] ?? 0) + 1;
+    const replace = form.mode.value === 'replace';
+    preview.innerHTML = html`
+      <table><thead><tr><th>מחלקה</th><th class="num">חיילים</th></tr></thead><tbody>
+        ${Object.entries(by).map(([name, n]) => html`<tr><td>${name}${platoons.some((p) => p.name === name) ? '' : ' (מחלקה חדשה)'}</td><td class="num">${n}</td></tr>`)}
+        <tr><td><b>סה"כ</b></td><td class="num"><b>${roster.soldiers.length}</b></td></tr></tbody></table>
+      ${roster.problems.length ? html`<div class="warn-box" style="margin-top:8px"><b>${roster.problems.length} שורות לא ייובאו</b> (אפשר להוסיף אותם ידנית אחר כך):
+        <ul style="margin:6px 0 0">${roster.problems.map((p) => html`<li>שורה ${p.line}: ${p.name || '—'} – ${p.reason}</li>`)}</ul></div>` : ''}
+      ${roster.hasPhone ? '' : html`<p class="warn-box" style="margin-top:8px">בקובץ אין עמודת טלפון: החיילים ייובאו בלי מספר טלפון, ולא ניתן יהיה לשלוח להם הודעות עד שיתווסף מספר
+        (בעמוד החייל, או בייבוא נוסף של קובץ עם עמודת "טלפון" במצב "הוספה ועדכון").</p>`}
+      ${replace && current ? html`<p class="warn-box" style="margin-top:8px;background:#fde2e1;border-color:#e0a3a0">
+        כל ${current} החיילים הנוכחיים שאינם בקובץ יימחקו. ציוד שבחתימתם יחזור למחסן. היסטוריית הפעולות נשמרת.</p>` : ''}`;
+    go.disabled = !roster.soldiers.length;
+    go.className = replace ? 'danger' : '';
+    go.textContent = replace ? `מחיקת החיילים הנוכחיים וייבוא ${roster.soldiers.length} חיילים` : `ייבוא ${roster.soldiers.length} חיילים`;
+  };
+  form.file.addEventListener('change', async () => {
+    roster = null;
+    go.disabled = true;
+    const file = form.file.files[0];
+    if (!file) return;
+    preview.innerHTML = html`<p class="sub">קורא את הקובץ...</p>`;
+    try {
+      roster = rosterFromRows(await readXlsxRows(await file.arrayBuffer()), platoons.map((p) => p.name));
+      show();
+    } catch (err) {
+      preview.innerHTML = html`<p class="warn-box">${err.message || 'לא ניתן לקרוא את הקובץ'}</p>`;
+    }
+  });
+  form.querySelectorAll('[name=mode]').forEach((r) => r.addEventListener('change', show));
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    if (!roster?.soldiers.length) return;
+    go.disabled = true;
+    go.textContent = 'מייבא...';
+    try {
+      const rows = roster.soldiers.map(({ line, platoon, first_name, last_name, personal_number, phone }) => ({ line, platoon, first_name, last_name, personal_number, phone }));
+      const r = await api('/soldiers/import', { method: 'POST', body: { rows, replace: form.mode.value === 'replace' } });
+      const skipped = [...roster.problems, ...r.skipped];
+      await router({ keepScroll: true }); // מרענן את המסך שמתחת לחלון התוצאה
+      openModal(html`
+        <h2>הייבוא הסתיים ✓</h2>
+        <ul>
+          <li>${r.added} חיילים נוספו${r.updated ? `, ${r.updated} עודכנו` : ''}.</li>
+          ${r.removed ? html`<li>${r.removed} חיילים קודמים נמחקו${r.returned_units ? ` (${r.returned_units} פריטים חזרו למחסן)` : ''}.</li>` : ''}
+          ${r.platoons_created ? html`<li>נוספו ${r.platoons_created} מחלקות חדשות.</li>` : ''}
+          ${r.without_phone ? html`<li>${r.without_phone} חיילים בלי מספר טלפון – יש להשלים כדי לשלוח להם הודעות.</li>` : ''}
+        </ul>
+        ${skipped.length ? html`<div class="warn-box"><b>לא יובאו (להוסיף ידנית):</b>
+          <ul style="margin:6px 0 0">${skipped.map((p) => html`<li>שורה ${p.line}: ${p.name || '—'} – ${p.reason}</li>`)}</ul></div>` : ''}
+        <div class="actions" style="margin-top:12px"><button data-close>סגירה</button></div>`);
+    } catch (err) {
+      toast(err.message, true);
+      show();
+    }
+  });
 }
 
 function editSchedule(sch) {
@@ -461,6 +548,8 @@ function showBroadcastResult(r) {
           : `${r.count} הודעות אישיות מוכנות. שליחה אוטומטית לא הוגדרה, לכן אפשר לשלוח כל הודעה בוואטסאפ בלחיצה (לצורך שליחה אוטומטית יש להגדיר Twilio, ראו README).`)
         : `נשלחו ${r.sent} מתוך ${r.count} הודעות בוואטסאפ${r.failed ? `, ${r.failed} נכשלו` : ''}.`}
       נמענים: ${r.scope}.</p>
+    ${r.missing_phone?.length ? html`<p class="warn-box">${r.missing_phone.length} חיילים בלי מספר טלפון במערכת לא קיבלו את ההודעה:
+      ${r.missing_phone.join(', ')}.</p>` : ''}
     <div class="bc-results">
       ${r.messages.map((m) => html`
         <div class="bc-row">
@@ -523,8 +612,8 @@ function soldierFields(s = {}) {
     </div>
     <div class="row">
       <label>מספר אישי<input name="personal_number" required inputmode="numeric" pattern="\\d{7}" maxlength="7" value="${s.personal_number ?? ''}"></label>
-      <label>תעודת זהות<input name="id_number" required inputmode="numeric" pattern="\\d{5,9}" maxlength="9" value="${s.id_number ?? ''}"></label>
-      <label>טלפון נייד<input name="phone" required inputmode="tel" placeholder="05X-XXXXXXX" value="${s.phone ? fmtPhone(s.phone) : ''}"></label>
+      <label>תעודת זהות (לא חובה)<input name="id_number" inputmode="numeric" pattern="\\d{5,9}" maxlength="9" value="${s.id_number ?? ''}"></label>
+      <label>טלפון נייד<input name="phone" inputmode="tel" placeholder="05X-XXXXXXX" value="${s.phone ? fmtPhone(s.phone) : ''}"></label>
     </div>
     <label>תפקיד<input name="role" list="roles" maxlength="40" placeholder="לדוגמה: מ&quot;כ, צלף, מפעיל רחפן" value="${s.role ?? ''}"></label>
     <datalist id="roles">${ROLE_SUGGESTIONS.map((r) => html`<option value="${r}">`)}</datalist>`;
@@ -584,7 +673,7 @@ async function renderPlatoon(platoonId) {
           <tr class="clickable" data-href="#/soldier/${s.id}">
             <td class="num" data-confirm="${s.id}">${confirmMark(s)}</td>
             <td>${s.first_name}</td><td>${s.last_name}</td><td>${roleText(s)}</td>
-            <td class="mono">${s.personal_number}</td><td class="mono">${s.id_number}</td>
+            <td class="mono">${s.personal_number}</td><td class="mono">${s.id_number ?? '—'}</td>
             <td class="mono">${fmtPhone(s.phone)}</td><td class="num">${s.items_signed}</td>
           </tr>`)}
         </tbody>
@@ -666,8 +755,9 @@ async function renderSoldier(soldierId) {
           <dt>מחלקה</dt><dd>${s.platoon_name}</dd>
           <dt>תפקיד</dt><dd>${roleText(s)}</dd>
           <dt>מספר אישי</dt><dd class="mono">${s.personal_number}</dd>
-          <dt>תעודת זהות</dt><dd class="mono">${s.id_number}</dd>
-          <dt>טלפון</dt><dd class="mono">${fmtPhone(s.phone)}</dd>
+          <dt>תעודת זהות</dt><dd class="mono">${s.id_number ?? '—'}</dd>
+          <dt>טלפון</dt><dd>${s.phone ? html`<span class="mono">${fmtPhone(s.phone)}</span>`
+            : html`<span class="warn-text">אין מספר – לא ניתן לשלוח הודעות. הוסיפו ב"עריכת פרטים".</span>`}</dd>
           <dt>פריטים בחתימה</dt><dd>${s.equipment.reduce((n, e) => n + e.quantity, 0)}</dd>
           <dt>אישור החייל</dt><dd id="confirm-box">${confirmBox(s)}</dd>
         </dl>
@@ -1008,23 +1098,25 @@ function showMessageResult(title, message) {
         ? ' כשהחייל ישיב "מאשר", סמנו זאת בעמוד החייל (כפתור ליד "אישור החייל").' : ''}`
       : message.confirm_url ? 'לחצו על "שליחה בוואטסאפ" כדי לשלוח לחייל את ההודעה עם קישור האישור.'
         : 'לחצו על "שליחה בוואטסאפ" כדי לשלוח לחייל את ההודעה.',
+    no_phone: `לחייל אין מספר טלפון במערכת, ולכן ההודעה לא נשלחה. הוסיפו טלפון ב"עריכת פרטים" בעמוד החייל, או העתיקו את ההודעה ושלחו ידנית.`,
     failed: `השליחה האוטומטית נכשלה (${message.error ?? ''}). אפשר לשלוח בוואטסאפ.`,
   }[message.status];
   const localLink = !window.MAFLAG_DEMO && message.confirm_url && /\/\/(localhost|127\.|\[::1\])/.test(message.confirm_url);
   openModal(html`
     <h2>${title}</h2>
-    <p>${statusText} <span class="mono">${fmtPhone(message.phone)}</span></p>
+    <p>${statusText} ${message.phone ? html`<span class="mono">${fmtPhone(message.phone)}</span>` : ''}</p>
     <div class="msg-preview">${message.body}</div>
     ${localLink ? html`<p class="warn-box">שימו לב: קישור האישור מפנה לכתובת מקומית (${new URL(message.confirm_url).host}) ולא ייפתח בטלפון של החייל.
       יש להגדיר PUBLIC_URL לכתובת שנגישה מהטלפון (ראו README).</p>` : ''}
     <div class="actions" style="margin-top:14px">
       ${window.MAFLAG_DEMO && message.confirm_url
         ? html`<a class="btn" href="#/c/${message.confirm_url.split('/c/')[1]}" data-close>פתיחת ההודעה בטלפון של החייל (הדגמה)</a>`
+        : message.status === 'no_phone' ? html`<button type="button" class="btn secondary" data-copy="${message.body}">העתקת ההודעה</button>`
         : message.status !== 'sent' && !window.MAFLAG_DEMO ? waButtons(message.whatsapp_url, message.body) : ''}
       <button class="secondary" data-close>סגירה</button>
     </div>`);
   // בטלפון: וואטסאפ של המנהל נפתח מיד, עם החייל וההודעה מוכנים – נשאר רק ללחוץ "שלח"
-  if (message.status !== 'sent' && !window.MAFLAG_DEMO) openWhatsAppApp(message.whatsapp_url);
+  if (message.status !== 'sent' && message.status !== 'no_phone' && !window.MAFLAG_DEMO) openWhatsAppApp(message.whatsapp_url);
 }
 
 const isPhone = () => /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
@@ -1635,7 +1727,7 @@ async function renderSearch(q) {
       ${rows.length ? html`
       <table><thead><tr><th>שם</th><th>מחלקה</th><th>תפקיד</th><th>מספר אישי</th><th>תעודת זהות</th><th>טלפון</th></tr></thead><tbody>
       ${rows.map((s) => html`<tr class="clickable" data-href="#/soldier/${s.id}"><td>${fullName(s)} ${confirmMark(s)}</td><td>${s.platoon_name}</td><td>${roleText(s)}</td>
-        <td class="mono">${s.personal_number}</td><td class="mono">${s.id_number}</td><td class="mono">${fmtPhone(s.phone)}</td></tr>`)}
+        <td class="mono">${s.personal_number}</td><td class="mono">${s.id_number ?? '—'}</td><td class="mono">${fmtPhone(s.phone)}</td></tr>`)}
       </tbody></table>` : raw('<div class="empty">לא נמצאו חיילים</div>')}
     </div>`;
   bindRowLinks();

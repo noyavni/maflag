@@ -27,7 +27,7 @@ const CONFIRM_COLS = `
 export const AUDIT_CATEGORIES = [
   { key: 'sign', label: 'החתמות', actions: ['sign'] },
   { key: 'return', label: 'זיכויים', actions: ['return'] },
-  { key: 'add', label: 'הוספות', actions: ['soldier_create', 'item_create', 'user_create'] },
+  { key: 'add', label: 'הוספות', actions: ['soldier_create', 'soldier_import', 'item_create', 'user_create'] },
   { key: 'update', label: 'עדכונים', actions: ['soldier_update', 'item_update', 'user_update', 'password_change', 'schedule_update'] },
   { key: 'stock', label: 'עדכוני מלאי', actions: ['stock'] },
   { key: 'delete', label: 'מחיקות', actions: ['soldier_delete', 'item_delete'] },
@@ -246,7 +246,7 @@ export function createStore(db) {
           .run(platoon_id, s.first_name, s.last_name, s.personal_number, s.id_number, s.phone, s.role);
         const created = requireSoldier(Number(r.lastInsertRowid));
         audit(actor, 'soldier_create', { soldier_id: created.id,
-          details: `נוסף חייל ל${created.platoon_name}: ${soldierText(created)}, ת.ז. ${created.id_number}, טל' ${created.phone}${created.role ? `, תפקיד: ${created.role}` : ''}` });
+          details: `נוסף חייל ל${created.platoon_name}: ${soldierText(created)}${created.id_number ? `, ת.ז. ${created.id_number}` : ''}${created.phone ? `, טל' ${created.phone}` : ''}${created.role ? `, תפקיד: ${created.role}` : ''}` });
         return created;
       } catch (err) {
         throw uniqueConflict(err);
@@ -284,6 +284,77 @@ export function createStore(db) {
         q('DELETE FROM soldiers WHERE id = ?').run(id);
         // החייל נמחק, אך יומן הביקורת נשמר (כולל פרטיו) לצורך מעקב.
         audit(actor, 'soldier_delete', { soldier_id: id, details: `נמחק חייל מ${soldier.platoon_name}: ${soldierText(soldier)}` });
+      });
+    },
+
+    /**
+     * ייבוא רשימת חיילים (מאקסל). rows: [{ platoon, first_name, last_name, personal_number, phone? }]
+     * replace=true: כל חייל שאינו ברשימה נמחק (ציוד שבחתימתו חוזר למחסן; ההיסטוריה נשמרת).
+     * חייל שכבר קיים (לפי מספר אישי) מתעדכן: מחלקה ושם, וטלפון אם הופיע בקובץ.
+     */
+    importSoldiers(actor, { rows, replace = false } = {}) {
+      if (!Array.isArray(rows) || !rows.length) throw new ValidationError('לא נמצאו חיילים לייבוא');
+      if (rows.length > 3000) throw new ValidationError('יותר מדי שורות (עד 3000)');
+      const skipped = [];
+      const seen = new Set();
+      const valid = [];
+      rows.forEach((r, k) => {
+        const name = `${r.first_name ?? ''} ${r.last_name ?? ''}`.trim();
+        const platoon = String(r.platoon ?? '').trim();
+        try {
+          if (!platoon) throw new ValidationError('חסרה מחלקה');
+          const v = validateSoldier({ ...r, id_number: '' });
+          if (seen.has(v.personal_number)) throw new ValidationError('מספר אישי מופיע פעמיים בקובץ');
+          seen.add(v.personal_number);
+          valid.push({ ...v, platoon, hasPhone: Boolean(String(r.phone ?? '').trim()) });
+        } catch (err) {
+          if (!(err instanceof ValidationError)) throw err;
+          skipped.push({ line: r.line ?? k + 2, name, reason: err.message });
+        }
+      });
+      if (!valid.length) throw new ValidationError('אף שורה בקובץ אינה תקינה');
+      return tx(db, () => {
+        const platoonId = new Map(q('SELECT id, name FROM platoons').all().map((p) => [p.name, p.id]));
+        let platoonsCreated = 0;
+        for (const v of valid) {
+          if (!platoonId.has(v.platoon)) {
+            platoonId.set(v.platoon, Number(q('INSERT INTO platoons (name) VALUES (?)').run(v.platoon).lastInsertRowid));
+            platoonsCreated++;
+          }
+        }
+        let removed = 0, returnedUnits = 0;
+        if (replace) {
+          const keep = new Set(valid.map((v) => v.personal_number));
+          for (const old of q('SELECT id, personal_number FROM soldiers').all()) {
+            if (keep.has(old.personal_number)) continue;
+            returnedUnits += q('SELECT COALESCE(SUM(quantity), 0) AS n FROM assignments WHERE soldier_id = ?').get(old.id).n;
+            q('DELETE FROM assignments WHERE soldier_id = ?').run(old.id);
+            q('DELETE FROM messages WHERE soldier_id = ?').run(old.id);
+            q('UPDATE transactions SET soldier_id = NULL WHERE soldier_id = ?').run(old.id);
+            q('DELETE FROM soldiers WHERE id = ?').run(old.id);
+            removed++;
+          }
+        }
+        let added = 0, updated = 0;
+        for (const v of valid) {
+          const pid = platoonId.get(v.platoon);
+          const existing = q('SELECT id FROM soldiers WHERE personal_number = ?').get(v.personal_number);
+          if (existing) {
+            q(`UPDATE soldiers SET platoon_id = ?, first_name = ?, last_name = ?${v.hasPhone ? ', phone = ?' : ''} WHERE id = ?`)
+              .run(...[pid, v.first_name, v.last_name, ...(v.hasPhone ? [v.phone] : []), existing.id]);
+            updated++;
+          } else {
+            q('INSERT INTO soldiers (platoon_id, first_name, last_name, personal_number, phone) VALUES (?, ?, ?, ?, ?)')
+              .run(pid, v.first_name, v.last_name, v.personal_number, v.phone);
+            added++;
+          }
+        }
+        if (returnedUnits) checkStock(actor);
+        const withoutPhone = q('SELECT COUNT(*) AS n FROM soldiers WHERE phone IS NULL OR phone = \'\'').get().n;
+        audit(actor, 'soldier_import', { details: `ייבוא חיילים מקובץ: ${added} נוספו, ${updated} עודכנו`
+          + `${replace ? `, ${removed} חיילים קודמים נמחקו${returnedUnits ? ` (${returnedUnits} פריטים חזרו למחסן)` : ''}` : ''}`
+          + `${skipped.length ? `, ${skipped.length} שורות דולגו` : ''}` });
+        return { added, updated, removed, returned_units: returnedUnits, platoons_created: platoonsCreated, skipped, without_phone: withoutPhone };
       });
     },
 
@@ -693,6 +764,9 @@ export function createStore(db) {
       const soldiers = q(`SELECT ${SOLDIER_COLS}, p.name AS platoon_name FROM soldiers s JOIN platoons p ON p.id = s.platoon_id
                           ORDER BY s.platoon_id, s.id`).all().filter((s) => !ids || ids.includes(s.platoon_id));
       if (!soldiers.length) throw new ValidationError('לא נבחרו חיילים');
+      // חיילים בלי טלפון במערכת – אי אפשר לשלוח להם
+      const missing = soldiers.filter((s) => !s.phone);
+      if (missing.length === soldiers.length) throw new ValidationError('לאף אחד מהחיילים שנבחרו אין מספר טלפון במערכת');
       const sch = store.getSchedule();
       const when = (d, t) => (d ? `${gregorianWithDay(d)}${t && t !== '00:00' ? ` בשעה ${t}` : ''} (${hebrewDate(d)})` : 'טרם נקבע');
       const fill = (s) => text
@@ -700,7 +774,8 @@ export function createStore(db) {
         .replaceAll('{מחלקה}', s.platoon_name).replaceAll('{תפקיד}', s.role || '')
         .replaceAll('{יום גיוס}', when(sch.enlist_date, sch.enlist_time)).replaceAll('{יום שחרור}', when(sch.release_date, sch.release_time));
       const platoons = ids ? q('SELECT name FROM platoons WHERE id IN (' + ids.map(() => '?').join(',') + ')').all(...ids).map((p) => p.name) : null;
-      return { text, scope: platoons ? platoons.join(', ') : 'כל החיילים', recipients: soldiers.map((s) => ({ soldier: s, body: `${GREETING}\n${fill(s)}\n\n${senderSignature(actor?.display_name)}` })) };
+      return { text, scope: platoons ? platoons.join(', ') : 'כל החיילים', missing_phone: missing.map((s) => `${s.first_name} ${s.last_name}`),
+        recipients: soldiers.filter((s) => s.phone).map((s) => ({ soldier: s, body: `${GREETING}\n${fill(s)}\n\n${senderSignature(actor?.display_name)}` })) };
     },
 
     /** רישום הודעה כללית שנשלחה: הודעה לכל חייל ביומן ההודעות, ופעולה אחת ביומן הפעולות. */
@@ -744,6 +819,11 @@ function normalizeSerials(value) {
 /** בונה את נוסח ההודעה הנשלחת לחייל לאחר חתימה / זיכוי.
  *  replyConfirm: כשאין קישור אישור, החייל מאשר בתשובה "מאשר" בוואטסאפ.
  *  sender: השם המלא של המשתמש ששולח – ההודעה נפתחת ונחתמת בשמו הפרטי. */
+/** תשובה במקום הודעה, כשלחייל אין טלפון במערכת: ההודעה לא נשלחה ולא נרשמה. */
+export const noPhoneMessage = (soldier, body) => ({
+  status: 'no_phone', phone: null, body, soldier_id: soldier.id, soldier_name: `${soldier.first_name} ${soldier.last_name}`,
+});
+
 export function buildEquipmentMessage(soldier, action, equipment, confirmUrl, { replyConfirm = false, sender = null } = {}) {
   const fmt = (r) => `• ${r.item_name}${r.serial ? ` (צ' ${r.serial})` : ''}${r.quantity > 1 ? ` × ${r.quantity}` : ''}`;
   const head = `${GREETING}\n(${soldier.first_name} ${soldier.last_name}, מ.א. ${soldier.personal_number})`;
@@ -757,5 +837,5 @@ export function buildEquipmentMessage(soldier, action, equipment, confirmUrl, { 
   const confirm = action.type === 'return' ? '\n\nהודעה זו לידיעתך בלבד, אין צורך באישור.'
     : confirmUrl ? `\n\nלאישור קבלת הציוד יש ללחוץ על הקישור:\n${confirmUrl}`
       : replyConfirm && equipment.length ? '\n\nלאישור קבלת הציוד יש להשיב להודעה זו במילה: מאשר' : '';
-  return `${head}\n\n${actionText}\n${all}${confirm}\n\nבמקרה של אי-התאמה יש לפנות לימ"ח מסייעת.\n\n${senderSignature(sender)}`;
+  return `${head}\n\n${actionText}\n${all}${confirm}\n\nבמקרה של אי-התאמה יש לפנות למפל"ג מסייעת.\n\n${senderSignature(sender)}`;
 }

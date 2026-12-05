@@ -1,7 +1,7 @@
 import express from 'express';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createStore, createAudit, buildEquipmentMessage } from './store.js';
+import { createStore, createAudit, buildEquipmentMessage, noPhoneMessage } from './store.js';
 import { createAuth, parseCookies, SESSION_COOKIE } from './auth.js';
 import { whatsappLink } from './notify.js';
 import { ValidationError } from './validate.js';
@@ -39,6 +39,7 @@ export function createApp({ db, notifier, secureCookies = false, publicUrl = '',
   async function notifySoldier(req, soldierId, type, result) {
     const actor = req.user;
     const soldier = store.getSoldier(soldierId);
+    if (!soldier.phone) return noPhoneMessage(soldier, buildEquipmentMessage(soldier, { type, lines: result.lines }, soldier.equipment, null, { sender: actor?.display_name }));
     // בזיכוי נשלחת הודעה לידיעה בלבד, בלי קישור אישור
     const confirmUrl = type !== 'return' && soldier.pending_token ? `${baseUrl(req)}/c/${soldier.pending_token}` : null;
     const body = buildEquipmentMessage(soldier, { type, lines: result.lines }, soldier.equipment, confirmUrl, { sender: actor?.display_name });
@@ -113,7 +114,7 @@ export function createApp({ db, notifier, secureCookies = false, publicUrl = '',
 
   // הודעה כללית לחיילים (מנהל בלבד). נשלחת לכל חייל בנפרד, עם שמו.
   api.post('/broadcast', adminOnly, async (req, res) => {
-    const { text, scope, recipients } = store.broadcastRecipients(req.body, req.user);
+    const { text, scope, recipients, missing_phone } = store.broadcastRecipients(req.body, req.user);
     const results = new Array(recipients.length);
     let next = 0;
     const worker = async () => {
@@ -128,7 +129,7 @@ export function createApp({ db, notifier, secureCookies = false, publicUrl = '',
     await Promise.all(Array.from({ length: Math.min(5, recipients.length) }, worker));
     const messages = store.logBroadcast(req.user, { text, scope, results, channel: notifier.channel });
     res.status(201).json({
-      scope, channel: notifier.channel, count: results.length,
+      scope, channel: notifier.channel, count: results.length, missing_phone,
       sent: results.filter((r) => r.status === 'sent').length,
       failed: results.filter((r) => r.status === 'failed').length,
       messages: messages.map((m, k) => ({
@@ -150,6 +151,7 @@ export function createApp({ db, notifier, secureCookies = false, publicUrl = '',
 
   api.get('/soldiers', (req, res) => res.json(store.searchSoldiers(req.query.q ?? '')));
   api.post('/soldiers', (req, res) => res.status(201).json(store.createSoldier(req.user, req.body)));
+  api.post('/soldiers/import', adminOnly, (req, res) => res.json(store.importSoldiers(req.user, req.body)));
   api.get('/soldiers/:id', (req, res) => res.json(store.getSoldier(id(req))));
   api.put('/soldiers/:id', (req, res) => res.json(store.updateSoldier(req.user, id(req), req.body)));
   api.delete('/soldiers/:id', (req, res) => { store.deleteSoldier(req.user, id(req)); res.status(204).end(); });
