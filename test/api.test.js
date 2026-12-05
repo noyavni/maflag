@@ -657,3 +657,20 @@ test('inventory: a regular user can edit and delete items like the admin', async
   assert.equal((await operator(`/items/${created.data.id}`, { method: 'DELETE', body: { reason: 'בדיקה' } })).status, 204);
   assert.ok((await admin('/audit?category=delete')).data.some((a) => a.action === 'item_delete' && /פריט בדיקה/.test(a.details) && a.user_role === 'operator'));
 });
+
+test('fighter kit: default list from inventory, editable by any user, invalid input rejected', async () => {
+  const kit = (await operator('/kit')).data;
+  const names = kit.items.map((i) => i.name);
+  assert.ok(names.includes('רובה M4') && names.includes('מחסנית'), names.join());
+  assert.equal(kit.items.find((i) => i.name === 'מחסנית').quantity, 7);
+  const helmet = kit.items.find((i) => i.name === 'מחסנית');
+  const rifle = kit.items.find((i) => i.name === 'רובה M4');
+  const saved = await operator('/kit', { method: 'PUT', body: { items: [{ item_id: rifle.item_id, quantity: 1 }, { item_id: helmet.item_id, quantity: 2 }] } });
+  assert.equal(saved.status, 200);
+  assert.deepEqual(saved.data.items.map((i) => [i.name, i.quantity]), [['רובה M4', 1], ['מחסנית', 2]]);
+  assert.equal((await admin('/kit')).data.items.length, 2);
+  assert.equal((await operator('/kit', { method: 'PUT', body: { items: [{ item_id: helmet.item_id, quantity: 0 }] } })).status, 400);
+  assert.equal((await operator('/kit', { method: 'PUT', body: { items: [{ item_id: helmet.item_id, quantity: 1 }, { item_id: helmet.item_id, quantity: 1 }] } })).status, 400);
+  assert.equal((await operator('/kit', { method: 'PUT', body: { items: [{ item_id: 99999, quantity: 1 }] } })).status, 404);
+  assert.ok((await admin('/audit')).data.some((a) => a.action === 'kit_update'));
+});

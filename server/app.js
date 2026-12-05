@@ -115,6 +115,8 @@ export function createApp({ db, notifier, secureCookies = false, publicUrl = '',
     }));
   });
   api.get('/schedule', (req, res) => res.json(store.getSchedule()));
+  api.get('/kit', (req, res) => res.json(store.getKit()));
+  api.put('/kit', (req, res) => res.json(store.setKit(req.user, req.body)));
   api.put('/schedule', adminOnly, (req, res) => res.json(store.setSchedule(req.user, req.body)));
 
   // הודעה כללית לחיילים (כל משתמש מורשה). נשלחת לכל חייל בנפרד, עם שמו.

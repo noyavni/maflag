@@ -72,6 +72,8 @@ export function createDemoApi({ confirmBase, shared = false, persistLocal = true
     });
   });
   add('GET', '/schedule', () => store.getSchedule());
+  add('GET', '/kit', () => store.getKit());
+  add('PUT', '/kit', (ctx, b) => store.setKit(ctx.user, b));
   add('PUT', '/schedule', (ctx, b) => store.setSchedule(ctx.user, b), { admin: true });
   add('POST', '/broadcast', (ctx, b) => {
     const { text, scope, recipients, missing_phone } = store.broadcastRecipients(b, ctx.user);

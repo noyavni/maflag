@@ -398,3 +398,11 @@ tr.guardian-row td:nth-child(2) { white-space: nowrap; font-weight: 600; color: 
 /* כותרת ליד הלוגו בעמוד הראשי */
 .home-motto { font-size: .62em; font-weight: 700; color: #8a6d0f; white-space: nowrap; }
 @media (max-width: 600px) { .home-motto { display: block; font-size: .7em; margin-top: 2px; } .motto-dash { display: none; } }
+
+/* ציוד לוחם מלא */
+.kit-bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 12px; }
+.kit-btn { background: linear-gradient(135deg, #4b5d3a, #6b7f4e); color: #fff; font-weight: 700; padding: 10px 18px; border-radius: 10px; }
+.kit-note { color: #666; font-size: .9rem; margin: 4px 0 10px; }
+.inline-serial { display: inline-flex; align-items: center; gap: 4px; font-size: .9rem; margin: 0; }
+.inline-serial select { width: auto; min-width: 90px; padding: 2px 6px; font-family: monospace; }
+@media (max-width: 640px) { .kit-btn { width: 100%; } }

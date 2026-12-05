@@ -28,12 +28,17 @@ export const AUDIT_CATEGORIES = [
   { key: 'sign', label: 'החתמות', actions: ['sign'] },
   { key: 'return', label: 'זיכויים', actions: ['return'] },
   { key: 'add', label: 'הוספות', actions: ['soldier_create', 'soldier_import', 'item_create', 'user_create', 'user_register', 'user_approve'] },
-  { key: 'update', label: 'עדכונים', actions: ['soldier_update', 'item_update', 'user_update', 'password_change', 'schedule_update'] },
+  { key: 'update', label: 'עדכונים', actions: ['soldier_update', 'item_update', 'user_update', 'password_change', 'schedule_update', 'kit_update'] },
   { key: 'stock', label: 'עדכוני מלאי', actions: ['stock'] },
   { key: 'delete', label: 'מחיקות', actions: ['soldier_delete', 'item_delete', 'user_reject'] },
   { key: 'confirm', label: 'אישורי חיילים', actions: ['confirm'] },
   { key: 'message', label: 'הודעות', actions: ['message', 'broadcast'] },
   { key: 'session', label: 'כניסות ויציאות', actions: ['login', 'logout'] },
+];
+/** ברירת המחדל של "ציוד לוחם מלא" (לפי שמות פריטים במלאי). */
+const DEFAULT_KIT = [
+  ['רובה M4', 1], ['כוונת M5', 1], ['מכשיר קשר אישי', 1], ['קסדה', 1], ['וסט קרמי', 1], ['אפוד לחימה', 1],
+  ['מחסנית', 7], ['מימייה', 2], ['שק שינה', 1], ['ערכת עזרה ראשונה אישית', 1], ['פנס ראש', 1], ['ברך (כיסוי ראש)', 1],
 ];
 /** מלאי זמין של 5 יחידות ומטה = מלאי נמוך (כתום). 0 = אזל (אדום). */
 export const LOW_STOCK = 5;
@@ -769,6 +774,48 @@ export function createStore(db) {
         audit(actor, 'schedule_update', { details: changes.join('; ') });
       });
       return store.getSchedule();
+    },
+
+    // ---------- ציוד לוחם מלא ----------
+    /** רשימת הציוד שמוחתמת בלחיצה אחת. אם לא נשמרה רשימה – ברירת מחדל מתוך פריטי המלאי הקיימים. */
+    getKit() {
+      const row = q("SELECT s.value, s.updated_at, u.display_name AS updated_by FROM settings s LEFT JOIN users u ON u.id = s.updated_by WHERE s.key = 'fighter_kit'").get();
+      let lines = [];
+      if (row) {
+        try { lines = JSON.parse(row.value); } catch { lines = []; }
+      } else {
+        const byName = new Map(q('SELECT id, name FROM items WHERE deleted_at IS NULL AND platoon_id IS NULL').all().map((i) => [i.name, i.id]));
+        lines = DEFAULT_KIT.filter(([name]) => byName.has(name)).map(([name, quantity]) => ({ item_id: byName.get(name), quantity }));
+      }
+      const items = lines.map((l) => {
+        const it = q('SELECT id FROM items WHERE id = ? AND deleted_at IS NULL').get(l.item_id);
+        return it ? { ...withAvailable(itemStock(it.id)), item_id: it.id, quantity: l.quantity } : null;
+      }).filter(Boolean);
+      return { items, updated_at: row?.updated_at ?? null, updated_by: row?.updated_by ?? null };
+    },
+
+    /** שמירת רשימת "ציוד לוחם מלא" (כל משתמש – הרשאות מלאי זהות למנהל). */
+    setKit(actor, input) {
+      const raw = Array.isArray(input?.items) ? input.items : null;
+      if (!raw) throw new ValidationError('רשימה לא תקינה');
+      const seen = new Set();
+      const lines = raw.map((l) => {
+        const itemId = Number(l.item_id);
+        const item = requireItem(itemId);
+        const quantity = item.serialized ? Number(l.quantity) || 1 : Number(l.quantity);
+        if (!Number.isInteger(quantity) || quantity < 1 || quantity > 999) throw new ValidationError(`כמות לא תקינה עבור ${item.name}`);
+        if (seen.has(itemId)) throw new ValidationError(`${item.name} מופיע ברשימה פעמיים`);
+        seen.add(itemId);
+        return { item_id: itemId, quantity, name: item.name };
+      });
+      tx(db, () => {
+        q(`INSERT INTO settings (key, value, updated_by) VALUES ('fighter_kit', ?, ?)
+           ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_by = excluded.updated_by,
+           updated_at = strftime('%Y-%m-%d %H:%M:%f', 'now')`)
+          .run(JSON.stringify(lines.map(({ item_id, quantity }) => ({ item_id, quantity }))), actor?.id ?? null);
+        audit(actor, 'kit_update', { details: `ציוד לוחם מלא: ${lines.map((l) => (l.quantity > 1 ? `${l.name} × ${l.quantity}` : l.name)).join(', ') || 'רשימה ריקה'}` });
+      });
+      return store.getKit();
     },
 
     // ---------- הודעה לכל החיילים ----------
