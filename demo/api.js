@@ -80,7 +80,7 @@ export function createDemoApi({ confirmBase, shared = false, persistLocal = true
     return [201, { scope, channel: 'simulated', count: results.length, missing_phone, sent: 0, failed: 0,
       messages: messages.map((m, k) => ({ ...m, soldier_name: `${results[k].soldier.first_name} ${results[k].soldier.last_name}`,
         platoon_name: results[k].soldier.platoon_name, whatsapp_url: shared ? whatsappLink(m.phone, m.body) : '#' })) }];
-  }, { admin: true });
+  });
   add('GET', '/alerts/status', (ctx) => store.alertStatus(ctx.user.id));
   add('GET', '/alerts', (ctx) => store.listAlerts(ctx.user.id));
   add('POST', '/alerts/seen', (ctx) => { store.markAlertsSeen(ctx.user.id); return [204, null]; });

@@ -290,9 +290,9 @@ function servicePanel(sch) {
       </div>
 
       <div class="actions service-actions">
+        <button id="broadcast">הודעה לכל הפנתרים</button>
         ${isAdmin ? html`
           <button class="secondary" id="edit-schedule">עריכת יום גיוס ויום שחרור</button>
-          <button id="broadcast">הודעה לכל הפנתרים</button>
           <button class="secondary" id="import-soldiers">ייבוא חיילים מאקסל</button>`
           : html`<span class="sub" style="margin:0">רק המנהל יכול לעדכן את יום הגיוס ויום השחרור.</span>`}
         ${sch.updated_by ? html`<span class="sub" style="margin:0">עודכן לאחרונה ע"י ${sch.updated_by} · ${fmtDate(sch.updated_at)}</span>` : ''}

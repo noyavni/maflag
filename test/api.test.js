@@ -403,9 +403,9 @@ test('enlistment and release days: everyone sees them, only the admin edits; jou
   assert.equal((await admin('/schedule', { method: 'PUT', body: { ...body, enlist_date: '2027-02-30' } })).status, 400);
 });
 
-test('broadcast: admin sends a personal message to all (or selected units) soldiers', async () => {
+test('broadcast: any signed-in user sends a personal message to all (or selected units) soldiers', async () => {
   sent.length = 0;
-  assert.equal((await operator('/broadcast', { method: 'POST', body: { text: 'שלום' } })).status, 403);
+  assert.equal((await stranger('/broadcast', { method: 'POST', body: { text: 'שלום' } })).status, 401, 'רק משתמש מחובר');
   assert.equal((await admin('/broadcast', { method: 'POST', body: { text: '   ' } })).status, 400);
 
   const all = await admin('/broadcast', { method: 'POST', body: { text: 'שלום {שם}, יום הגיוס: {יום גיוס}. מחלקה: {מחלקה}' } });
@@ -417,7 +417,9 @@ test('broadcast: admin sends a personal message to all (or selected units) soldi
 
   sent.length = 0;
   const snipers = (await admin('/platoons')).data.find((p) => p.name === 'צלפים');
-  const some = await admin('/broadcast', { method: 'POST', body: { text: 'תדריך צלפים מחר', platoon_ids: [snipers.id] } });
+  // גם משתמש רגיל (לא מנהל) שולח הודעה לכל הפנתרים
+  const some = await operator('/broadcast', { method: 'POST', body: { text: 'תדריך צלפים מחר', platoon_ids: [snipers.id] } });
+  assert.equal(some.status, 201);
   assert.equal(some.data.count, snipers.soldier_count);
   assert.ok(some.data.messages.every((m) => m.platoon_name === 'צלפים'));
 

@@ -117,8 +117,9 @@ export function createApp({ db, notifier, secureCookies = false, publicUrl = '',
   api.get('/schedule', (req, res) => res.json(store.getSchedule()));
   api.put('/schedule', adminOnly, (req, res) => res.json(store.setSchedule(req.user, req.body)));
 
-  // הודעה כללית לחיילים (מנהל בלבד). נשלחת לכל חייל בנפרד, עם שמו.
-  api.post('/broadcast', adminOnly, async (req, res) => {
+  // הודעה כללית לחיילים (כל משתמש מורשה). נשלחת לכל חייל בנפרד, עם שמו.
+  // הודעה לכל הפנתרים: כל משתמש מורשה (נשלחת מהוואטסאפ שלו)
+  api.post('/broadcast', async (req, res) => {
     const { text, scope, recipients, missing_phone } = store.broadcastRecipients(req.body, req.user);
     const results = new Array(recipients.length);
     let next = 0;
