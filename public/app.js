@@ -1001,7 +1001,7 @@ function showMessageResult(title, message) {
       ? (message.confirm_url ? 'בגרסת ההדגמה לא נשלחות הודעות אמיתיות. אפשר לפתוח את ההודעה כאילו הייתם החייל ולאשר.'
         : 'בגרסת ההדגמה לא נשלחות הודעות אמיתיות. זו ההודעה שהחייל יקבל.')
       : window.MAFLAG_SHARED ? `${isIos() && window.parent === window
-        ? `לחצו "שליחה בוואטסאפ (בחירה)", בחרו בסמל וואטסאפ הירוק (לא העסקי) ואז את ${message.soldier_name ?? 'החייל'} (${fmtPhone(message.phone)}).`
+        ? `לחצו "שליחה בוואטסאפ למספר החייל" – הצ׳אט נפתח לפי המספר שבמערכת, גם אם החייל לא שמור באנשי הקשר. אם נפתח וואטסאפ עסקי, אפשר "שיתוף" ולבחור בסמל הירוק (שם צריך לבחור את החייל מאנשי הקשר).`
         : isPhone() && window.parent === window
         ? 'וואטסאפ נפתח עם ההודעה לחייל – לחצו "שלח". אם לא נפתח, לחצו על "שליחה בוואטסאפ".'
         : 'לחצו על "שליחה בוואטסאפ" כדי לשלוח לחייל את ההודעה.'}${/מאשר$/m.test(message.body)
@@ -1058,8 +1058,9 @@ const waLink = (url, label, cls = 'btn') => {
 function waButtons(url, body, small = false) {
   const cls = small ? 'btn small' : 'btn';
   if (!isIos() || window.parent !== window) return waLink(url, 'שליחה בוואטסאפ', cls);
-  return html`<button type="button" class="${cls}" data-wa data-share="${body}">שליחה בוואטסאפ (בחירה)</button>
-    ${waLink(url, 'פתיחת הצ׳אט ישירות', `${cls} secondary`)}
+  // ראשי: פתיחה לפי מספר הטלפון שבמערכת – עובד גם כשהחייל לא שמור באנשי הקשר
+  return html`${waLink(url, 'שליחה בוואטסאפ למספר החייל', cls)}
+    <button type="button" class="${cls} secondary" data-wa data-share="${body}">שיתוף (בחירת אפליקציה)</button>
     ${small ? '' : html`<button type="button" class="btn secondary" data-copy="${body}">העתקת ההודעה</button>`}`;
 }
 // לחיצות על "שיתוף" ו"העתקה" בכל מקום במערכת
