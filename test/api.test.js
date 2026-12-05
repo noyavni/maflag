@@ -413,7 +413,7 @@ test('broadcast: admin sends a personal message to all (or selected units) soldi
   const soldiers = (await admin('/platoons')).data.reduce((n, p) => n + p.soldier_count, 0);
   assert.equal(all.data.count, soldiers);
   assert.equal(sent.length, soldiers);
-  assert.match(sent[0].body, /^היי אלוף 👋\nשלום \S+, יום הגיוס: יום ראשון, 03\.01\.2027 בשעה 08:00 \(.+ב?טבת תשפ״ז\)\. מחלקה: חפ"ק\n\nמנהל\nימ"ח מסייעת$/);
+  assert.match(sent[0].body, /^היי אלוף 👋\nשלום \S+, יום הגיוס: יום ראשון, 03\.01\.2027 בשעה 08:00 \(.+ב?טבת תשפ״ז\)\. מחלקה: חפ"ק\n\nבשבילכם ולמענכם מפל"ג מסייעת$/);
 
   sent.length = 0;
   const snipers = (await admin('/platoons')).data.find((p) => p.name === 'צלפים');
@@ -472,7 +472,7 @@ test('messages open and are signed with the sender first name; a WhatsApp reply 
   const r = await operator('/soldiers/12/sign', { method: 'POST', body: { lines: [{ item_id: helmet.id, quantity: 1 }] } });
   assert.equal(r.status, 201);
   assert.match(r.data.message.body, /^היי אלוף 👋\n/);
-  assert.match(r.data.message.body, /\n\nדוד\nימ"ח מסייעת$/);
+  assert.match(r.data.message.body, /\n\nבשבילכם ולמענכם מפל"ג מסייעת$/);
   assert.equal(r.data.soldier.confirm_status, 'pending');
 
   const c = await operator('/soldiers/12/confirm', { method: 'POST' });

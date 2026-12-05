@@ -19,5 +19,6 @@ export function senderFirstName(displayName) {
 /** פתיחת כל הודעה לחייל (אישית וכללית). ההודעה נשלחת מהוואטסאפ של המשתמש עצמו, כך שהחייל רואה ממי היא. */
 export const GREETING = 'היי אלוף 👋';
 
-/** חתימה בסוף כל הודעה לחייל (אישית וכללית) */
-export const senderSignature = (displayName) => `${senderFirstName(displayName)}\nימ"ח מסייעת`;
+/** חתימה קבועה בסוף כל הודעה לחייל (אישית וכללית). החייל רואה ממי ההודעה לפי הוואטסאפ של השולח. */
+export const SIGNATURE = 'בשבילכם ולמענכם מפל"ג מסייעת';
+export const senderSignature = () => SIGNATURE;
