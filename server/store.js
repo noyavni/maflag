@@ -791,7 +791,7 @@ export function createStore(db) {
         .replaceAll('{מחלקה}', s.platoon_name).replaceAll('{תפקיד}', s.role || '')
         .replaceAll('{יום גיוס}', when(sch.enlist_date, sch.enlist_time)).replaceAll('{יום שחרור}', when(sch.release_date, sch.release_time));
       const platoons = ids ? q('SELECT name FROM platoons WHERE id IN (' + ids.map(() => '?').join(',') + ')').all(...ids).map((p) => p.name) : null;
-      return { text, scope: platoons ? platoons.join(', ') : 'כל החיילים', missing_phone: missing.map((s) => `${s.first_name} ${s.last_name}`),
+      return { text, scope: platoons ? platoons.join(', ') : 'כל הפנתרים', missing_phone: missing.map((s) => `${s.first_name} ${s.last_name}`),
         recipients: soldiers.filter((s) => s.phone).map((s) => ({ soldier: s, body: `${GREETING}\n${fill(s)}\n\n${senderSignature(actor?.display_name)}` })) };
     },
 
