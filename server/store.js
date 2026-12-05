@@ -739,10 +739,10 @@ function normalizeSerials(value) {
   return out;
 }
 
-/** "הסוכן" של ימ"ח מסייעת: כל ההודעות לחיילים נשלחות בשמו. */
-export const AGENT_NAME = 'שמוליק';
-export const AGENT_SIGNATURE = `שמוליק 🤖\nימ"ח מסייעת`;
-const agentHello = (firstName) => `היי ${firstName}, כאן ${AGENT_NAME} מימ"ח מסייעת 👋`;
+/** כל ההודעות לחיילים נשלחות בשם עזרא, רס"פ מסייעת. */
+export const AGENT_NAME = 'עזרא';
+export const AGENT_SIGNATURE = `עזרא\nרס"פ מסייעת`;
+const agentHello = (firstName) => `היי ${firstName}, כאן ${AGENT_NAME}, רס"פ מסייעת 👋`;
 
 /** בונה את נוסח ההודעה הנשלחת לחייל לאחר חתימה / זיכוי.
  *  replyConfirm: כשאין קישור אישור, החייל מאשר בתשובה "מאשר" בוואטסאפ. */

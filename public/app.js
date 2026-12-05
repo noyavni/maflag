@@ -417,7 +417,7 @@ function broadcastDialog(sch, platoons) {
     document.getElementById('bc-preview').textContent = form.text.value
       .replaceAll('{שם מלא}', 'ישראל ישראלי').replaceAll('{שם}', 'ישראל').replaceAll('{מחלקה}', unit).replaceAll('{תפקיד}', 'לוחם')
       .replaceAll('{יום גיוס}', when(sch.enlist_date, sch.enlist_time)).replaceAll('{יום שחרור}', when(sch.release_date, sch.release_time))
-      + '\n\nשמוליק 🤖\nימ"ח מסייעת';
+      + '\n\nעזרא\nרס"פ מסייעת';
   };
   all.addEventListener('change', () => { boxes.forEach((b) => (b.checked = all.checked)); update(); });
   form.addEventListener('input', (e) => { if (e.target !== all) update(); });
@@ -456,7 +456,7 @@ function showBroadcastResult(r) {
     <p>${window.MAFLAG_DEMO
       ? `בגרסת ההדגמה לא נשלחות הודעות אמיתיות. ${r.count} ההודעות נשמרו ב"הודעות לחיילים" ונרשמו ביומן הפעולות.`
       : manual
-        ? (window.MAFLAG_SHARED ? `${r.count} הודעות אישיות של שמוליק מוכנות. שלחו כל הודעה בוואטסאפ בלחיצה.`
+        ? (window.MAFLAG_SHARED ? `${r.count} הודעות אישיות בשם עזרא, רס"פ מסייעת, מוכנות. שלחו כל הודעה בוואטסאפ בלחיצה.`
           : `${r.count} הודעות אישיות מוכנות. שליחה אוטומטית לא הוגדרה, לכן אפשר לשלוח כל הודעה בוואטסאפ בלחיצה (לצורך שליחה אוטומטית יש להגדיר Twilio, ראו README).`)
         : `נשלחו ${r.sent} מתוך ${r.count} הודעות בוואטסאפ${r.failed ? `, ${r.failed} נכשלו` : ''}.`}
       נמענים: ${r.scope}.</p>
@@ -999,8 +999,8 @@ function showMessageResult(title, message) {
       ? (message.confirm_url ? 'בגרסת ההדגמה לא נשלחות הודעות אמיתיות. אפשר לפתוח את ההודעה כאילו הייתם החייל ולאשר.'
         : 'בגרסת ההדגמה לא נשלחות הודעות אמיתיות. זו ההודעה שהחייל יקבל.')
       : window.MAFLAG_SHARED ? (/מאשר$/m.test(message.body)
-        ? 'לחצו על "שליחה בוואטסאפ" כדי לשלוח לחייל את ההודעה של שמוליק. כשהחייל ישיב "מאשר", סמנו זאת בעמוד החייל (כפתור ליד "אישור החייל").'
-        : 'לחצו על "שליחה בוואטסאפ" כדי לשלוח לחייל את ההודעה של שמוליק.')
+        ? 'לחצו על "שליחה בוואטסאפ" כדי לשלוח לחייל את ההודעה בשם עזרא, רס"פ מסייעת. כשהחייל ישיב "מאשר", סמנו זאת בעמוד החייל (כפתור ליד "אישור החייל").'
+        : 'לחצו על "שליחה בוואטסאפ" כדי לשלוח לחייל את ההודעה בשם עזרא, רס"פ מסייעת.')
       : message.confirm_url ? 'לחצו על "שליחה בוואטסאפ" כדי לשלוח לחייל את ההודעה עם קישור האישור.'
         : 'לחצו על "שליחה בוואטסאפ" כדי לשלוח לחייל את ההודעה.',
     failed: `השליחה האוטומטית נכשלה (${message.error ?? ''}). אפשר לשלוח בוואטסאפ.`,
