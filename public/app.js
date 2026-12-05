@@ -362,7 +362,7 @@ function importDialog(platoons) {
   openModal(html`
     <h2>ייבוא חיילים מאקסל</h2>
     <p class="sub">קובץ xlsx עם עמודות "מחלקה", "מספר אישי", "שם פרטי", "שם משפחה" ואם יש – "טלפון".
-      ת.ז. ותפקיד לא מיובאים. מחלקות 5–9: 5 רחפנים, 6 האמרים, 7 מרגמות, 8 גיל, 9 צלפים; מפל"ג; חפ"ק מ"פ/סמ"פ ← חפ"ק.</p>
+      ת.ז. ותפקיד לא מיובאים. מחלקות 5–9: 5 רחפנים, 6 פת"ן, 7 מרגמות, 8 גיל, 9 צלפים; מפל"ג; חפ"ק מ"פ/סמ"פ ← חפ"ק.</p>
     <form id="import-form" class="stack">
       <label>קובץ אקסל<input type="file" name="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" required></label>
       <fieldset class="stack" style="border:0;padding:0;margin:0">

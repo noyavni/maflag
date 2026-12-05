@@ -80,7 +80,7 @@ export async function readXlsxRows(buf) {
 const norm = (s) => String(s ?? '').replace(/["'״׳`\s\-_.]/g, '');
 
 /** מספרי המחלקות בקובץ → שמות המחלקות במערכת */
-export const PLATOON_BY_NUMBER = { 5: 'רחפנים', 6: 'האמרים', 7: 'מרגמות', 8: 'גיל', 9: 'צלפים' };
+export const PLATOON_BY_NUMBER = { 5: 'רחפנים', 6: 'פת"ן', 7: 'מרגמות', 8: 'גיל', 9: 'צלפים' };
 
 /** שם המחלקה במערכת לפי הערך בעמודת "מחלקה" (למשל 5, "מפלג", "חפק מפ"). */
 export function platoonFor(rawValue, existingNames = []) {
@@ -90,6 +90,7 @@ export function platoonFor(rawValue, existingNames = []) {
   if (PLATOON_BY_NUMBER[n]) return PLATOON_BY_NUMBER[n];
   if (n.startsWith('חפק')) return 'חפ"ק';
   if (n.startsWith('מפלג')) return 'מפל"ג';
+  if (n === 'האמרים' || n === 'פתן') return 'פת"ן';
   const known = [...existingNames, ...Object.values(PLATOON_BY_NUMBER), 'חפ"ק', 'מפל"ג'].find((name) => norm(name) === n);
   return known ?? raw;
 }

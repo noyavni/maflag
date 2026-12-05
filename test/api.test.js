@@ -45,7 +45,7 @@ test('validation helpers', () => {
 test('seed: 7 units with 10 soldiers each', async () => {
   await admin('/auth/setup', { method: 'POST', body: { username: 'admin', display_name: 'מנהל המחסן', password: 'admin-pass-1' } });
   const { data } = await admin('/platoons');
-  assert.deepEqual(data.map((p) => p.name), ['חפ"ק', 'מפל"ג', 'רחפנים', 'האמרים', 'מרגמות', 'גיל', 'צלפים']);
+  assert.deepEqual(data.map((p) => p.name), ['חפ"ק', 'מפל"ג', 'רחפנים', 'פת"ן', 'מרגמות', 'גיל', 'צלפים']);
   assert.ok(data.every((p) => p.soldier_count === 10));
   assert.ok(data.every((p) => p.dedicated_items === 3), 'כל מחלקה מתחילה עם 3 פריטי ציוד מחלקתי');
   const items = (await admin('/items')).data;
@@ -530,7 +530,7 @@ test('roster from Excel rows: platoon numbers map to unit names; bad rows are re
     ['9', '', '', 'בלי', 'מספר'],
     ['מפלג', '33333333', '', 'ארוך', 'מדי'],
   ]);
-  assert.deepEqual(r.soldiers.map((s) => [s.platoon, s.personal_number, s.first_name]), [['האמרים', '1111111', 'נועם'], ['חפ"ק', '2222222', 'דנה'], ['צלפים', '', 'בלי']]);
+  assert.deepEqual(r.soldiers.map((s) => [s.platoon, s.personal_number, s.first_name]), [['פת"ן', '1111111', 'נועם'], ['חפ"ק', '2222222', 'דנה'], ['צלפים', '', 'בלי']]);
   assert.equal(r.soldiers[0].role, undefined, 'תפקיד לא מיובא');
   assert.deepEqual(r.problems.map((p) => p.line), [5], 'רק מספר אישי לא תקין נדחה; בלי מספר – מיובא');
   assert.equal(r.hasPhone, false);
@@ -673,4 +673,18 @@ test('fighter kit: default list from inventory, editable by any user, invalid in
   assert.equal((await operator('/kit', { method: 'PUT', body: { items: [{ item_id: helmet.item_id, quantity: 1 }, { item_id: helmet.item_id, quantity: 1 }] } })).status, 400);
   assert.equal((await operator('/kit', { method: 'PUT', body: { items: [{ item_id: 99999, quantity: 1 }] } })).status, 404);
   assert.ok((await admin('/audit')).data.some((a) => a.action === 'kit_update'));
+});
+
+test('migration: platoon "האמרים" is renamed to פת"ן on load', () => {
+  const db = openDb(':memory:');
+  seedDatabase(db);
+  db.prepare('UPDATE platoons SET name = ? WHERE name = ?').run('האמרים', 'פת"ן');
+  db.close?.();
+  const file = `/tmp/maflag-mig-${process.pid}.db`;
+  const d1 = openDb(file); seedDatabase(d1);
+  d1.prepare('UPDATE platoons SET name = ? WHERE name = ?').run('האמרים', 'פת"ן'); d1.close();
+  const d2 = openDb(file);
+  assert.ok(d2.prepare('SELECT 1 FROM platoons WHERE name = ?').get('פת"ן'));
+  assert.equal(d2.prepare('SELECT 1 FROM platoons WHERE name = ?').get('האמרים'), undefined);
+  d2.close();
 });

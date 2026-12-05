@@ -34,8 +34,8 @@ const UNITS = {
     <rect fill="${D}" ${S(L, 3)} x="48" y="48" width="24" height="22" rx="7"/>
     <circle ${F(G)} cx="60" cy="59" r="5"/><circle fill="${D}" cx="60" cy="59" r="2"/>` },
 
-  // האמרים: האמר עם עמדת מקלע, בתנועה
-  'האמרים': { color: '#6e5326', body: (D) => `
+  // פת"ן (לשעבר האמרים): האמר עם עמדת מקלע, בתנועה
+  'פת"ן': { color: '#6e5326', body: (D) => `
     <g transform="translate(60 62) scale(.8) translate(-60 -62)">
     <path ${S(G, 2.6)} opacity=".85" d="M10 64 H22 M6 72 H20 M12 80 H24"/>
     <path ${S(L, 3)} d="M62 40 V34 M56 34 H68 M68 32 H92"/>

@@ -193,6 +193,8 @@ function migrate(db) {
   if (!userCols.includes('pending')) db.exec('ALTER TABLE users ADD COLUMN pending INTEGER NOT NULL DEFAULT 0');
   if (!userCols.includes('soldier_id')) db.exec('ALTER TABLE users ADD COLUMN soldier_id INTEGER');
   if (!userCols.includes('must_change_password')) db.exec('ALTER TABLE users ADD COLUMN must_change_password INTEGER NOT NULL DEFAULT 0');
+  // שינוי שם: מחלקת "האמרים" נקראת מעכשיו פת"ן
+  db.prepare('UPDATE platoons SET name = ? WHERE name = ?').run('פת"ן', 'האמרים');
   db.exec('CREATE INDEX IF NOT EXISTS ix_audit_user ON audit_log(user_id, id)');
   db.exec('CREATE UNIQUE INDEX IF NOT EXISTS ux_transactions_token ON transactions(confirm_token) WHERE confirm_token IS NOT NULL');
 }
