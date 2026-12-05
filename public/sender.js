@@ -16,8 +16,8 @@ export function senderFirstName(displayName) {
   return first || words[0] || 'צוות ימ"ח';
 }
 
-/** פתיחת הודעה אישית לחייל: "היי אלוף, זה מור 👋" */
-export const senderGreeting = (displayName) => `היי אלוף, זה ${senderFirstName(displayName)} 👋`;
+/** פתיחת כל הודעה לחייל (אישית וכללית). ההודעה נשלחת מהוואטסאפ של המשתמש עצמו, כך שהחייל רואה ממי היא. */
+export const GREETING = 'היי אלוף 👋';
 
 /** חתימה בסוף כל הודעה לחייל (אישית וכללית) */
 export const senderSignature = (displayName) => `${senderFirstName(displayName)}\nימ"ח מסייעת`;

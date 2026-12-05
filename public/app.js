@@ -1,6 +1,6 @@
 // ממשק ימ"ח מסייעת – אפליקציית עמוד יחיד ללא תלויות.
 import { platoonArt } from './art.js';
-import { senderSignature } from './sender.js';
+import { GREETING, senderSignature } from './sender.js';
 import { israelNow, israelLocalToDate, gregorianWithDay, hebrewDate, holidayOn, nextHoliday, weekdayOf, splitDuration, todayInIsrael } from './calendar.js';
 
 const view = document.getElementById('view');
@@ -386,7 +386,7 @@ function editSchedule(sch) {
 }
 
 const BROADCAST_TOKENS = ['{שם}', '{שם מלא}', '{מחלקה}', '{תפקיד}', '{יום גיוס}', '{יום שחרור}'];
-const DEFAULT_BROADCAST = 'שלום {שם},\nתזכורת: יום הגיוס נקבע ל{יום גיוס}.\nנא להגיע בזמן עם כל הציוד האישי.\nימ"ח מסייעת';
+const DEFAULT_BROADCAST = 'תזכורת: יום הגיוס נקבע ל{יום גיוס}.\nנא להגיע בזמן עם כל הציוד האישי.';
 
 function broadcastDialog(sch, platoons) {
   const total = platoons.reduce((n, p) => n + p.soldier_count, 0);
@@ -415,7 +415,7 @@ function broadcastDialog(sch, platoons) {
     document.getElementById('bc-send').textContent = `שליחה ל-${n} חיילים`;
     document.getElementById('bc-send').disabled = n === 0;
     const unit = platoons.find((p) => String(p.id) === chosen[0]?.value)?.name ?? '';
-    document.getElementById('bc-preview').textContent = form.text.value
+    document.getElementById('bc-preview').textContent = GREETING + '\n' + form.text.value
       .replaceAll('{שם מלא}', 'ישראל ישראלי').replaceAll('{שם}', 'ישראל').replaceAll('{מחלקה}', unit).replaceAll('{תפקיד}', 'לוחם')
       .replaceAll('{יום גיוס}', when(sch.enlist_date, sch.enlist_time)).replaceAll('{יום שחרור}', when(sch.release_date, sch.release_time))
       + '\n\n' + senderSignature(currentUser?.display_name);
