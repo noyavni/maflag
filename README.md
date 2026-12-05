@@ -157,7 +157,7 @@ docker run -d -p 3000:3000 -v maflag-data:/data -e SECURE_COOKIES=1 -e PUBLIC_UR
 
 ולהציב לפניו reverse proxy עם תעודת HTTPS (למשל Caddy או nginx). הנתונים נשמרים ב-volume `maflag-data`, ולכן מומלץ לגבות אותו.
 
-### אתר עצמאי בחינם: Cloudflare Pages + Firebase (בלי שרת ובלי תשלום חודשי)
+### אתר עצמאי בחינם: GitHub Pages + Firebase (בלי שרת ובלי תשלום חודשי)
 
 המערכת רצה כולה בדפדפן (כמו גרסת ההדגמה), והנתונים המשותפים נשמרים ב-Firestore של Firebase
 (`demo/firestore-db.js`, באותו מנגנון סנכרון של `demo/shared.js`). אין צורך ב-claude.ai,
@@ -169,9 +169,9 @@ docker run -d -p 3000:3000 -v maflag-data:/data -e SECURE_COOKIES=1 -e PUBLIC_UR
    בלשונית Rules מדביקים את התוכן של `firestore.rules` ← Publish.
    אחר כך Project settings ← Your apps ← Web (`</>`) ← רושמים אפליקציה ומעתיקים את `firebaseConfig`.
 2. מכניסים את `firebaseConfig` ל-`demo/firebase-config.js` (אלה פרטים ציבוריים, לא סיסמה) ודוחפים לריפו.
-3. **Cloudflare Pages** (dash.cloudflare.com, חינם): Workers & Pages ← Create ← Pages ← Connect to Git ←
-   בוחרים את הריפו והענף. Build command: `npm run build:site`, Build output directory: `site-dist`,
-   ובמשתני הסביבה `NODE_VERSION` = `22`. מתקבלת כתובת קבועה כמו `https://maflag.pages.dev`.
+3. **GitHub Pages** (חינם לריפו ציבורי): בריפו ב-GitHub ← Settings ← Pages ← Source: **GitHub Actions**.
+   מכאן הבנייה וההעלאה אוטומטיות (`.github/workflows/pages.yml`), והכתובת: `https://<user>.github.io/maflag/`.
+   (חלופה: Cloudflare Pages עם Build command `npm run build:site` ו-output `site-dist`.)
 
 כל דחיפה לענף מעדכנת את האתר. מגבלות התוכנית החינמית של Firestore (עשרות אלפי פעולות ביום) רחוקות
 מהשימוש של יחידה. בדיקה מקומית עם האמולטור של Firebase: `emulator: ['127.0.0.1', 8085]` בתוך הקונפיגורציה.
