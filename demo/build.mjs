@@ -4,14 +4,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 const root = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
-// --site: אתר עצמאי (site-dist) עם Firebase; בלי – הגרסה ל-claude.ai (demo-dist), בלי Firebase
+// --site: אתר עצמאי (site-dist) עם Supabase; בלי – הגרסה ל-claude.ai (demo-dist), בלי Supabase
 const site = process.argv.includes('--site');
 const out = path.join(root, site ? 'site-dist' : 'demo-dist');
-const noFirestore = {
-  name: 'no-firestore',
+const noSupabase = {
+  name: 'no-supabase',
   setup(b) {
-    b.onResolve({ filter: /firestore-db\.js$/ }, () => ({ path: 'firestore-stub', namespace: 'stub' }));
-    b.onLoad({ filter: /.*/, namespace: 'stub' }, () => ({ contents: 'export const connectFirestore = () => null;' }));
+    b.onResolve({ filter: /supabase-db\.js$/ }, () => ({ path: 'supabase-stub', namespace: 'stub' }));
+    b.onLoad({ filter: /.*/, namespace: 'stub' }, () => ({ contents: 'export const connectSupabase = () => null;' }));
   },
 };
 fs.rmSync(out, { recursive: true, force: true });
@@ -32,7 +32,7 @@ await build({
     'node:fs': path.join(root, 'demo/shims/empty.js'),
     'node:path': path.join(root, 'demo/shims/empty.js'),
   },
-  plugins: site ? [] : [noFirestore],
+  plugins: site ? [] : [noSupabase],
   define: { __SITE__: String(site) },
   logLevel: 'warning',
 });

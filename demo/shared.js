@@ -185,8 +185,11 @@ export function createSync(db, { onStatus = () => {} } = {}) {
       const m = snap.exists ? snap.data() : null;
       if (m && m.version > version) queue = queue.then(check);
     }, (err) => console.warn('האזנה לשינויים הופסקה', err));
-    // גיבוי: בדיקה תקופתית, למקרה שההאזנה מתעכבת
+    // גיבוי: בדיקה תקופתית, למקרה שההאזנה מתעכבת, ומיד כשחוזרים לאפליקציה בטלפון
     setInterval(() => { queue = queue.then(check); }, 30000);
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') queue = queue.then(check);
+    });
   }
 
   return {

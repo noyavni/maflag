@@ -4,18 +4,18 @@ import initSqlJs from 'sql.js/dist/sql-asm-memory-growth.js';
 import { createDemoApi, loadSavedDb, resetDemo } from './api.js';
 import { confirmationHtml } from '../server/confirm-page.js';
 import { connectSharedDb, createSync } from './shared.js';
-import { connectFirestore } from './firestore-db.js';
-import { FIREBASE_CONFIG } from './firebase-config.js';
+import { connectSupabase } from './supabase-db.js';
+import { SUPABASE_CONFIG } from './supabase-config.js';
 
 window.MAFLAG_DEMO = true;
 
 (async function start() {
   globalThis.__SQL = await initSqlJs();
-  // בתוך claude.ai: המאגר של ה-artifact. באתר העצמאי: Firebase. אחרת: הדגמה מקומית.
+  // בתוך claude.ai: המאגר של ה-artifact. באתר העצמאי: Supabase. אחרת: שמירה מקומית.
   const sharedDb = await connectSharedDb();
   if (sharedDb) return startShared(sharedDb, { confirmLinks: false });
-  if (FIREBASE_CONFIG) return startShared(connectFirestore(FIREBASE_CONFIG), { confirmLinks: true });
-  // באתר העצמאי (בלי Firebase): גרסה אמיתית שנשמרת במכשיר הזה – בלי סימוני הדגמה, עם שליחה בוואטסאפ
+  if (SUPABASE_CONFIG && typeof __SITE__ !== 'undefined' && __SITE__) return startShared(connectSupabase(SUPABASE_CONFIG), { confirmLinks: true });
+  // באתר העצמאי (בלי Supabase): גרסה אמיתית שנשמרת במכשיר הזה – בלי סימוני הדגמה, עם שליחה בוואטסאפ
   const site = typeof __SITE__ !== 'undefined' && __SITE__;
   if (site) { window.MAFLAG_DEMO = false; window.MAFLAG_SHARED = true; }
   const options = site ? { shared: true, confirmLinks: false } : {};

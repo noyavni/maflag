@@ -157,24 +157,22 @@ docker run -d -p 3000:3000 -v maflag-data:/data -e SECURE_COOKIES=1 -e PUBLIC_UR
 
 ולהציב לפניו reverse proxy עם תעודת HTTPS (למשל Caddy או nginx). הנתונים נשמרים ב-volume `maflag-data`, ולכן מומלץ לגבות אותו.
 
-### אתר עצמאי בחינם: GitHub Pages + Firebase (בלי שרת ובלי תשלום חודשי)
+### אתר עצמאי בחינם: GitHub Pages + Supabase (בלי שרת ובלי תשלום חודשי)
 
-המערכת רצה כולה בדפדפן (כמו גרסת ההדגמה), והנתונים המשותפים נשמרים ב-Firestore של Firebase
-(`demo/firestore-db.js`, באותו מנגנון סנכרון של `demo/shared.js`). אין צורך ב-claude.ai,
-וחיילים מאשרים בלחיצה על קישור האישור (`https://<האתר>/#/c/<token>`) בלי להתחבר.
+המערכת רצה כולה בדפדפן, והנתונים המשותפים נשמרים ב-Supabase (`demo/supabase-db.js`,
+באותו מנגנון סנכרון של `demo/shared.js`: נעילה קצרה בצד השרת, תמונת מצב דחוסה ועדכונים בזמן אמת).
+אין צורך ב-claude.ai, וחיילים מאשרים בלחיצה על קישור האישור (`https://<האתר>/#/c/<token>`) בלי להתחבר.
 
 הקמה חד-פעמית:
-1. **Firebase** (console.firebase.google.com, חשבון Google, תוכנית Spark החינמית):
-   יוצרים פרויקט ← Build ← Firestore Database ← Create database (אזור באירופה) ←
-   בלשונית Rules מדביקים את התוכן של `firestore.rules` ← Publish.
-   אחר כך Project settings ← Your apps ← Web (`</>`) ← רושמים אפליקציה ומעתיקים את `firebaseConfig`.
-2. מכניסים את `firebaseConfig` ל-`demo/firebase-config.js` (אלה פרטים ציבוריים, לא סיסמה) ודוחפים לריפו.
+1. **Supabase** (supabase.com, תוכנית Free): New project (אזור באירופה, למשל Frankfurt) ←
+   SQL Editor ← מדביקים את כל `supabase/setup.sql` ← Run.
+2. Project Settings ← API: מעתיקים את **Project URL** ואת המפתח הציבורי (**anon public** / **publishable**)
+   ל-`demo/supabase-config.js` ודוחפים לריפו. (לעולם לא את מפתח ה-service_role / secret.)
 3. **GitHub Pages** (חינם לריפו ציבורי): בריפו ב-GitHub ← Settings ← Pages ← Source: **GitHub Actions**.
    מכאן הבנייה וההעלאה אוטומטיות (`.github/workflows/pages.yml`), והכתובת: `https://<user>.github.io/maflag/`.
-   (חלופה: Cloudflare Pages עם Build command `npm run build:site` ו-output `site-dist`.)
 
-כל דחיפה לענף מעדכנת את האתר. מגבלות התוכנית החינמית של Firestore (עשרות אלפי פעולות ביום) רחוקות
-מהשימוש של יחידה. בדיקה מקומית עם האמולטור של Firebase: `emulator: ['127.0.0.1', 8085]` בתוך הקונפיגורציה.
+הערות: פרויקט חינמי ב-Supabase מושהה אחרי שבוע בלי שום שימוש (מחזירים אותו בלחיצה בלוח הבקרה, והנתונים נשמרים).
+כל עוד `SUPABASE_CONFIG` ריק, האתר שומר את הנתונים במכשיר בלבד.
 
 ### העלאה ל-Railway (כתובת קבועה ב-HTTPS, בלי צורך ב-claude.ai)
 

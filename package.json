@@ -18,8 +18,8 @@
     "express": "^5.1.0"
   },
   "devDependencies": {
+    "@supabase/supabase-js": "^2.120.0",
     "esbuild": "^0.25.12",
-    "firebase": "^13.4.0",
     "sql.js": "1.12"
   }
 }
