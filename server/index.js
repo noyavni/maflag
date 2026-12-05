@@ -11,7 +11,8 @@ const db = openDb(DB_FILE);
 if (seedDatabase(db)) console.log('נוצר מסד נתונים חדש: 7 יחידות, 10 חיילים בכל אחת, ומלאי התחלתי.');
 
 const notifier = createNotifier();
-const app = createApp({ db, notifier, secureCookies: process.env.SECURE_COOKIES === '1', publicUrl: process.env.PUBLIC_URL || '' });
+const app = createApp({ db, notifier, secureCookies: process.env.SECURE_COOKIES === '1', publicUrl: process.env.PUBLIC_URL || '',
+  trustProxy: process.env.TRUST_PROXY === '1' });
 
 app.listen(PORT, HOST, () => {
   console.log(`מערכת המחסן פועלת: http://${HOST}:${PORT}`);

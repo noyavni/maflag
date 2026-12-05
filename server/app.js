@@ -9,11 +9,13 @@ import { confirmationHtml } from './confirm-page.js';
 
 const PUBLIC_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'public');
 
-export function createApp({ db, notifier, secureCookies = false, publicUrl = '' }) {
+export function createApp({ db, notifier, secureCookies = false, publicUrl = '', trustProxy = false }) {
   const store = createStore(db);
   const auth = createAuth(db, createAudit(db));
   const app = express();
   app.disable('x-powered-by');
+  // מאחורי שרת ביניים של שירות אירוח (Railway, Render וכו'): הכתובת והפרוטוקול האמיתיים מגיעים בכותרות X-Forwarded-*
+  if (trustProxy) app.set('trust proxy', 1);
   app.use(express.json({ limit: '1mb' }));
   app.use((req, res, next) => {
     res.set({ 'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'DENY', 'Referrer-Policy': 'no-referrer' });
@@ -21,7 +23,7 @@ export function createApp({ db, notifier, secureCookies = false, publicUrl = '' 
   });
 
   const setSession = (res, token, maxAge) => res.cookie(SESSION_COOKIE, token, {
-    httpOnly: true, sameSite: 'strict', secure: secureCookies, maxAge, path: '/',
+    httpOnly: true, sameSite: 'strict', secure: secureCookies || (trustProxy && res.req.secure), maxAge, path: '/',
   });
 
   const id = (req) => {

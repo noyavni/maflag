@@ -157,6 +157,19 @@ docker run -d -p 3000:3000 -v maflag-data:/data -e SECURE_COOKIES=1 -e PUBLIC_UR
 
 ולהציב לפניו reverse proxy עם תעודת HTTPS (למשל Caddy או nginx). הנתונים נשמרים ב-volume `maflag-data`, ולכן מומלץ לגבות אותו.
 
+### העלאה ל-Railway (כתובת קבועה ב-HTTPS, בלי צורך ב-claude.ai)
+
+בריפו יש `Dockerfile` ו-`railway.json`, כך ש-Railway בונה ומריץ את המערכת לבד:
+1. נכנסים ל-railway.com עם חשבון GitHub.
+2. New Project ← Deploy from GitHub repo ← בוחרים את `maflag` (ואם צריך, מאשרים ל-Railway גישה לריפו).
+3. בהגדרות השירות (Settings ← Source) בוחרים את הענף שממנו להעלות.
+4. מוסיפים Volume לשירות עם נתיב `/data` – שם נשמר מסד הנתונים, והוא נשאר גם אחרי עדכון גרסה.
+5. Settings ← Networking ← Generate Domain: מתקבלת כתובת כמו `https://maflag-production.up.railway.app`.
+6. (מומלץ) במשתני הסביבה (Variables) מגדירים `PUBLIC_URL` לכתובת הזו.
+
+כל דחיפה לענף מעלה גרסה חדשה אוטומטית. השרת מוגדר (`TRUST_PROXY=1`) לעבוד מאחורי ה-HTTPS של Railway:
+עוגיות ההתחברות מאובטחות וקישורי האישור לחיילים יוצאים ב-https, כך שהחיילים מאשרים בלחיצה על הקישור.
+
 ### גרסה משותפת בקישור של claude.ai (בלי שרת)
 
 כשהמערכת נפתחת כ-artifact ב-claude.ai, היא שומרת את הנתונים במאגר המשותף של ה-artifact,
