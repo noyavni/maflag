@@ -387,3 +387,10 @@ tr.guardian-row td:nth-child(2) { white-space: nowrap; font-weight: 600; color: 
 .pending-panel { border-color: #e8c547; background: #fffdf3; }
 #nav-users[data-badge]:not([data-badge=""])::after { content: attr(data-badge); display: inline-block; min-width: 18px; height: 18px; line-height: 18px;
   margin-inline-start: 6px; padding: 0 5px; border-radius: 9px; background: #c0392b; color: #fff; font-size: .75rem; text-align: center; }
+
+/* שם המשתמש המחובר */
+.greet { font-size: 1.05rem; color: var(--olive, #4b5d3a); margin-bottom: 2px; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.greet b { font-weight: 700; }
+.role-chip { font-size: .75rem; padding: 2px 8px; border-radius: 10px; background: #e6ebdd; color: #4b5d3a; font-weight: 600; }
+.role-chip.admin { background: #fff3c4; color: #7a5c00; }
+.who-icon { font-size: .95em; }

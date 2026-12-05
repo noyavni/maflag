@@ -1,6 +1,6 @@
 // ממשק ימ"ח מסייעת – אפליקציית עמוד יחיד ללא תלויות.
 import { platoonArt } from './art.js';
-import { GREETING, senderSignature } from './sender.js';
+import { GREETING, senderSignature, senderFirstName } from './sender.js';
 import { readXlsxRows, rosterFromRows } from './roster.js';
 import { israelNow, israelLocalToDate, gregorianWithDay, hebrewDate, holidayOn, nextHoliday, weekdayOf, splitDuration, todayInIsrael } from './calendar.js';
 
@@ -569,12 +569,20 @@ function showBroadcastResult(r) {
   }));
 }
 
+/** ברכה לפי השעה בישראל */
+function dayGreeting() {
+  const h = Number(new Date().toLocaleString('en-GB', { timeZone: 'Asia/Jerusalem', hour: '2-digit', hour12: false }));
+  return h >= 5 && h < 12 ? 'בוקר טוב' : h < 17 ? 'צהריים טובים' : h < 21 ? 'ערב טוב' : 'לילה טוב';
+}
+
 async function renderHome() {
   const [summary, platoons, schedule] = await Promise.all([api('/summary'), api('/platoons'), api('/schedule')]);
   view.innerHTML = html`
     <div class="home-hero">
       <img class="home-logo" src="logo.png" alt="סמל ימ&quot;ח מסייעת">
       <div>
+        <div class="greet">${dayGreeting()}, <b>${senderFirstName(currentUser?.display_name)}</b> 👋
+          <span class="role-chip ${currentUser?.role === 'admin' ? 'admin' : ''}">${currentUser?.role === 'admin' ? 'מנהל מרכזי' : 'משתמש'}</span></div>
         <h1>ימ"ח מסייעת</h1>
         <p class="sub">${summary.soldiers} חיילים ב-${platoons.length} מחלקות. בחר מחלקה כדי לנהל את החיילים ואת הציוד שבחתימתם.</p>
       </div>
@@ -1956,7 +1964,7 @@ function onLogin(user) {
   if (user.role !== 'admin' && location.hash.startsWith('#/users')) history.replaceState(null, '', '#/');
   document.getElementById('user-box').innerHTML = html`
     <details class="user-menu">
-      <summary title="${user.role === 'admin' ? 'מנהל מרכזי' : 'משתמש'}">${user.display_name} ▾</summary>
+      <summary title="${user.role === 'admin' ? 'מנהל מרכזי' : 'משתמש'}"><span class="who-icon" aria-hidden="true">👤</span> ${user.display_name} ▾</summary>
       <div class="user-menu-list">
         <div class="sub" style="margin:0 0 6px">${user.role === 'admin' ? 'מנהל מרכזי' : 'משתמש'}</div>
         <button id="change-pass">שינוי סיסמה</button>
