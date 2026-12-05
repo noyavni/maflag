@@ -465,7 +465,7 @@ function showBroadcastResult(r) {
         <div class="bc-row">
           <span><b>${m.soldier_name}</b> <span class="sub">· ${m.platoon_name} · <span class="mono">${fmtPhone(m.phone)}</span></span></span>
           ${manual && !window.MAFLAG_DEMO
-            ? waLink(m.whatsapp_url, 'שליחה בוואטסאפ', 'btn small')
+            ? waButtons(m.whatsapp_url, m.body, true)
             : html`<span class="badge ${m.status}">${STATUS_LABEL[m.status] ?? m.status}</span>`}
         </div>`)}
     </div>
@@ -999,7 +999,9 @@ function showMessageResult(title, message) {
     simulated: window.MAFLAG_DEMO
       ? (message.confirm_url ? 'בגרסת ההדגמה לא נשלחות הודעות אמיתיות. אפשר לפתוח את ההודעה כאילו הייתם החייל ולאשר.'
         : 'בגרסת ההדגמה לא נשלחות הודעות אמיתיות. זו ההודעה שהחייל יקבל.')
-      : window.MAFLAG_SHARED ? `${isPhone() && window.parent === window
+      : window.MAFLAG_SHARED ? `${isIos() && window.parent === window
+        ? `לחצו "שליחה בוואטסאפ (בחירה)", בחרו בסמל וואטסאפ הירוק (לא העסקי) ואז את ${message.soldier_name ?? 'החייל'} (${fmtPhone(message.phone)}).`
+        : isPhone() && window.parent === window
         ? 'וואטסאפ נפתח עם ההודעה לחייל – לחצו "שלח". אם לא נפתח, לחצו על "שליחה בוואטסאפ".'
         : 'לחצו על "שליחה בוואטסאפ" כדי לשלוח לחייל את ההודעה בשם עזרא, רס"פ מסייעת.'}${/מאשר$/m.test(message.body)
         ? ' כשהחייל ישיב "מאשר", סמנו זאת בעמוד החייל (כפתור ליד "אישור החייל").' : ''}`
@@ -1017,7 +1019,7 @@ function showMessageResult(title, message) {
     <div class="actions" style="margin-top:14px">
       ${window.MAFLAG_DEMO && message.confirm_url
         ? html`<a class="btn" href="#/c/${message.confirm_url.split('/c/')[1]}" data-close>פתיחת ההודעה בטלפון של החייל (הדגמה)</a>`
-        : message.status !== 'sent' && !window.MAFLAG_DEMO ? waLink(message.whatsapp_url, 'שליחה בוואטסאפ') : ''}
+        : message.status !== 'sent' && !window.MAFLAG_DEMO ? waButtons(message.whatsapp_url, message.body) : ''}
       <button class="secondary" data-close>סגירה</button>
     </div>`);
   // בטלפון: וואטסאפ של המנהל נפתח מיד, עם החייל וההודעה מוכנים – נשאר רק ללחוץ "שלח"
@@ -1048,10 +1050,38 @@ const waLink = (url, label, cls = 'btn') => {
     ? html`<a class="${cls}" target="_blank" rel="noopener" href="${url}" data-wa>${label}</a>`
     : html`<a class="${cls}" href="${href}" data-wa>${label}</a>`;
 };
+/**
+ * כפתורי השליחה. באייפון: "שיתוף" (תפריט השיתוף של האייפון, שבו וואטסאפ הרגיל והעסקי הם שני סמלים נפרדים),
+ * פתיחה ישירה של הצ'אט (האייפון בוחר את האפליקציה) והעתקת ההודעה.
+ */
+function waButtons(url, body, small = false) {
+  const cls = small ? 'btn small' : 'btn';
+  if (!isIos() || window.parent !== window) return waLink(url, 'שליחה בוואטסאפ', cls);
+  return html`<button type="button" class="${cls}" data-wa data-share="${body}">שליחה בוואטסאפ (בחירה)</button>
+    ${waLink(url, 'פתיחת הצ׳אט ישירות', `${cls} secondary`)}
+    ${small ? '' : html`<button type="button" class="btn secondary" data-copy="${body}">העתקת ההודעה</button>`}`;
+}
+// לחיצות על "שיתוף" ו"העתקה" בכל מקום במערכת
+document.addEventListener('click', async (e) => {
+  const share = e.target.closest('[data-share]');
+  if (share) {
+    try { await navigator.share({ text: share.dataset.share }); } catch (err) {
+      if (err?.name !== 'AbortError') toast('השיתוף לא זמין במכשיר הזה. השתמשו ב"העתקת ההודעה".', true);
+    }
+    return;
+  }
+  const copy = e.target.closest('[data-copy]');
+  if (copy) {
+    try { await navigator.clipboard.writeText(copy.dataset.copy); toast('ההודעה הועתקה – הדביקו אותה בצ׳אט עם החייל'); }
+    catch { toast('לא הצלחנו להעתיק', true); }
+  }
+});
+
 /** פותח את וואטסאפ הפרטי בטלפון מיד אחרי הפעולה. במחשב או בתוך מסגרת – לא נפתח לבד. */
 function openWhatsAppApp(url) {
   const href = personalWhatsAppUrl(url);
-  if (!isPhone() || href === url) return;
+  // באייפון אי אפשר לבחור בין וואטסאפ לוואטסאפ עסקי – לא פותחים לבד, המשתמש בוחר בכפתורים
+  if (!isPhone() || isIos() || href === url) return;
   setTimeout(() => { location.href = href; }, 400);
 }
 
