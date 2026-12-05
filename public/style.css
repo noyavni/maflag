@@ -305,3 +305,8 @@ body { padding-bottom: env(safe-area-inset-bottom); }
   .user-menu-list { inset-inline-end: auto; inset-inline-start: 0; }
   .toast { inset-inline: 12px; transform: none; text-align: center; bottom: calc(16px + env(safe-area-inset-bottom)); max-width: none; }
 }
+.reply-confirm { margin-inline-start: 8px; margin-top: 4px; }
+@media (max-width: 600px) { .row > * { flex: 0 0 auto; } }
+/* תוכן ארוך (קישורים, הודעות, טבלאות) לא מרחיב את העמוד בטלפון */
+.row > *, .grid > *, .panel { min-width: 0; }
+.msg-preview { overflow-wrap: anywhere; }

@@ -4,6 +4,7 @@ import { seedDatabase } from '../server/seed.js';
 import { createStore, createAudit, buildEquipmentMessage } from '../server/store.js';
 import { createAuth } from '../server/auth.js';
 import { ValidationError } from '../server/validate.js';
+import { whatsappLink } from '../server/notify.js';
 
 const TOKEN_KEY = 'maflag-demo-session';
 const DB_KEY = 'maflag-demo-db-v8'; // גרסה חדשה של נתוני הדוגמה: יום גיוס ויום שחרור
@@ -13,13 +14,14 @@ const getItem = (k) => (storage ? storage.getItem(k) : memory[k] ?? null);
 const setItem = (k, v) => { try { storage ? storage.setItem(k, v) : (memory[k] = v); } catch { memory[k] = v; } };
 const removeItem = (k) => { try { storage?.removeItem(k); } catch { /* ignore */ } delete memory[k]; };
 
-export function createDemoApi({ confirmBase }) {
+export function createDemoApi({ confirmBase, shared = false, persistLocal = true }) {
   const db = openDb(':memory:');
   seedDatabase(db);
   const store = createStore(db);
   const auth = createAuth(db, createAudit(db));
 
   function persist() {
+    if (!persistLocal) return;
     try {
       const bytes = globalThis.__DEMO_DB.export();
       let bin = '';
@@ -30,13 +32,14 @@ export function createDemoApi({ confirmBase }) {
 
   function notify(actor, soldierId, type, result) {
     const soldier = store.getSoldier(soldierId);
-    const confirmUrl = type !== 'return' && soldier.pending_token ? `${confirmBase}/c/${soldier.pending_token}` : null;
-    const body = buildEquipmentMessage(soldier, { type, lines: result.lines }, soldier.equipment, confirmUrl);
+    // בגרסה המשותפת אין קישור אישור: החייל משיב "מאשר" בוואטסאפ והמשתמש מסמן זאת במערכת
+    const confirmUrl = !shared && type !== 'return' && soldier.pending_token ? `${confirmBase}/c/${soldier.pending_token}` : null;
+    const body = buildEquipmentMessage(soldier, { type, lines: result.lines }, soldier.equipment, confirmUrl, { replyConfirm: shared });
     const message = store.logMessage(actor, {
       soldier_id: soldierId, transaction_id: result.transaction_id, phone: soldier.phone, body,
       channel: 'simulated', status: 'simulated',
     });
-    return { ...message, confirm_url: confirmUrl, whatsapp_url: '#' };
+    return { ...message, confirm_url: confirmUrl, whatsapp_url: shared ? whatsappLink(soldier.phone, body) : '#' };
   }
 
   const routes = [];
@@ -67,7 +70,7 @@ export function createDemoApi({ confirmBase }) {
     const messages = store.logBroadcast(ctx.user, { text, scope, results, channel: 'simulated' });
     return [201, { scope, channel: 'simulated', count: results.length, sent: 0, failed: 0,
       messages: messages.map((m, k) => ({ ...m, soldier_name: `${results[k].soldier.first_name} ${results[k].soldier.last_name}`,
-        platoon_name: results[k].soldier.platoon_name, whatsapp_url: '#' })) }];
+        platoon_name: results[k].soldier.platoon_name, whatsapp_url: shared ? whatsappLink(m.phone, m.body) : '#' })) }];
   }, { admin: true });
   add('GET', '/alerts/status', (ctx) => store.alertStatus(ctx.user.id));
   add('GET', '/alerts', (ctx) => store.listAlerts(ctx.user.id));
@@ -90,6 +93,7 @@ export function createDemoApi({ confirmBase }) {
     const result = store.returnItems(ctx.user, id, b.lines, b.note);
     return [201, { ...result, message: notify(ctx.user, id, 'return', result), soldier: store.getSoldier(id) }];
   });
+  add('POST', '/soldiers/:id/confirm', (ctx, b, id) => store.confirmByReply(ctx.user, id));
   add('POST', '/soldiers/:id/notify', (ctx, b, id) => [201, { message: notify(ctx.user, id, 'status', { transaction_id: null, lines: [] }) }]);
 
   add('GET', '/items', () => store.listItems());

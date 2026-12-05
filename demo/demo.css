@@ -31,3 +31,7 @@
   .phone-side { max-width: none; padding: 10px 14px; background: #2c3a26; font-size: .9rem; }
   .phone-side button { margin-top: 4px; }
 }
+.sync-pill { position: fixed; inset-inline-start: 12px; bottom: calc(12px + env(safe-area-inset-bottom)); z-index: 50;
+  background: #1f2a1f; color: #fff; padding: 6px 12px; border-radius: 999px; font-size: .85rem; opacity: .9; }
+.sync-pill[hidden] { display: none; }
+.sync-pill[data-state="error"] { background: #a33a2c; }

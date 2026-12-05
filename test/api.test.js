@@ -413,7 +413,7 @@ test('broadcast: admin sends a personal message to all (or selected units) soldi
   const soldiers = (await admin('/platoons')).data.reduce((n, p) => n + p.soldier_count, 0);
   assert.equal(all.data.count, soldiers);
   assert.equal(sent.length, soldiers);
-  assert.match(sent[0].body, /^שלום \S+, יום הגיוס: יום ראשון, 03\.01\.2027 בשעה 08:00 \(.+ב?טבת תשפ״ז\)\. מחלקה: חפ"ק$/);
+  assert.match(sent[0].body, /^שלום \S+, יום הגיוס: יום ראשון, 03\.01\.2027 בשעה 08:00 \(.+ב?טבת תשפ״ז\)\. מחלקה: חפ"ק\n\nשמוליק 🤖\nימ"ח מסייעת$/);
 
   sent.length = 0;
   const snipers = (await admin('/platoons')).data.find((p) => p.name === 'צלפים');
@@ -424,7 +424,7 @@ test('broadcast: admin sends a personal message to all (or selected units) soldi
   const log = (await admin('/audit?category=message')).data.filter((a) => a.action === 'broadcast');
   assert.equal(log.length, 2);
   assert.match(log[0].details, /הודעה כללית לצלפים/);
-  assert.ok((await admin('/messages?limit=500')).data.some((m) => m.body === 'תדריך צלפים מחר'));
+  assert.ok((await admin('/messages?limit=500')).data.some((m) => m.body.startsWith('תדריך צלפים מחר')));
 });
 
 test('admin edits any item (name, category, assignment); conflicts blocked; full history', async () => {
@@ -464,4 +464,22 @@ test('admin edits any item (name, category, assignment); conflicts blocked; full
   assert.ok(history.some((h) => h.action === 'sign' && /חתם על/.test(h.details) && h.user_name));
   assert.ok(history.some((h) => h.action === 'return'));
   assert.ok(history.every((h, k) => k === 0 || history[k - 1].created_at >= h.created_at));
+});
+
+test('messages come from שמוליק; a WhatsApp reply "מאשר" can be marked by a user and is journaled', async () => {
+  const items = (await operator('/items')).data;
+  const helmet = items.find((i) => !i.serialized && !i.platoon_id && i.available > 0);
+  const r = await operator('/soldiers/12/sign', { method: 'POST', body: { lines: [{ item_id: helmet.id, quantity: 1 }] } });
+  assert.equal(r.status, 201);
+  assert.match(r.data.message.body, /^היי \S+, כאן שמוליק מימ"ח מסייעת/);
+  assert.match(r.data.message.body, /שמוליק 🤖\nימ"ח מסייעת$/);
+  assert.equal(r.data.soldier.confirm_status, 'pending');
+
+  const c = await operator('/soldiers/12/confirm', { method: 'POST' });
+  assert.equal(c.status, 200);
+  assert.equal(c.data.confirm_status, 'confirmed');
+  const again = await operator('/soldiers/12/confirm', { method: 'POST' });
+  assert.equal(again.status, 400);
+  const log = (await admin('/audit?category=confirm')).data;
+  assert.ok(log.some((a) => a.soldier_id === 12 && a.user_name && /אישר בוואטסאפ/.test(a.details)));
 });

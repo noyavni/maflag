@@ -212,6 +212,19 @@ export function createStore(db) {
       });
     },
 
+    /** החייל אישר בתשובה בוואטסאפ ("מאשר"), והמשתמש מסמן זאת במערכת. */
+    confirmByReply(actor, soldierId) {
+      const soldier = store.getSoldier(soldierId);
+      if (soldier.confirm_status !== 'pending') throw new ValidationError('אין ציוד שממתין לאישור של החייל');
+      return tx(db, () => {
+        q(`UPDATE transactions SET confirmed_at = strftime('%Y-%m-%d %H:%M:%f', 'now')
+           WHERE soldier_id = ? AND type = 'sign' AND confirmed_at IS NULL`).run(soldierId);
+        audit(actor, 'confirm', { soldier_id: soldierId,
+          details: `החייל אישר בוואטסאפ את קבלת הציוד (סומן במערכת): ${soldier.equipment.map(lineText).join(', ')}` });
+        return store.getSoldier(soldierId);
+      });
+    },
+
     searchSoldiers(term) {
       const like = `%${String(term).trim()}%`;
       return q(`
@@ -686,7 +699,7 @@ export function createStore(db) {
         .replaceAll('{מחלקה}', s.platoon_name).replaceAll('{תפקיד}', s.role || '')
         .replaceAll('{יום גיוס}', when(sch.enlist_date, sch.enlist_time)).replaceAll('{יום שחרור}', when(sch.release_date, sch.release_time));
       const platoons = ids ? q('SELECT name FROM platoons WHERE id IN (' + ids.map(() => '?').join(',') + ')').all(...ids).map((p) => p.name) : null;
-      return { text, scope: platoons ? platoons.join(', ') : 'כל החיילים', recipients: soldiers.map((s) => ({ soldier: s, body: fill(s) })) };
+      return { text, scope: platoons ? platoons.join(', ') : 'כל החיילים', recipients: soldiers.map((s) => ({ soldier: s, body: `${fill(s)}\n\n${AGENT_SIGNATURE}` })) };
     },
 
     /** רישום הודעה כללית שנשלחה: הודעה לכל חייל ביומן ההודעות, ופעולה אחת ביומן הפעולות. */
@@ -726,10 +739,16 @@ function normalizeSerials(value) {
   return out;
 }
 
-/** בונה את נוסח ההודעה הנשלחת לחייל לאחר חתימה / זיכוי. */
-export function buildEquipmentMessage(soldier, action, equipment, confirmUrl) {
+/** "הסוכן" של ימ"ח מסייעת: כל ההודעות לחיילים נשלחות בשמו. */
+export const AGENT_NAME = 'שמוליק';
+export const AGENT_SIGNATURE = `שמוליק 🤖\nימ"ח מסייעת`;
+const agentHello = (firstName) => `היי ${firstName}, כאן ${AGENT_NAME} מימ"ח מסייעת 👋`;
+
+/** בונה את נוסח ההודעה הנשלחת לחייל לאחר חתימה / זיכוי.
+ *  replyConfirm: כשאין קישור אישור, החייל מאשר בתשובה "מאשר" בוואטסאפ. */
+export function buildEquipmentMessage(soldier, action, equipment, confirmUrl, { replyConfirm = false } = {}) {
   const fmt = (r) => `• ${r.item_name}${r.serial ? ` (צ' ${r.serial})` : ''}${r.quantity > 1 ? ` × ${r.quantity}` : ''}`;
-  const head = `שלום ${soldier.first_name} ${soldier.last_name} (מ.א. ${soldier.personal_number}),`;
+  const head = `${agentHello(soldier.first_name)}\n(${soldier.first_name} ${soldier.last_name}, מ.א. ${soldier.personal_number})`;
   const actionText = {
     sign: `חתמת כעת בימ"ח מסייעת על:\n${action.lines.map(fmt).join('\n')}\n`,
     return: `זוכית כעת בימ"ח מסייעת על הציוד הבא, והוא הוחזר למחסן:\n${action.lines.map(fmt).join('\n')}\n`,
@@ -737,7 +756,8 @@ export function buildEquipmentMessage(soldier, action, equipment, confirmUrl) {
   const all = equipment.length
     ? `כלל הציוד החתום עליך כעת:\n${equipment.map(fmt).join('\n')}`
     : 'אין ציוד החתום עליך כעת.';
-  const confirm = confirmUrl ? `\n\nלאישור קבלת הציוד יש ללחוץ על הקישור:\n${confirmUrl}`
-    : action.type === 'return' ? '\n\nהודעה זו לידיעתך בלבד, אין צורך באישור.' : '';
-  return `${head}\n${actionText}\n${all}${confirm}\n\nבמקרה של אי-התאמה יש לפנות לימ"ח מסייעת.`;
+  const confirm = action.type === 'return' ? '\n\nהודעה זו לידיעתך בלבד, אין צורך באישור.'
+    : confirmUrl ? `\n\nלאישור קבלת הציוד יש ללחוץ על הקישור:\n${confirmUrl}`
+      : replyConfirm && equipment.length ? '\n\nלאישור קבלת הציוד יש להשיב להודעה זו במילה: מאשר' : '';
+  return `${head}\n\n${actionText}\n${all}${confirm}\n\nבמקרה של אי-התאמה יש לפנות לימ"ח מסייעת.\n\n${AGENT_SIGNATURE}`;
 }

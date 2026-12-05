@@ -180,6 +180,7 @@ export function createApp({ db, notifier, secureCookies = false, publicUrl = '' 
     const message = await notifySoldier(req, soldierId, 'status', { transaction_id: null, lines: [] });
     res.status(201).json({ message });
   });
+  api.post('/soldiers/:id/confirm', (req, res) => res.json(store.confirmByReply(req.user, id(req))));
   api.get('/messages', (req, res) => res.json(store.listMessages(Math.min(Number(req.query.limit) || 100, 500))));
 
   api.use((req, res) => res.status(404).json({ error: 'נתיב לא קיים' }));

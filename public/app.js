@@ -162,6 +162,14 @@ let currentUser = null;
 const STATUS_LABEL = { sent: 'נשלחה', simulated: 'הדמיה', failed: 'נכשלה' };
 
 /** כוכב צהוב = החייל אישר את הציוד; שעון חול = ממתין לאישור החייל. */
+function confirmBox(s) {
+  const mark = confirmMark(s, true);
+  if (!mark) return 'אין ציוד בחתימה';
+  return s.confirm_status === 'pending'
+    ? html`${mark}<button type="button" class="small secondary reply-confirm" data-reply-confirm>החייל השיב "מאשר" בוואטסאפ ★</button>`
+    : mark;
+}
+
 function confirmMark(s, withText = false) {
   if (s.confirm_status === 'confirmed') {
     const t = `החייל אישר את הציוד ב-${fmtDate(s.confirmed_at)}`;
@@ -201,8 +209,9 @@ const routes = [
   [/^#\/c\//, async () => {}, ''], // קישור אישור של חייל (בהדגמה מוצג מעל המערכת)
 ];
 
-async function router() {
+async function router(opts) {
   if (!currentUser) return;
+  const keepScroll = opts?.keepScroll === true, y = window.scrollY;
   const hash = location.hash || '#/';
   for (const [re, fn, nav] of routes) {
     const m = hash.match(re);
@@ -216,12 +225,14 @@ async function router() {
     } catch (err) {
       view.innerHTML = html`<div class="panel">${err.message}</div>`;
     }
-    window.scrollTo(0, 0);
+    window.scrollTo(0, keepScroll ? y : 0);
     return;
   }
   view.innerHTML = '<div class="panel">העמוד לא נמצא</div>';
 }
 window.addEventListener('hashchange', router);
+// בגרסה המשותפת: משתמש אחר שינה נתונים – מציגים מחדש את אותו עמוד, באותו מקום גלילה
+window.addEventListener('maflag:refresh', () => { router({ keepScroll: true }); refreshAlerts(); });
 
 document.getElementById('search').addEventListener('submit', (e) => {
   e.preventDefault();
@@ -405,7 +416,8 @@ function broadcastDialog(sch, platoons) {
     const unit = platoons.find((p) => String(p.id) === chosen[0]?.value)?.name ?? '';
     document.getElementById('bc-preview').textContent = form.text.value
       .replaceAll('{שם מלא}', 'ישראל ישראלי').replaceAll('{שם}', 'ישראל').replaceAll('{מחלקה}', unit).replaceAll('{תפקיד}', 'לוחם')
-      .replaceAll('{יום גיוס}', when(sch.enlist_date, sch.enlist_time)).replaceAll('{יום שחרור}', when(sch.release_date, sch.release_time));
+      .replaceAll('{יום גיוס}', when(sch.enlist_date, sch.enlist_time)).replaceAll('{יום שחרור}', when(sch.release_date, sch.release_time))
+      + '\n\nשמוליק 🤖\nימ"ח מסייעת';
   };
   all.addEventListener('change', () => { boxes.forEach((b) => (b.checked = all.checked)); update(); });
   form.addEventListener('input', (e) => { if (e.target !== all) update(); });
@@ -444,7 +456,8 @@ function showBroadcastResult(r) {
     <p>${window.MAFLAG_DEMO
       ? `בגרסת ההדגמה לא נשלחות הודעות אמיתיות. ${r.count} ההודעות נשמרו ב"הודעות לחיילים" ונרשמו ביומן הפעולות.`
       : manual
-        ? `${r.count} הודעות אישיות מוכנות. שליחה אוטומטית לא הוגדרה, לכן אפשר לשלוח כל הודעה בוואטסאפ בלחיצה (לצורך שליחה אוטומטית יש להגדיר Twilio, ראו README).`
+        ? (window.MAFLAG_SHARED ? `${r.count} הודעות אישיות של שמוליק מוכנות. שלחו כל הודעה בוואטסאפ בלחיצה.`
+          : `${r.count} הודעות אישיות מוכנות. שליחה אוטומטית לא הוגדרה, לכן אפשר לשלוח כל הודעה בוואטסאפ בלחיצה (לצורך שליחה אוטומטית יש להגדיר Twilio, ראו README).`)
         : `נשלחו ${r.sent} מתוך ${r.count} הודעות בוואטסאפ${r.failed ? `, ${r.failed} נכשלו` : ''}.`}
       נמענים: ${r.scope}.</p>
     <div class="bc-results">
@@ -486,7 +499,7 @@ async function renderHome() {
           ${p.pending_confirmations ? html`<div class="meta">⏳ ${p.pending_confirmations} ממתינים לאישור</div>` : ''}
         </a>`)}
     </div>
-    ${summary.message_channel === 'simulated' && !window.MAFLAG_DEMO ? html`
+    ${summary.message_channel === 'simulated' && !window.MAFLAG_DEMO && !window.MAFLAG_SHARED ? html`
       <p class="sub" style="margin-top:24px">הודעות לחיילים פועלות במצב הדמיה: כל הודעה נשמרת ביומן ההודעות, ואפשר לשלוח אותה בוואטסאפ בלחיצה. לשליחת SMS אוטומטית יש להגדיר חשבון Twilio (ראו README).</p>` : ''}`;
   bindRowLinks();
   bindServicePanel(schedule, platoons);
@@ -654,7 +667,7 @@ async function renderSoldier(soldierId) {
           <dt>תעודת זהות</dt><dd class="mono">${s.id_number}</dd>
           <dt>טלפון</dt><dd class="mono">${fmtPhone(s.phone)}</dd>
           <dt>פריטים בחתימה</dt><dd>${s.equipment.reduce((n, e) => n + e.quantity, 0)}</dd>
-          <dt>אישור החייל</dt><dd id="confirm-box">${confirmMark(s, true) || 'אין ציוד בחתימה'}</dd>
+          <dt>אישור החייל</dt><dd id="confirm-box">${confirmBox(s)}</dd>
         </dl>
       </div>
       <div class="panel">
@@ -726,12 +739,26 @@ async function renderSoldier(soldierId) {
       </div>
     </div>`;
 
+  // החייל השיב "מאשר" בוואטסאפ: המשתמש מסמן את האישור (נרשם ביומן בשמו)
+  view.querySelector('#confirm-box').addEventListener('click', async (e) => {
+    if (!e.target.closest('[data-reply-confirm]')) return;
+    const ok = await askConfirm(`לסמן ש${fullName(s)} השיב/ה "מאשר" בוואטסאפ על הציוד שבחתימתו/ה?`, 'כן, החייל אישר');
+    if (!ok) return;
+    try {
+      const fresh = await api(`/soldiers/${soldierId}/confirm`, { method: 'POST' });
+      Object.assign(s, fresh);
+      document.getElementById('name-mark').innerHTML = confirmMark(fresh);
+      document.getElementById('confirm-box').innerHTML = confirmBox(fresh);
+      toast(`האישור של ${fullName(fresh)} נרשם ★`);
+    } catch (err) { toast(err.message, true); }
+  });
+
   startPoll(async () => {
     const fresh = await api('/soldiers/' + soldierId);
     if (fresh.confirm_status === s.confirm_status && fresh.confirmed_at === s.confirmed_at) return;
     Object.assign(s, fresh);
     document.getElementById('name-mark').innerHTML = confirmMark(fresh);
-    document.getElementById('confirm-box').innerHTML = confirmMark(fresh, true) || 'אין ציוד בחתימה';
+    document.getElementById('confirm-box').innerHTML = confirmBox(fresh);
     if (fresh.confirm_status === 'confirmed') toast(`${fullName(fresh)} אישר/ה את קבלת הציוד ★`);
   });
 
@@ -971,6 +998,9 @@ function showMessageResult(title, message) {
     simulated: window.MAFLAG_DEMO
       ? (message.confirm_url ? 'בגרסת ההדגמה לא נשלחות הודעות אמיתיות. אפשר לפתוח את ההודעה כאילו הייתם החייל ולאשר.'
         : 'בגרסת ההדגמה לא נשלחות הודעות אמיתיות. זו ההודעה שהחייל יקבל.')
+      : window.MAFLAG_SHARED ? (/מאשר$/m.test(message.body)
+        ? 'לחצו על "שליחה בוואטסאפ" כדי לשלוח לחייל את ההודעה של שמוליק. כשהחייל ישיב "מאשר", סמנו זאת בעמוד החייל (כפתור ליד "אישור החייל").'
+        : 'לחצו על "שליחה בוואטסאפ" כדי לשלוח לחייל את ההודעה של שמוליק.')
       : message.confirm_url ? 'לחצו על "שליחה בוואטסאפ" כדי לשלוח לחייל את ההודעה עם קישור האישור.'
         : 'לחצו על "שליחה בוואטסאפ" כדי לשלוח לחייל את ההודעה.',
     failed: `השליחה האוטומטית נכשלה (${message.error ?? ''}). אפשר לשלוח בוואטסאפ.`,

@@ -3,11 +3,14 @@ import './shims/buffer.js';
 import initSqlJs from 'sql.js/dist/sql-asm-memory-growth.js';
 import { createDemoApi, loadSavedDb, resetDemo } from './api.js';
 import { confirmationHtml } from '../server/confirm-page.js';
+import { connectSharedDb, createSync } from './shared.js';
 
 window.MAFLAG_DEMO = true;
 
 (async function start() {
   globalThis.__SQL = await initSqlJs();
+  const sharedDb = await connectSharedDb();
+  if (sharedDb) return startShared(sharedDb);
   let api;
   try {
     globalThis.__DEMO_DB_BYTES = loadSavedDb();
@@ -90,4 +93,97 @@ function setupPhone(api) {
   }
   window.addEventListener('hashchange', render);
   render();
+}
+
+// ---------- מצב משותף: כל המשתמשים עובדים על אותם נתונים ----------
+async function startShared(db) {
+  window.MAFLAG_DEMO = false;
+  window.MAFLAG_SHARED = true;
+  const pill = setupSyncPill();
+  const sync = createSync(db, { onStatus: pill });
+  let api;
+  const make = (bytes) => {
+    try { globalThis.__DEMO_DB?.db.close(); } catch { /* ignore */ }
+    globalThis.__DEMO_DB_BYTES = bytes;
+    api = createDemoApi({ confirmBase: '', shared: true, persistLocal: false });
+  };
+  const exportBytes = () => globalThis.__DEMO_DB.db.export();
+  const view = document.getElementById('view');
+
+  try {
+    const latest = await sync.loadLatest();
+    if (latest) make(latest.bytes);
+    else {
+      const existing = await sync.initialize(() => { make(null); return exportBytes(); });
+      if (existing) make(existing);
+    }
+  } catch (err) {
+    console.error(err);
+    const denied = err?.code === 'invalid_argument';
+    view.innerHTML = `<div class="panel"><h2>לא ניתן לטעון את הנתונים</h2><p>${denied
+      ? 'אין לך הרשאה לשמור נתונים במערכת. בקשו מבעלי הקישור הרשאת עריכה (Contributor).'
+      : 'בדקו את החיבור לאינטרנט ונסו לרענן את הדף.'}</p></div>`;
+    return;
+  }
+
+  const realFetch = window.fetch.bind(window);
+  window.fetch = async (url, opts = {}) => {
+    const u = String(url);
+    if (!u.startsWith('/api')) return realFetch(url, opts);
+    const method = (opts.method || 'GET').toUpperCase();
+    const body = opts.body ? JSON.parse(opts.body) : undefined;
+    let status, data;
+    if (method === 'GET') {
+      [status, data] = api.handle(method, u.slice(4), body);
+    } else {
+      try {
+        [status, data] = await sync.mutate(make, async () => {
+          const out = api.handle(method, u.slice(4), body);
+          return { result: out, bytes: out[0] < 400 ? exportBytes() : null };
+        });
+      } catch (err) {
+        console.error(err);
+        status = 503;
+        data = { error: err?.code === 'invalid_argument'
+          ? 'אין לך הרשאה לשמור שינויים. בקשו מבעלי הקישור הרשאת עריכה (Contributor).'
+          : err?.code === 'quota_exceeded' ? 'מקום האחסון של המערכת התמלא.' : (err?.message || 'השמירה נכשלה, נסו שוב') };
+        // הפעולה לא נשמרה במאגר: חוזרים לגרסה המשותפת האחרונה
+        try { const l = await sync.loadLatest(); if (l) make(l.bytes); } catch { /* ignore */ }
+      }
+    }
+    return new Response(status === 204 ? null : JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json' } });
+  };
+
+  // שינוי של משתמש אחר: מרעננים את המסך (אלא אם המשתמש באמצע מילוי טופס)
+  let stale = false;
+  const busyUser = () => document.getElementById('modal')?.open
+    || (document.activeElement && /^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement.tagName) && document.activeElement.value);
+  const refresh = () => {
+    if (!stale) return;
+    if (busyUser()) return;
+    stale = false;
+    window.dispatchEvent(new Event('maflag:refresh'));
+  };
+  setInterval(refresh, 2000);
+  sync.watch(async (bytes) => { make(bytes); stale = true; refresh(); });
+
+  const s = document.createElement('script');
+  s.type = 'module';
+  s.src = 'app.js';
+  document.body.appendChild(s);
+}
+
+function setupSyncPill() {
+  const el = document.createElement('div');
+  el.className = 'sync-pill';
+  el.setAttribute('role', 'status');
+  document.body.appendChild(el);
+  let t;
+  return (state) => {
+    clearTimeout(t);
+    el.dataset.state = state;
+    el.textContent = { saving: 'שומר…', saved: 'נשמר ✓', error: 'השמירה נכשלה' }[state] ?? '';
+    el.hidden = false;
+    if (state === 'saved') t = setTimeout(() => { el.hidden = true; }, 1800);
+  };
 }

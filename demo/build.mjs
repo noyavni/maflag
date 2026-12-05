@@ -36,8 +36,7 @@ fs.writeFileSync(path.join(out, 'style.css'),
 let html = fs.readFileSync(path.join(root, 'public/index.html'), 'utf8');
 html = html
   .replace(/\s*<link rel="manifest"[^>]*>/, '')
-  .replace('<title>ימ"ח מסייעת</title>', '<title>ימ"ח מסייעת – הדגמה</title>')
-  .replace('<main id="view"></main>', '<main id="view"><div class="panel">טוען את ההדגמה…</div></main>')
+  .replace('<main id="view"></main>', '<main id="view"><div class="panel">טוען את הנתונים…</div></main>')
   .replace('<script src="app.js" type="module"></script>', '<script src="demo.js"></script>');
 fs.writeFileSync(path.join(out, 'index.html'), html);
 for (const f of fs.readdirSync(out)) console.log(f, fs.statSync(path.join(out, f)).size);
