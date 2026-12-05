@@ -583,7 +583,7 @@ async function renderHome() {
       <div>
         <div class="greet">${dayGreeting()}, <b>${senderFirstName(currentUser?.display_name)}</b> 👋
           <span class="role-chip ${currentUser?.role === 'admin' ? 'admin' : ''}">${currentUser?.role === 'admin' ? 'מנהל מרכזי' : 'משתמש'}</span></div>
-        <h1>ימ"ח מסייעת</h1>
+        <h1 class="home-title">ימ"ח מסייעת <span class="home-motto"><span class="motto-dash">- </span>עד הניצחון - עם הביצים</span></h1>
         <p class="sub">${summary.soldiers} חיילים ב-${platoons.length} מחלקות. בחר מחלקה כדי לנהל את החיילים ואת הציוד שבחתימתם.</p>
       </div>
     </div>

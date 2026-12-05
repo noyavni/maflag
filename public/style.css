@@ -394,3 +394,7 @@ tr.guardian-row td:nth-child(2) { white-space: nowrap; font-weight: 600; color: 
 .role-chip { font-size: .75rem; padding: 2px 8px; border-radius: 10px; background: #e6ebdd; color: #4b5d3a; font-weight: 600; }
 .role-chip.admin { background: #fff3c4; color: #7a5c00; }
 .who-icon { font-size: .95em; }
+
+/* כותרת ליד הלוגו בעמוד הראשי */
+.home-motto { font-size: .62em; font-weight: 700; color: #8a6d0f; white-space: nowrap; }
+@media (max-width: 600px) { .home-motto { display: block; font-size: .7em; margin-top: 2px; } .motto-dash { display: none; } }
