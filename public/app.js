@@ -646,7 +646,7 @@ async function signDedicated(p, item) {
       <label>חייל
         <select name="soldier_id" required>
           <option value="">בחרו חייל מ${p.name}</option>
-          ${p.soldiers.map((x) => html`<option value="${x.id}">${fullName(x)}${x.role ? ` – ${x.role}` : ''}</option>`)}
+          ${p.soldiers.filter((x) => !isGuardian(x)).map((x) => html`<option value="${x.id}">${fullName(x)}${x.role ? ` – ${x.role}` : ''}</option>`)}
         </select></label>
       ${item.serialized
         ? html`<label>מספר סידורי<select name="serial" required>${serials.map((x) => html`<option value="${x}">${x}</option>`)}</select></label>`
@@ -671,11 +671,54 @@ async function signDedicated(p, item) {
   });
 }
 
+/** דו"ח ציוד של המחלקה כקובץ PDF: ציוד מחלקתי וציוד בחתימת כל חייל, עם סמל הפלוגה. */
+async function exportPlatoonReport(p, btn) {
+  const label = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = 'מכין דו"ח...';
+  try {
+    const [{ platoonReportPdf }, report] = await Promise.all([import('./report-pdf.js'), api(`/platoons/${p.id}/report`)]);
+    const nowUtc = new Date().toISOString().slice(0, 19).replace('T', ' ');
+    const blob = await platoonReportPdf(report, {
+      user: currentUser?.display_name, logoUrl: 'logo.png', fmtDate, nowText: fmtDate(nowUtc).slice(0, -3), unitTitle: 'ימ"ח מסייעת · פלוגה מסייעת',
+    });
+    const day = fmtDate(nowUtc).replace(/[, ].*$/, '');
+    const fileName = `דוח ציוד ${p.name.replace(/["'״׳]/g, '')} ${day}.pdf`;
+    // בהורדה – שם באנגלית: יש דפדפנים שמוחקים שם קובץ בעברית (והקובץ יורד בלי סיומת .pdf)
+    const downloadName = `maflag-report-${p.id}-${nowUtc.slice(0, 10)}.pdf`;
+    const file = new File([blob], fileName, { type: 'application/pdf' });
+    const url = URL.createObjectURL(blob);
+    const canShare = isPhone() && navigator.canShare?.({ files: [file] });
+    openModal(html`
+      <h2>הדו"ח מוכן 📄</h2>
+      <p>${fileName} · ${Math.max(1, Math.round(blob.size / 1024))} KB</p>
+      <div class="actions" style="margin-top:12px">
+        ${canShare ? html`<button id="report-share">שיתוף / שמירה</button>` : ''}
+        <a class="btn ${canShare ? 'secondary' : ''}" href="${url}" download="${downloadName}" id="report-download">הורדת הקובץ</a>
+        <a class="btn secondary" href="${url}" target="_blank" rel="noopener">פתיחה</a>
+        <button class="secondary" data-close>סגירה</button>
+      </div>`);
+    document.getElementById('report-share')?.addEventListener('click', async () => {
+      try { await navigator.share({ files: [file], title: fileName }); } catch (err) { if (err?.name !== 'AbortError') toast('השיתוף לא זמין – השתמשו בהורדה', true); }
+    });
+    modal.addEventListener('close', () => setTimeout(() => URL.revokeObjectURL(url), 60000), { once: true });
+  } catch (err) {
+    console.error(err);
+    toast(err.message || 'לא ניתן להפיק את הדו"ח', true);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = label;
+  }
+}
+
 async function renderPlatoon(platoonId) {
   const p = await api('/platoons/' + platoonId);
   view.innerHTML = html`
     <div class="crumbs"><a href="#/">מחלקות</a> / ${p.name}</div>
-    <h1 class="unit-head">${raw(platoonArt(p.name, 'unit-art small'))}${p.name}</h1>
+    <div class="actions" style="justify-content:space-between">
+      <h1 class="unit-head">${raw(platoonArt(p.name, 'unit-art small'))}${p.name}</h1>
+      <button class="secondary" id="platoon-report">📄 דו"ח ציוד (PDF)</button>
+    </div>
     <p class="sub">${p.soldiers.filter((s) => !isGuardian(s)).length} חיילים במצבה${p.soldiers.some(isGuardian)
       ? html` · ${raw(WINGS_SVG)} ${p.soldiers.filter(isGuardian).length === 1 ? 'מלאך שומר' : `${p.soldiers.filter(isGuardian).length} מלאכים שומרים`} (לא נספרים)` : ''}. לחץ על חייל כדי להחתים אותו על ציוד או לזכות אותו.</p>
     <div class="panel">
@@ -725,6 +768,7 @@ async function renderPlatoon(platoonId) {
         <div class="actions"><button type="submit">הוסף חייל</button></div>
       </form>
     </div>`;
+  document.getElementById('platoon-report').addEventListener('click', (e) => exportPlatoonReport(p, e.currentTarget));
   bindRowLinks();
   startPoll(async () => {
     const fresh = await api('/platoons/' + platoonId);
@@ -759,7 +803,7 @@ async function renderSoldier(soldierId) {
       <h1>${isGuardian(s) ? raw(WINGS_SVG.replace('class="wings"', 'class="wings big"')) : ''}${fullName(s)} <span id="name-mark">${confirmMark(s)}</span></h1>
       <div class="actions">
         <button class="secondary" id="edit-soldier">עריכת פרטים</button>
-        <button class="secondary danger-outline" id="delete-soldier" ${s.equipment.length ? raw('disabled title="יש לזכות את כל הציוד לפני מחיקה"') : ''}>מחיקה</button>
+        <button class="secondary danger-outline" id="delete-soldier" ${isGuardian(s) ? raw('hidden') : ''} ${s.equipment.length ? raw('disabled title="יש לזכות את כל הציוד לפני מחיקה"') : ''}>מחיקה</button>
       </div>
     </div>
     <div class="grid two" style="margin-top:12px">
@@ -776,7 +820,7 @@ async function renderSoldier(soldierId) {
           <dt>אישור החייל</dt><dd id="confirm-box">${confirmBox(s)}</dd>
         </dl>
       </div>
-      <div class="panel">
+      <div class="panel" ${isGuardian(s) ? raw('hidden') : ''}>
         <h2>החתמה על ציוד</h2>
         <form id="add-line" class="stack">
           <div class="row">

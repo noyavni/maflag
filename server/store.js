@@ -156,6 +156,15 @@ export function createStore(db) {
       return { ...platoon, soldiers, equipment };
     },
 
+    /** נתוני דו"ח הציוד של מחלקה: הציוד המחלקתי, וכל חייל עם הציוד שבחתימתו. */
+    platoonReport(id) {
+      const p = store.getPlatoon(id);
+      return {
+        id: p.id, name: p.name, equipment: p.equipment,
+        soldiers: p.soldiers.map((s) => ({ ...s, equipment: store.soldierEquipment(s.id) })),
+      };
+    },
+
     // ---------- חיילים ----------
     getSoldier(id) {
       const soldier = requireSoldier(id);
@@ -545,6 +554,7 @@ export function createStore(db) {
      */
     sign(actor, soldierId, lines, note) {
       const soldier = requireSoldier(soldierId);
+      if (soldier.role === GUARDIAN_ROLE) throw new ValidationError('לא ניתן להחתים ציוד על מלאך שומר');
       if (!Array.isArray(lines) || lines.length === 0) throw new ValidationError('לא נבחר ציוד לחתימה');
 
       return tx(db, () => {

@@ -1,0 +1,284 @@
+// דו"ח ציוד של מחלקה כקובץ PDF, נבנה כולו בדפדפן בלי ספריות חיצוניות.
+// כל עמוד מצויר על canvas (שתומך בעברית ובכיוון ימין-לשמאל), ונשמר בקובץ PDF כתמונה.
+
+const W = 1240, H = 1754;            // A4 ב-150dpi
+const M = 70;                        // שוליים
+const RIGHT = W - M, LEFT = M, CONTENT_W = W - 2 * M;
+const TOP = 210, BOTTOM = H - 90;    // אזור התוכן (מתחת לכותרת העמוד, מעל מספר העמוד)
+const FONT = 'Rubik, "Segoe UI", Arial, sans-serif';
+const C = {
+  ink: '#1f2a1f', muted: '#5d6b5d', line: '#d9ddd2', olive: '#4b5d3a', oliveLight: '#eef1e8',
+  gold: '#c9a227', goldLight: '#fff6cc', head: '#f4f5f0', warn: '#8a5a00',
+};
+const GUARDIAN_ROLE = 'מלאך שומר';
+// כנפי מלאך עם הילה (כמו בממשק)
+const WINGS = 'data:image/svg+xml,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 40" width="128" height="80">
+  <ellipse cx="32" cy="7" rx="9" ry="3" fill="none" stroke="#c9a227" stroke-width="2"/>
+  <g fill="#fff8e1" stroke="#c9a227" stroke-width="1.6" stroke-linejoin="round">
+    <path d="M30 16 C22 8 10 8 2 14 C8 15 11 17 12 19 C6 19 4 22 3 25 C9 24 12 25 13 27 C9 28 8 31 8 34 C16 31 26 27 30 20 Z"/>
+    <path d="M34 16 C42 8 54 8 62 14 C56 15 53 17 52 19 C58 19 60 22 61 25 C55 24 52 25 51 27 C55 28 56 31 56 34 C48 31 38 27 34 20 Z"/>
+  </g></svg>`);
+
+function loadImage(src) {
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => resolve(img);
+    img.onerror = () => resolve(null);
+    img.src = src;
+  });
+}
+
+/** PDF מינימלי: עמוד לכל תמונת JPEG. */
+function buildPdf(jpegs) {
+  const enc = new TextEncoder();
+  const parts = [];
+  const offsets = [];
+  let length = 0;
+  const push = (chunk) => { const b = typeof chunk === 'string' ? enc.encode(chunk) : chunk; parts.push(b); length += b.length; };
+  const obj = (n, body) => { offsets[n] = length; push(`${n} 0 obj\n`); body(); push('\nendobj\n'); };
+  const pw = 595.28, ph = 841.89;
+  push('%PDF-1.4\n%\xE2\xE3\xCF\xD3\n');
+  const pageIds = jpegs.map((_, k) => 3 + k * 3);
+  obj(1, () => push('<< /Type /Catalog /Pages 2 0 R >>'));
+  obj(2, () => push(`<< /Type /Pages /Kids [${pageIds.map((id) => `${id} 0 R`).join(' ')}] /Count ${jpegs.length} >>`));
+  jpegs.forEach((jpg, k) => {
+    const page = 3 + k * 3, content = page + 1, image = page + 2;
+    obj(page, () => push(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${pw} ${ph}] /Resources << /XObject << /Im0 ${image} 0 R >> >> /Contents ${content} 0 R >>`));
+    const stream = `q ${pw} 0 0 ${ph} 0 0 cm /Im0 Do Q`;
+    obj(content, () => push(`<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`));
+    obj(image, () => {
+      push(`<< /Type /XObject /Subtype /Image /Width ${jpg.width} /Height ${jpg.height} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${jpg.bytes.length} >>\nstream\n`);
+      push(jpg.bytes);
+      push('\nendstream');
+    });
+  });
+  const count = 3 + jpegs.length * 3;
+  const xref = length;
+  push(`xref\n0 ${count}\n0000000000 65535 f \n`);
+  for (let n = 1; n < count; n++) push(`${String(offsets[n]).padStart(10, '0')} 00000 n \n`);
+  push(`trailer\n<< /Size ${count} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF`);
+  return new Blob(parts, { type: 'application/pdf' });
+}
+
+const toJpeg = (canvas) => new Promise((resolve) => canvas.toBlob(async (blob) => {
+  resolve({ bytes: new Uint8Array(await blob.arrayBuffer()), width: canvas.width, height: canvas.height });
+}, 'image/jpeg', 0.9));
+
+/**
+ * בונה את הדו"ח. report: מ-/platoons/:id/report.
+ * opts: { user, logoUrl, fmtDate(utc), nowText, unitTitle }
+ */
+export async function platoonReportPdf(report, opts) {
+  try { await Promise.all([document.fonts.load(`24px ${FONT}`), document.fonts.load(`bold 24px ${FONT}`)]); } catch { /* גופן ברירת מחדל */ }
+  const [logo, wings] = await Promise.all([loadImage(opts.logoUrl), loadImage(WINGS)]);
+  const pages = [];
+  let ctx, y;
+
+  const font = (size, weight = 'normal') => { ctx.font = `${weight} ${size}px ${FONT}`; };
+  const text = (s, x, yy, { size = 22, weight = 'normal', color = C.ink, align = 'right', maxWidth } = {}) => {
+    font(size, weight);
+    ctx.fillStyle = color;
+    ctx.textAlign = align;
+    let str = String(s ?? '');
+    if (maxWidth && ctx.measureText(str).width > maxWidth) {
+      while (str.length > 1 && ctx.measureText(str + '…').width > maxWidth) str = str.slice(0, -1);
+      str += '…';
+    }
+    ctx.fillText(str, x, yy);
+  };
+  const rect = (x, yy, w, h, fill, stroke) => {
+    if (fill) { ctx.fillStyle = fill; ctx.fillRect(x, yy, w, h); }
+    if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = 1.5; ctx.strokeRect(x + 0.5, yy + 0.5, w - 1, h - 1); }
+  };
+  /** פסקה עם גלישת שורות; מחזירה את הגובה. */
+  const wrapLines = (s, maxWidth, size) => {
+    font(size);
+    const lines = [];
+    let line = '';
+    for (const word of String(s).split(' ')) {
+      const next = line ? `${line} ${word}` : word;
+      if (ctx.measureText(next).width > maxWidth && line) { lines.push(line); line = word; } else line = next;
+    }
+    if (line) lines.push(line);
+    return lines;
+  };
+
+  function newPage() {
+    const canvas = document.createElement('canvas');
+    canvas.width = W; canvas.height = H;
+    ctx = canvas.getContext('2d');
+    ctx.direction = 'rtl';
+    ctx.textBaseline = 'alphabetic';
+    rect(0, 0, W, H, '#fff');
+    // כותרת העמוד
+    const first = pages.length === 0;
+    const logoSize = first ? 130 : 84;
+    if (logo) ctx.drawImage(logo, RIGHT - logoSize, M - 20, logoSize, logoSize);
+    const tx = RIGHT - logoSize - 24;
+    text(opts.unitTitle, tx, M + (first ? 18 : 10), { size: first ? 24 : 20, color: C.muted });
+    text(`דו"ח ציוד – ${report.name}`, tx, M + (first ? 66 : 48), { size: first ? 44 : 30, weight: 'bold' });
+    if (first) text(`הופק ${opts.nowText}${opts.user ? ` ע"י ${opts.user}` : ''}`, tx, M + 104, { size: 20, color: C.muted });
+    ctx.fillStyle = C.gold;
+    ctx.fillRect(LEFT, first ? 205 : 170, CONTENT_W, 4);
+    pages.push(canvas);
+    y = first ? 250 : 210;
+  }
+  const ensure = (h) => { if (y + h > BOTTOM) { newPage(); return true; } return false; };
+
+  function sectionTitle(title, sub) {
+    ensure(110);
+    y += 10;
+    text(title, RIGHT, y + 30, { size: 30, weight: 'bold', color: C.olive });
+    if (sub) text(sub, RIGHT, y + 64, { size: 19, color: C.muted, maxWidth: CONTENT_W });
+    y += sub ? 84 : 52;
+  }
+
+  /** טבלה עם כותרת שחוזרת בכל עמוד. cols: [{ title, w, align, get }] (מימין לשמאל). */
+  function table(cols, rows, { rowH = 44, onNewPage } = {}) {
+    const totalW = cols.reduce((n, c) => n + c.w, 0);
+    const scale = CONTENT_W / totalW;
+    const xs = [];
+    let x = RIGHT;
+    for (const c of cols) { xs.push(x); x -= c.w * scale; }
+    const cell = (c, k, value, yy, opt) => {
+      const w = c.w * scale;
+      const pad = 12;
+      const ax = c.align === 'center' ? xs[k] - w / 2 : xs[k] - pad;
+      text(value, ax, yy, { align: c.align === 'center' ? 'center' : 'right', maxWidth: w - 2 * pad, ...opt });
+    };
+    const header = () => {
+      rect(LEFT, y, CONTENT_W, rowH, C.head, C.line);
+      cols.forEach((c, k) => cell(c, k, c.title, y + rowH - 14, { size: 19, weight: 'bold', color: C.muted }));
+      y += rowH;
+    };
+    header();
+    rows.forEach((r, i) => {
+      if (ensure(rowH)) { onNewPage?.(); header(); }
+      rect(LEFT, y, CONTENT_W, rowH, i % 2 ? '#fbfbf8' : '#fff');
+      ctx.fillStyle = C.line; ctx.fillRect(LEFT, y + rowH - 1, CONTENT_W, 1);
+      cols.forEach((c, k) => cell(c, k, c.get(r, i), y + rowH - 14, { size: 21, ...(c.style?.(r) ?? {}) }));
+      y += rowH;
+    });
+  }
+
+  // ---------- עמוד ראשון: סיכום ----------
+  newPage();
+  const counted = report.soldiers.filter((s) => s.role !== GUARDIAN_ROLE);
+  const guardians = report.soldiers.filter((s) => s.role === GUARDIAN_ROLE);
+  const withGear = report.soldiers.filter((s) => s.equipment.length);
+  const signedUnits = withGear.reduce((n, s) => n + s.equipment.reduce((m, e) => m + e.quantity, 0), 0);
+  const pending = withGear.filter((s) => s.confirm_status === 'pending').length;
+  const stats = [
+    ['חיילים במצבה', counted.length],
+    ['חיילים עם ציוד', withGear.length],
+    ['פריטים בחתימה', signedUnits],
+    ['סוגי ציוד מחלקתי', report.equipment.length],
+    ['ממתינים לאישור', pending],
+  ];
+  const boxW = (CONTENT_W - 4 * 16) / 5;
+  stats.forEach(([label, n], k) => {
+    const x = RIGHT - (k + 1) * boxW - k * 16;
+    rect(x, y, boxW, 110, C.oliveLight, C.line);
+    text(n, x + boxW / 2, y + 58, { size: 40, weight: 'bold', color: C.olive, align: 'center' });
+    text(label, x + boxW / 2, y + 94, { size: 19, color: C.muted, align: 'center' });
+  });
+  y += 140;
+
+  // ---------- ציוד מחלקתי ----------
+  sectionTitle(`ציוד מחלקתי – ${report.name}`, 'ציוד ששייך למחלקה בלבד: רק חיילי המחלקה יכולים לחתום עליו.');
+  if (report.equipment.length) {
+    table([
+      { title: 'פריט', w: 34, get: (i) => i.name },
+      { title: 'קטגוריה', w: 18, get: (i) => i.category },
+      { title: 'ניהול', w: 13, get: (i) => (i.serialized ? 'לפי מס\' צ\'' : 'כמותי') },
+      { title: 'סה"כ', w: 10, align: 'center', get: (i) => i.total },
+      { title: 'בחתימה', w: 11, align: 'center', get: (i) => i.assigned },
+      { title: 'זמין', w: 10, align: 'center', get: (i) => i.available,
+        style: (i) => (i.available <= 0 ? { color: '#b3261e', weight: 'bold' } : {}) },
+    ], report.equipment);
+    y += 20;
+  } else {
+    text('אין ציוד מחלקתי.', RIGHT, y + 26, { color: C.muted });
+    y += 50;
+  }
+
+  // ---------- ציוד בחתימת החיילים ----------
+  sectionTitle('ציוד בחתימת החיילים', `${withGear.length} חיילים עם ציוד בחתימה, לפי סדר החיילים במחלקה.`);
+  const statusOf = (s) => (s.confirm_status === 'confirmed' ? { t: `★ אישר ${opts.fmtDate(s.confirmed_at).replace(/[, ].*$/, '')}`, c: '#8a6d0f' }
+    : s.confirm_status === 'pending' ? { t: '⏳ ממתין לאישור החייל', c: C.warn } : { t: '', c: C.muted });
+  if (!withGear.length) {
+    text('אין ציוד בחתימת חיילי המחלקה.', RIGHT, y + 26, { color: C.muted });
+    y += 50;
+  }
+  withGear.forEach((s, n) => {
+    const barH = 56, rowH = 42;
+    const blockH = barH + 44 + s.equipment.length * rowH + 24;
+    // חייל שלם באותו עמוד, אם הוא נכנס בעמוד אחד
+    if (y + Math.min(blockH, barH + 44 + 3 * rowH) > BOTTOM || (blockH <= BOTTOM - TOP && y + blockH > BOTTOM)) newPage();
+    const bar = (cont) => {
+      rect(LEFT, y, CONTENT_W, barH, C.oliveLight);
+      ctx.fillStyle = C.olive; ctx.fillRect(RIGHT - 6, y, 6, barH);
+      const name = `${n + 1}. ${s.first_name} ${s.last_name}${cont ? ' (המשך)' : ''}`;
+      text(name, RIGHT - 20, y + 38, { size: 25, weight: 'bold' });
+      font(25, 'bold');
+      const nameW = ctx.measureText(name).width;
+      const details = [s.personal_number ? `מ.א. ${s.personal_number}` : null, s.role || null].filter(Boolean).join(' · ');
+      text(details, RIGHT - 40 - nameW, y + 37, { size: 20, color: C.muted, maxWidth: CONTENT_W - nameW - 360 });
+      const st = statusOf(s);
+      text(st.t, LEFT + 16, y + 37, { size: 19, color: st.c, align: 'left' });
+      y += barH;
+    };
+    bar(false);
+    const total = s.equipment.reduce((m, e) => m + e.quantity, 0);
+    table([
+      { title: '#', w: 5, align: 'center', get: (e, i) => i + 1 },
+      { title: 'פריט', w: 36, get: (e) => e.item_name },
+      { title: 'קטגוריה', w: 18, get: (e) => e.category },
+      { title: 'מס\' צ\'', w: 16, align: 'center', get: (e) => e.serial ?? '—' },
+      { title: 'כמות', w: 8, align: 'center', get: (e) => e.quantity },
+      { title: 'נחתם', w: 17, align: 'center', get: (e) => opts.fmtDate(e.signed_at).replace(/[, ].*$/, '') },
+    ], s.equipment, { rowH, onNewPage: () => bar(true) });
+    text(`סה"כ ${total} פריטים`, LEFT + 12, y + 28, { size: 19, color: C.muted, align: 'left' });
+    y += 50;
+  });
+
+  // ---------- חיילים בלי ציוד ומלאכים שומרים ----------
+  const noGear = counted.filter((s) => !s.equipment.length);
+  if (noGear.length) {
+    sectionTitle('חיילים ללא ציוד בחתימה', `${noGear.length} חיילים`);
+    for (const line of wrapLines(noGear.map((s) => `${s.first_name} ${s.last_name}`).join(' · '), CONTENT_W, 22)) {
+      ensure(36);
+      text(line, RIGHT, y + 26, { size: 22 });
+      y += 36;
+    }
+    y += 16;
+  }
+  if (guardians.length) {
+    ensure(120);
+    y += 10;
+    rect(LEFT, y, CONTENT_W, 90, C.goldLight, C.gold);
+    if (wings) ctx.drawImage(wings, RIGHT - 24 - 64, y + 12, 64, 40);
+    text(`מלאכים שומרים של ${report.name}`, RIGHT - 24 - 76, y + 38, { size: 24, weight: 'bold', color: '#8a6d0f' });
+    text(guardians.map((s) => `${s.first_name} ${s.last_name}`).join(' · '), RIGHT - 24, y + 72, { size: 22, maxWidth: CONTENT_W - 48 });
+    y += 120;
+  }
+
+  // ---------- חתימה ----------
+  ensure(140);
+  y += 40;
+  text('חתימת האחראי: ______________________', RIGHT, y + 30, { size: 22 });
+  text('תאריך: ______________', LEFT + 330, y + 30, { size: 22 });
+
+  // ---------- מספרי עמודים ----------
+  pages.forEach((canvas, k) => {
+    ctx = canvas.getContext('2d');
+    ctx.direction = 'rtl';
+    ctx.fillStyle = C.line; ctx.fillRect(LEFT, H - 70, CONTENT_W, 1);
+    text(`עמוד ${k + 1} מתוך ${pages.length}`, LEFT, H - 40, { size: 18, color: C.muted, align: 'left' });
+    text(`${opts.unitTitle} · דו"ח ציוד ${report.name}`, RIGHT, H - 40, { size: 18, color: C.muted });
+  });
+
+  const jpegs = [];
+  for (const canvas of pages) jpegs.push(await toJpeg(canvas));
+  return buildPdf(jpegs);
+}

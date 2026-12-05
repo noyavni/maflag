@@ -596,3 +596,15 @@ test('"מלאך שומר": listed in the platoon, not counted, no broadcast mess
   const b = await admin('/broadcast', { method: 'POST', body: { text: 'בדיקה' } });
   assert.ok(b.data.messages.every((m) => m.soldier_id !== s.id));
 });
+
+test('guardian angels cannot be signed on equipment', async () => {
+  const platoons = (await admin('/platoons')).data;
+  const unit = platoons.find((p) => p.name === 'חפ"ק');
+  const g = (await admin(`/platoons/${unit.id}`)).data.soldiers.find((x) => x.role === 'מלאך שומר');
+  const item = (await admin('/items')).data.find((i) => !i.serialized && !i.platoon_id && i.available > 0);
+  const r = await admin(`/soldiers/${g.id}/sign`, { method: 'POST', body: { lines: [{ item_id: item.id, quantity: 1 }] } });
+  assert.equal(r.status, 400);
+  const rep = await admin(`/platoons/${unit.id}/report`);
+  assert.equal(rep.status, 200);
+  assert.ok(rep.data.soldiers.every((s) => Array.isArray(s.equipment)));
+});

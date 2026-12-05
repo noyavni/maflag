@@ -83,6 +83,7 @@ export function createDemoApi({ confirmBase, shared = false, persistLocal = true
   add('GET', '/summary', () => ({ ...store.summary(), message_channel: 'simulated' }));
   add('GET', '/platoons', () => store.listPlatoons());
   add('GET', '/platoons/:id', (ctx, b, id) => store.getPlatoon(id));
+  add('GET', '/platoons/:id/report', (ctx, b, id) => store.platoonReport(id));
   add('GET', '/soldiers', (ctx, b, _, qs) => store.searchSoldiers(qs.get('q') ?? ''));
   add('POST', '/soldiers', (ctx, b) => [201, store.createSoldier(ctx.user, b)]);
   add('POST', '/soldiers/import', (ctx, b) => store.importSoldiers(ctx.user, b), { admin: true });

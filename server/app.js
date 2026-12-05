@@ -148,6 +148,7 @@ export function createApp({ db, notifier, secureCookies = false, publicUrl = '',
 
   api.get('/platoons', (req, res) => res.json(store.listPlatoons()));
   api.get('/platoons/:id', (req, res) => res.json(store.getPlatoon(id(req))));
+  api.get('/platoons/:id/report', (req, res) => res.json(store.platoonReport(id(req))));
 
   api.get('/soldiers', (req, res) => res.json(store.searchSoldiers(req.query.q ?? '')));
   api.post('/soldiers', (req, res) => res.status(201).json(store.createSoldier(req.user, req.body)));
