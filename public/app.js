@@ -752,7 +752,7 @@ async function renderPlatoon(platoonId) {
             <td class="num">${i.total}</td><td class="num">${i.assigned}</td>
             <td class="num">${stockCell(i)}</td>
             <td class="num row-actions"><button class="small" data-sign-item="${i.id}" ${i.available && p.soldiers.length ? '' : raw('disabled title="אין מלאי זמין"')}>החתמה</button>
-              ${currentUser.role === 'admin' ? html`<button class="small secondary" data-edit-item="${i.id}">עריכה</button>` : ''}</td>
+              <button class="small secondary" data-edit-item="${i.id}">עריכה</button></td>
           </tr>`)}
         </tbody>
       </table>` : raw('<div class="empty">עדיין אין ציוד ייעודי ליחידה</div>')}
@@ -1398,7 +1398,7 @@ function deleteItemFlow(item, after) {
 // ---------- מלאי ----------
 async function renderInventory() {
   const [items, platoons] = await Promise.all([api('/items'), api('/platoons')]);
-  const isAdmin = currentUser.role === 'admin';
+  const isAdmin = true; // מלאי: לכל המשתמשים אותן הרשאות כמו למנהל
   const general = items.filter((i) => !i.platoon_id);
   const units = platoons.map((p) => ({ ...p, items: items.filter((i) => i.platoon_id === p.id) }));
   const unitTotal = units.reduce((n, u) => n + u.items.length, 0);
@@ -1506,9 +1506,9 @@ async function renderItem(itemId) {
     <div class="crumbs"><a href="#/inventory">מלאי</a> / ${item.platoon_name ? html`ציוד מחלקתי · <a href="#/platoon/${item.platoon_id}">${item.platoon_name}</a> / ` : 'מלאי כללי / '}${item.name}</div>
     <div class="actions" style="justify-content:space-between">
       <h1>${item.name}</h1>
-      ${currentUser.role === 'admin' ? html`<div class="actions">
+      <div class="actions">
         <button class="secondary" id="edit-item-btn">עריכת פריט ושיוך</button>
-        <button class="secondary danger-outline" id="delete-item">מחיקת פריט</button></div>` : ''}
+        <button class="secondary danger-outline" id="delete-item">מחיקת פריט</button></div>
     </div>
     <p class="sub">${item.category} · ${item.serialized ? 'מנוהל לפי מספר סידורי' : 'פריט כמותי'} · ${assignLabel(item)}</p>
     <div class="stats">
@@ -1596,7 +1596,7 @@ const ROLE_NAME = { admin: 'מנהל מרכזי', operator: 'משתמש' };
 const who = (j) => (j.user_name ? j.user_name : j.action === 'confirm' ? 'החייל (אישור בקישור)' : '—');
 
 async function renderLog() {
-  const isAdmin = currentUser.role === 'admin';
+  const isAdmin = true; // יומן: כולם רואים את הפעולות של כולם
   const f = Object.fromEntries(new URLSearchParams(location.hash.split('?')[1] || ''));
   const LIMIT = 1000;
   const qs = new URLSearchParams({ limit: LIMIT });

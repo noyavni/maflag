@@ -134,8 +134,9 @@ test('soldier with equipment cannot be deleted; invalid soldier rejected', async
 test('admin sees everyone in audit; deactivated user loses access immediately', async () => {
   const audit = (await admin('/audit')).data;
   assert.ok(audit.some((a) => a.user_name === 'רס"פ דוד' && a.action === 'sign'));
-  const own = (await operator('/audit')).data;
-  assert.ok(own.every((a) => a.user_name === 'רס"פ דוד'));
+  // כל המשתמשים רואים את הפעולות של כולם
+  const seenByOperator = (await operator('/audit')).data;
+  assert.ok(seenByOperator.some((a) => a.user_name === 'רס"פ דוד') && seenByOperator.some((a) => a.user_name !== 'רס"פ דוד'));
 
   const users = (await admin('/users')).data;
   const david = users.find((u) => u.username === 'david');
@@ -219,9 +220,8 @@ test('dedicated equipment belongs to one unit and only its soldiers can sign it'
   assert.equal(created.status, 201);
   assert.ok((await operator(`/platoons/${drones.id}`)).data.equipment.some((i) => i.name === 'מצלמה תרמית לרחפן'));
 
-  // רק המנהל משנה שיוך; פריט כללי פתוח לכולם
-  assert.equal((await operator(`/items/${battery.id}`, { method: 'PUT', body: { platoon_id: null } })).status, 403);
-  assert.equal((await admin(`/items/${battery.id}`, { method: 'PUT', body: { platoon_id: null } })).status, 200);
+  // גם משתמש רגיל משנה שיוך (במלאי לכולם אותן הרשאות); פריט כללי פתוח לכולם
+  assert.equal((await operator(`/items/${battery.id}`, { method: 'PUT', body: { platoon_id: null } })).status, 200);
   const nowGeneral = await operator(`/soldiers/${sniperSoldier.id}/sign`, { method: 'POST', body: { lines: [{ item_id: battery.id, quantity: 1 }] } });
   assert.equal(nowGeneral.status, 201);
   assert.ok((await admin('/audit')).data.some((a) => a.action === 'item_update'));
@@ -278,7 +278,6 @@ test('return sends an informational message without a confirmation link', async 
 test('admin can delete an item that nobody holds; it leaves stock but history stays', async () => {
   const items = (await admin('/items')).data;
   const stretcher = items.find((i) => i.name === 'אלונקה');
-  assert.equal((await operator(`/items/${stretcher.id}`, { method: 'DELETE' })).status, 403);
 
   // פריט בחתימה אינו ניתן למחיקה
   const canteen = items.find((i) => i.name === 'מימייה');
@@ -325,12 +324,13 @@ test('activity log: filters by user, action type, date and text; per-user summar
   assert.ok(summary.categories.some((c) => c.key === 'delete'));
   assert.ok(summary.soldiers.total >= 1);
 
-  // משתמש רגיל רואה רק את עצמו, גם בסיכום וגם אם מבקש משתמש אחר
+  // משתמש רגיל רואה את כולם, בסיכום ובסינון לפי משתמש
   await operator('/auth/login', { method: 'POST', body: { username: 'david', password: 'david-pass' } });
-  const own = (await operator('/audit/summary')).data;
-  assert.deepEqual(own.users.map((u) => u.id), [david.id]);
+  const all = (await operator('/audit/summary')).data;
+  assert.ok(all.users.length > 1 && all.users.some((u) => u.id === david.id));
   const adminId = users.find((u) => u.role === 'admin').id;
-  assert.ok((await operator(`/audit?user_id=${adminId}`)).data.every((a) => a.user_name === 'רס"פ דוד'));
+  const adminOnlyLog = (await operator(`/audit?user_id=${adminId}`)).data;
+  assert.ok(adminOnlyLog.length && adminOnlyLog.every((a) => a.user_name === 'מנהל המחסן'));
 
   await operator('/auth/logout', { method: 'POST' });
   assert.ok((await admin(`/audit?user_id=${david.id}&category=session`)).data.some((a) => a.action === 'logout'));
@@ -432,7 +432,6 @@ test('broadcast: any signed-in user sends a personal message to all (or selected
 test('admin edits any item (name, category, assignment); conflicts blocked; full history', async () => {
   const items = (await admin('/items')).data;
   const helmet = items.find((i) => i.name === 'קסדה');
-  assert.equal((await operator(`/items/${helmet.id}`, { method: 'PUT', body: { name: 'x' } })).status, 403);
 
   // שינוי שם וקטגוריה
   const renamed = await admin(`/items/${helmet.id}`, { method: 'PUT', body: { name: 'קסדת לוחם', category: 'מיגון אישי' } });
@@ -647,4 +646,14 @@ test('self registration: password is the personal number; login only after the c
   assert.equal((await other('/auth/login', { method: 'POST', body: { username: 'ron', password: '7000009' } })).status, 401);
   const log = (await admin('/audit?q=הרשמה')).data;
   assert.ok(log.some((a) => a.action === 'user_approve') && log.some((a) => a.action === 'user_reject'));
+});
+
+test('inventory: a regular user can edit and delete items like the admin', async () => {
+  const created = await operator('/items', { method: 'POST', body: { name: 'פריט בדיקה למשתמש', category: 'כללי', quantity: 2 } });
+  assert.equal(created.status, 201);
+  const renamed = await operator(`/items/${created.data.id}`, { method: 'PUT', body: { name: 'פריט בדיקה – שונה' } });
+  assert.equal(renamed.status, 200);
+  assert.equal(renamed.data.name, 'פריט בדיקה – שונה');
+  assert.equal((await operator(`/items/${created.data.id}`, { method: 'DELETE', body: { reason: 'בדיקה' } })).status, 204);
+  assert.ok((await admin('/audit?category=delete')).data.some((a) => a.action === 'item_delete' && /פריט בדיקה/.test(a.details) && a.user_role === 'operator'));
 });

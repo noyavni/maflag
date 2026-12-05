@@ -107,8 +107,8 @@ export function createApp({ db, notifier, secureCookies = false, publicUrl = '',
   api.post('/users/:id/approve', adminOnly, (req, res) => res.json(auth.approveUser(req.user, id(req))));
   api.delete('/users/:id', adminOnly, (req, res) => { auth.rejectUser(req.user, id(req)); res.status(204).end(); });
   api.get('/audit', (req, res) => {
-    // משתמש רגיל רואה רק את הפעולות שלו; המנהל רואה הכל ויכול לסנן לפי משתמש.
-    const userId = req.user.role === 'admin' ? (req.query.user_id === 'none' ? 'none' : Number(req.query.user_id) || undefined) : req.user.id;
+    // כל המשתמשים רואים את הפעולות של כולם, ויכולים לסנן לפי משתמש.
+    const userId = req.query.user_id === 'none' ? 'none' : Number(req.query.user_id) || undefined;
     res.json(store.listAudit({
       limit: Math.min(Number(req.query.limit) || 200, 1000), userId,
       category: req.query.category, from: req.query.from, to: req.query.to, text: req.query.q,
@@ -148,7 +148,7 @@ export function createApp({ db, notifier, secureCookies = false, publicUrl = '',
   api.get('/alerts/status', (req, res) => res.json(store.alertStatus(req.user.id)));
   api.get('/alerts', (req, res) => res.json(store.listAlerts(req.user.id)));
   api.post('/alerts/seen', (req, res) => { store.markAlertsSeen(req.user.id); res.status(204).end(); });
-  api.get('/audit/summary', (req, res) => res.json(store.auditSummary(req.user.role === 'admin' ? undefined : req.user.id)));
+  api.get('/audit/summary', (req, res) => res.json(store.auditSummary()));
 
   api.get('/summary', (req, res) => res.json({ ...store.summary(), message_channel: notifier.channel }));
 
@@ -181,8 +181,8 @@ export function createApp({ db, notifier, secureCookies = false, publicUrl = '',
   api.post('/items', (req, res) => res.status(201).json(store.createItem(req.user, req.body)));
   api.get('/items/:id', (req, res) => res.json(store.getItem(id(req))));
   api.get('/items/:id/available-serials', (req, res) => res.json(store.availableSerials(id(req))));
-  api.delete('/items/:id', adminOnly, (req, res) => { store.deleteItem(req.user, id(req), req.body?.reason); res.status(204).end(); });
-  api.put('/items/:id', adminOnly, (req, res) => res.json(store.updateItem(req.user, id(req), req.body ?? {})));
+  api.delete('/items/:id', (req, res) => { store.deleteItem(req.user, id(req), req.body?.reason); res.status(204).end(); });
+  api.put('/items/:id', (req, res) => res.json(store.updateItem(req.user, id(req), req.body ?? {})));
   api.post('/items/:id/stock', (req, res) => res.json(store.adjustStock(req.user, id(req), req.body)));
 
   api.get('/transactions', (req, res) => res.json(store.listTransactions(Math.min(Number(req.query.limit) || 100, 500))));
