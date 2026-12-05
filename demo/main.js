@@ -15,15 +15,19 @@ window.MAFLAG_DEMO = true;
   const sharedDb = await connectSharedDb();
   if (sharedDb) return startShared(sharedDb, { confirmLinks: false });
   if (FIREBASE_CONFIG) return startShared(connectFirestore(FIREBASE_CONFIG), { confirmLinks: true });
+  // באתר העצמאי (בלי Firebase): גרסה אמיתית שנשמרת במכשיר הזה – בלי סימוני הדגמה, עם שליחה בוואטסאפ
+  const site = typeof __SITE__ !== 'undefined' && __SITE__;
+  if (site) { window.MAFLAG_DEMO = false; window.MAFLAG_SHARED = true; }
+  const options = site ? { shared: true, confirmLinks: false } : {};
   let api;
   try {
     globalThis.__DEMO_DB_BYTES = loadSavedDb();
-    api = createDemoApi({ confirmBase: location.href.split('#')[0].replace(/\/$/, '') });
+    api = createDemoApi({ confirmBase: location.href.split('#')[0].replace(/\/$/, ''), ...options });
   } catch (err) {
     console.warn('שמירה קודמת של ההדגמה לא נטענה, מתחילים מחדש', err);
     resetDemo();
     globalThis.__DEMO_DB_BYTES = null;
-    api = createDemoApi({ confirmBase: location.href.split('#')[0].replace(/\/$/, '') });
+    api = createDemoApi({ confirmBase: location.href.split('#')[0].replace(/\/$/, ''), ...options });
   }
 
   // כל בקשה ל-/api נענית מקומית במקום לצאת לרשת.
@@ -35,8 +39,10 @@ window.MAFLAG_DEMO = true;
     return new Response(status === 204 ? null : JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json' } });
   };
 
-  setupBanner();
-  setupPhone(api);
+  if (!site) {
+    setupBanner();
+    setupPhone(api);
+  }
 
   const s = document.createElement('script');
   s.type = 'module';

@@ -33,6 +33,7 @@ await build({
     'node:path': path.join(root, 'demo/shims/empty.js'),
   },
   plugins: site ? [] : [noFirestore],
+  define: { __SITE__: String(site) },
   logLevel: 'warning',
 });
 
@@ -46,7 +47,7 @@ fs.writeFileSync(path.join(out, 'style.css'),
 let html = fs.readFileSync(path.join(root, 'public/index.html'), 'utf8');
 if (!site) html = html.replace(/\s*<link rel="manifest"[^>]*>/, '');
 html = html
-  .replace('<main id="view"></main>', '<main id="view"><div class="panel">טוען את הנתונים…</div></main>')
+  .replace('<main id="view"></main>', '<main id="view"><div class="panel">טוען…</div></main>')
   .replace('<script src="app.js" type="module"></script>', '<script src="demo.js"></script>');
 fs.writeFileSync(path.join(out, 'index.html'), html);
 for (const f of fs.readdirSync(out)) console.log(f, fs.statSync(path.join(out, f)).size);
