@@ -163,6 +163,8 @@ export async function platoonReportPdf(report, opts) {
 
   // ---------- עמוד ראשון: סיכום ----------
   newPage();
+  // ציוד מחלקתי: רק פריטים שחלק מהם בחתימה
+  const unitGear = report.equipment.filter((i) => i.assigned > 0);
   const counted = report.soldiers.filter((s) => s.role !== GUARDIAN_ROLE);
   const guardians = report.soldiers.filter((s) => s.role === GUARDIAN_ROLE);
   const withGear = report.soldiers.filter((s) => s.equipment.length);
@@ -172,7 +174,7 @@ export async function platoonReportPdf(report, opts) {
     ['חיילים במצבה', counted.length],
     ['חיילים עם ציוד', withGear.length],
     ['פריטים בחתימה', signedUnits],
-    ['סוגי ציוד מחלקתי', report.equipment.length],
+    ['ציוד מחלקתי בחתימה', unitGear.length],
     ['ממתינים לאישור', pending],
   ];
   const boxW = (CONTENT_W - 4 * 16) / 5;
@@ -185,8 +187,8 @@ export async function platoonReportPdf(report, opts) {
   y += 140;
 
   // ---------- ציוד מחלקתי ----------
-  sectionTitle(`ציוד מחלקתי – ${report.name}`, 'ציוד ששייך למחלקה בלבד: רק חיילי המחלקה יכולים לחתום עליו.');
-  if (report.equipment.length) {
+  sectionTitle(`ציוד מחלקתי – ${report.name}`, 'ציוד ששייך למחלקה ונחתם על חיילי המחלקה.');
+  if (unitGear.length) {
     table([
       { title: 'פריט', w: 34, get: (i) => i.name },
       { title: 'קטגוריה', w: 18, get: (i) => i.category },
@@ -195,10 +197,10 @@ export async function platoonReportPdf(report, opts) {
       { title: 'בחתימה', w: 11, align: 'center', get: (i) => i.assigned },
       { title: 'זמין', w: 10, align: 'center', get: (i) => i.available,
         style: (i) => (i.available <= 0 ? { color: '#b3261e', weight: 'bold' } : {}) },
-    ], report.equipment);
+    ], unitGear);
     y += 20;
   } else {
-    text('אין ציוד מחלקתי.', RIGHT, y + 26, { color: C.muted });
+    text('אין ציוד מחלקתי בחתימה.', RIGHT, y + 26, { color: C.muted });
     y += 50;
   }
 
