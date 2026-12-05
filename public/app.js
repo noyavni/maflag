@@ -355,7 +355,7 @@ function bindServicePanel(sch, platoons) {
 // ---------- ייבוא חיילים מאקסל ----------
 /** הקובץ נקרא בדפדפן בלבד; למערכת נשלחים רק מחלקה, שם, מספר אישי וטלפון (בלי ת.ז. ותפקיד). */
 function importDialog(platoons) {
-  const current = platoons.reduce((n, p) => n + p.soldier_count, 0);
+  const current = platoons.reduce((n, p) => n + p.soldier_count + (p.guardian_count ?? 0), 0);
   openModal(html`
     <h2>ייבוא חיילים מאקסל</h2>
     <p class="sub">קובץ xlsx עם עמודות "מחלקה", "מספר אישי", "שם פרטי", "שם משפחה" ואם יש – "טלפון".
@@ -587,6 +587,7 @@ async function renderHome() {
           ${raw(platoonArt(p.name))}
           <div class="unit-name">${p.name}</div>
           <div class="meta">${p.soldier_count} חיילים · ${p.items_signed} פריטים בחתימה</div>
+          ${p.guardian_count ? html`<div class="meta guardian">${raw(WINGS_SVG)} ${p.guardian_count === 1 ? 'מלאך שומר' : `${p.guardian_count} מלאכים שומרים`}</div>` : ''}
           ${p.dedicated_items ? html`<div class="meta">${p.dedicated_items} סוגי ציוד ייעודי</div>` : ''}
           ${p.pending_confirmations ? html`<div class="meta">⏳ ${p.pending_confirmations} ממתינים לאישור</div>` : ''}
         </a>`)}
@@ -621,9 +622,19 @@ function soldierFields(s = {}) {
     <datalist id="roles">${ROLE_SUGGESTIONS.map((r) => html`<option value="${r}">`)}</datalist>`;
 }
 
-const ROLE_SUGGESTIONS = ['מפקד מחלקה', 'סמל', 'מ"כ', 'לוחם', 'קשר', 'חובש', 'נהג', 'מקלען', 'נגביסט', 'צלף', 'מכוון צלף',
+// "מלאך שומר": מופיע ברשימת המחלקה, לא נספר במצבה ולא מקבל הודעות כלליות
+const GUARDIAN_ROLE = 'מלאך שומר';
+const isGuardian = (s) => s.role === GUARDIAN_ROLE;
+// כנפי מלאך עם הילה
+const WINGS_SVG = `<svg class="wings" viewBox="0 0 64 40" aria-hidden="true">
+  <ellipse cx="32" cy="7" rx="9" ry="3" fill="none" stroke="#c9a227" stroke-width="2"/>
+  <g fill="#fff8e1" stroke="#c9a227" stroke-width="1.6" stroke-linejoin="round">
+    <path d="M30 16 C22 8 10 8 2 14 C8 15 11 17 12 19 C6 19 4 22 3 25 C9 24 12 25 13 27 C9 28 8 31 8 34 C16 31 26 27 30 20 Z"/>
+    <path d="M34 16 C42 8 54 8 62 14 C56 15 53 17 52 19 C58 19 60 22 61 25 C55 24 52 25 51 27 C55 28 56 31 56 34 C48 31 38 27 34 20 Z"/>
+  </g></svg>`;
+const ROLE_SUGGESTIONS = [GUARDIAN_ROLE, 'מפקד מחלקה', 'סמל', 'מ"כ', 'לוחם', 'קשר', 'חובש', 'נהג', 'מקלען', 'נגביסט', 'צלף', 'מכוון צלף',
   'מפעיל רחפן', 'טכנאי רחפנים', 'תצפיתן', 'מפקד צוות', 'כוונן', 'טען', 'יורה גיל', 'עוזר יורה', 'מפקד רכב', 'אפסנאי', 'רס"פ', 'סמב"צ'];
-const roleText = (s) => s.role || '—';
+const roleText = (s) => (isGuardian(s) ? html`<span class="guardian">${raw(WINGS_SVG)} מלאך שומר</span>` : s.role || '—');
 
 /** החתמה ישירה של פריט ייעודי מעמוד היחידה על אחד מחיילי היחידה. */
 async function signDedicated(p, item) {
@@ -665,14 +676,15 @@ async function renderPlatoon(platoonId) {
   view.innerHTML = html`
     <div class="crumbs"><a href="#/">מחלקות</a> / ${p.name}</div>
     <h1 class="unit-head">${raw(platoonArt(p.name, 'unit-art small'))}${p.name}</h1>
-    <p class="sub">${p.soldiers.length} חיילים. לחץ על חייל כדי להחתים אותו על ציוד או לזכות אותו.</p>
+    <p class="sub">${p.soldiers.filter((s) => !isGuardian(s)).length} חיילים במצבה${p.soldiers.some(isGuardian)
+      ? html` · ${raw(WINGS_SVG)} ${p.soldiers.filter(isGuardian).length === 1 ? 'מלאך שומר' : `${p.soldiers.filter(isGuardian).length} מלאכים שומרים`} (לא נספרים)` : ''}. לחץ על חייל כדי להחתים אותו על ציוד או לזכות אותו.</p>
     <div class="panel">
       ${p.soldiers.length ? html`
       <table>
         <thead><tr><th style="width:34px" title="אישור החייל"></th><th>שם פרטי</th><th>שם משפחה</th><th>תפקיד</th><th>מספר אישי</th><th>תעודת זהות</th><th>טלפון</th><th class="num">פריטים בחתימה</th></tr></thead>
         <tbody>
         ${p.soldiers.map((s) => html`
-          <tr class="clickable" data-href="#/soldier/${s.id}">
+          <tr class="clickable${isGuardian(s) ? ' guardian-row' : ''}" data-href="#/soldier/${s.id}">
             <td class="num" data-confirm="${s.id}">${confirmMark(s)}</td>
             <td>${s.first_name}</td><td>${s.last_name}</td><td>${roleText(s)}</td>
             <td class="mono">${s.personal_number ?? '—'}</td><td class="mono">${s.id_number ?? '—'}</td>
@@ -744,7 +756,7 @@ async function renderSoldier(soldierId) {
   view.innerHTML = html`
     <div class="crumbs"><a href="#/">מחלקות</a> / <a href="#/platoon/${s.platoon_id}">${s.platoon_name}</a> / ${fullName(s)}</div>
     <div class="actions" style="justify-content:space-between">
-      <h1>${fullName(s)} <span id="name-mark">${confirmMark(s)}</span></h1>
+      <h1>${isGuardian(s) ? raw(WINGS_SVG.replace('class="wings"', 'class="wings big"')) : ''}${fullName(s)} <span id="name-mark">${confirmMark(s)}</span></h1>
       <div class="actions">
         <button class="secondary" id="edit-soldier">עריכת פרטים</button>
         <button class="secondary danger-outline" id="delete-soldier" ${s.equipment.length ? raw('disabled title="יש לזכות את כל הציוד לפני מחיקה"') : ''}>מחיקה</button>
@@ -758,7 +770,7 @@ async function renderSoldier(soldierId) {
           <dt>תפקיד</dt><dd>${roleText(s)}</dd>
           <dt>מספר אישי</dt><dd>${s.personal_number ? html`<span class="mono">${s.personal_number}</span>` : html`<span class="warn-text">חסר – יש להשלים ב"עריכת פרטים"</span>`}</dd>
           <dt>תעודת זהות</dt><dd class="mono">${s.id_number ?? '—'}</dd>
-          <dt>טלפון</dt><dd>${s.phone ? html`<span class="mono">${fmtPhone(s.phone)}</span>`
+          <dt>טלפון</dt><dd>${s.phone ? html`<span class="mono">${fmtPhone(s.phone)}</span>` : isGuardian(s) ? '—'
             : html`<span class="warn-text">אין מספר – לא ניתן לשלוח הודעות. הוסיפו ב"עריכת פרטים".</span>`}</dd>
           <dt>פריטים בחתימה</dt><dd>${s.equipment.reduce((n, e) => n + e.quantity, 0)}</dd>
           <dt>אישור החייל</dt><dd id="confirm-box">${confirmBox(s)}</dd>

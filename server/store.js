@@ -43,6 +43,9 @@ const LEVEL_RANK = { ok: 0, low: 1, out: 2 };
 const UTC_STAMP = /^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d(\.\d{1,3})?$/;
 
 const lineText = (r) => `${r.item_name}${r.serial ? ` (צ' ${r.serial})` : ''}${r.quantity > 1 ? ` × ${r.quantity}` : ''}`;
+/** תפקיד "מלאך שומר": החייל מופיע ברשימת המחלקה אך אינו נספר במצבה ואינו מקבל הודעות כלליות. */
+export const GUARDIAN_ROLE = 'מלאך שומר';
+const COUNTED = `s.role <> '${GUARDIAN_ROLE}'`;
 const soldierText = (s) => `${s.first_name} ${s.last_name} (${s.personal_number ? `מ.א. ${s.personal_number}` : 'ללא מ.א.'})`;
 
 /** רושם פעולה ביומן הביקורת: מי ביצע (actor), מה, ועל איזה חייל/פריט. */
@@ -131,7 +134,8 @@ export function createStore(db) {
     listPlatoons() {
       return q(`
         SELECT p.id, p.name,
-               (SELECT COUNT(*) FROM soldiers s WHERE s.platoon_id = p.id) AS soldier_count,
+               (SELECT COUNT(*) FROM soldiers s WHERE s.platoon_id = p.id AND ${COUNTED}) AS soldier_count,
+               (SELECT COUNT(*) FROM soldiers s WHERE s.platoon_id = p.id AND NOT ${COUNTED}) AS guardian_count,
                (SELECT COALESCE(SUM(a.quantity), 0) FROM assignments a
                   JOIN soldiers s ON s.id = a.soldier_id WHERE s.platoon_id = p.id) AS items_signed,
                (SELECT COUNT(DISTINCT t.soldier_id) FROM transactions t JOIN soldiers s ON s.id = t.soldier_id
@@ -765,7 +769,7 @@ export function createStore(db) {
       if (text.length > 1000) throw new ValidationError('ההודעה ארוכה מדי (עד 1000 תווים)');
       const ids = Array.isArray(input.platoon_ids) && input.platoon_ids.length ? input.platoon_ids.map(Number) : null;
       const soldiers = q(`SELECT ${SOLDIER_COLS}, p.name AS platoon_name FROM soldiers s JOIN platoons p ON p.id = s.platoon_id
-                          ORDER BY s.platoon_id, s.id`).all().filter((s) => !ids || ids.includes(s.platoon_id));
+                          WHERE ${COUNTED} ORDER BY s.platoon_id, s.id`).all().filter((s) => !ids || ids.includes(s.platoon_id));
       if (!soldiers.length) throw new ValidationError('לא נבחרו חיילים');
       // חיילים בלי טלפון במערכת – אי אפשר לשלוח להם
       const missing = soldiers.filter((s) => !s.phone);
@@ -797,7 +801,7 @@ export function createStore(db) {
       const items = store.listItems();
       return {
         platoons: q('SELECT COUNT(*) AS n FROM platoons').get().n,
-        soldiers: q('SELECT COUNT(*) AS n FROM soldiers').get().n,
+        soldiers: q(`SELECT COUNT(*) AS n FROM soldiers s WHERE ${COUNTED}`).get().n,
         item_types: items.length,
         total_units: items.reduce((s, i) => s + i.total, 0),
         assigned_units: items.reduce((s, i) => s + i.assigned, 0),

@@ -581,3 +581,18 @@ test('import replaces all soldiers (admin only); soldiers without a phone get no
   assert.equal(merge.data.removed, 0);
   assert.equal((await admin(`/soldiers/${noPhone.id}`)).data.phone, '0501234567');
 });
+
+test('"מלאך שומר": listed in the platoon, not counted, no broadcast messages', async () => {
+  const platoons = (await admin('/platoons')).data;
+  const unit = platoons.find((p) => p.name === 'חפ"ק');
+  const before = (await admin('/summary')).data.soldiers;
+  const s = (await admin(`/platoons/${unit.id}`)).data.soldiers[0];
+  await admin(`/soldiers/${s.id}`, { method: 'PUT', body: { role: 'מלאך שומר' } });
+  assert.equal((await admin('/summary')).data.soldiers, before - 1);
+  const after = (await admin('/platoons')).data.find((p) => p.id === unit.id);
+  assert.equal(after.soldier_count, unit.soldier_count - 1);
+  assert.equal(after.guardian_count, 1);
+  assert.ok((await admin(`/platoons/${unit.id}`)).data.soldiers.some((x) => x.id === s.id), 'עדיין ברשימת המחלקה');
+  const b = await admin('/broadcast', { method: 'POST', body: { text: 'בדיקה' } });
+  assert.ok(b.data.messages.every((m) => m.soldier_id !== s.id));
+});
