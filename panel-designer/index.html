@@ -3,850 +3,538 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>מתכנן לוחות חשמל</title>
+<title>תיעוד לוח חשמל קיים</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Heebo:wght@400;500;700;800&display=swap" rel="stylesheet">
 <style>
-/* VOICE: an engineering workbench — calm, exact, every number traceable.
-   IDEA: the panel itself, drawn to scale as on the fitter's bench: RAL 7035 enclosure, DIN rails, label strips.
-   PICTURE: the live front view of the board fills the centre; everything else edits or reads that one model.
-   COLOUR and TYPE: charcoal chrome, warm workshop grey ground, safety-orange accent; IEC phase colours brown/black/grey, blue N. Heebo.
-   LAYOUT: library | board | inspector, tabs below for circuits, checks, single-line, BOM; stacks under 980px. */
+/* VOICE: a field tool for an electrician standing at a panel with a phone — short words, big targets, nothing to read twice.
+   IDEA: the job sheet: photo → reconstructed panel → single-line → stamped PDF, the same four steps every time.
+   PICTURE: the reconstructed front of the panel beside the photo it came from; doubtful parts flagged in amber.
+   COLOUR and TYPE: charcoal chrome, warm workshop grey ground, safety-orange actions, amber for "check me"; IEC phase colours. Heebo.
+   LAYOUT: step bar on top; one calm column on a phone, photo | panel | inspector on a desk. */
 :root{color-scheme:light dark;
---bg:light-dark(#ebe9e3,#141618);--sf:light-dark(#fbfaf7,#1d2024);--sf2:light-dark(#f2f0ea,#24282d);
---ink:light-dark(#17191c,#ecebe7);--mut:light-dark(#5d6168,#a3a7ad);--line:light-dark(#d5d2ca,#33383e);
---chrome:#1d2023;--acc:#e8601c;--acc2:light-dark(#fff0e6,#3a2416);
---ok:light-dark(#1d7a3e,#5cc985);--warn:light-dark(#a66300,#f0b250);--err:light-dark(#c0261c,#ff7a6e);
---L1:#8b5a2b;--L2:light-dark(#222,#d0d0d0);--L3:#8d8d8d;--N:#1f5fbf;
---encl:light-dark(#dcdcd5,#c9c9c2)}
+--bg:light-dark(#ebe9e3,#141618);--sf:light-dark(#fbfaf7,#1d2024);--sf2:light-dark(#f2f0ea,#25292e);
+--ink:light-dark(#17191c,#ecebe7);--mut:light-dark(#5d6168,#a3a7ad);--line:light-dark(#d5d2ca,#353a40);
+--chrome:#1d2023;--acc:#e8601c;--acc2:light-dark(#fff0e6,#3a2416);--amb:#e3a008;--amb2:light-dark(#fff6dc,#3a3214);
+--ok:light-dark(#1d7a3e,#5cc985);--err:light-dark(#c0261c,#ff7a6e)}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
-body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 Heebo,"Segoe UI",Arial,sans-serif;overflow-x:clip}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Heebo,"Segoe UI",Arial,sans-serif;overflow-x:clip}
 button,input,select,textarea{font:inherit;color:inherit}
-.num,td.n{font-variant-numeric:tabular-nums}
-header.top{background:var(--chrome);color:#f2f1ec;display:flex;flex-wrap:wrap;gap:10px 14px;align-items:center;padding:10px max(2vw,12px)}
-.brand{font-weight:800;font-size:19px;display:flex;gap:8px;align-items:center;white-space:nowrap}
-.brand svg{flex:none}
-.top input.pname{background:#2a2e33;border:1px solid #3b4046;border-radius:8px;padding:7px 10px;color:#fff;width:min(260px,60vw)}
-.top .grow{flex:1}
-.top .grp{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
-.top select{background:#2a2e33;border:1px solid #3b4046;color:#fff;border-radius:8px;padding:7px 8px;min-height:38px}
-.btn{border:1px solid var(--line);background:var(--sf);border-radius:8px;padding:7px 12px;min-height:38px;cursor:pointer;white-space:nowrap}
+header.top{background:var(--chrome);color:#f2f1ec;padding:10px max(2vw,12px) 0}
+.brand{display:flex;align-items:center;gap:10px;font-weight:800;font-size:19px}
+.brand .sp{flex:1}
+.brand button{background:#2a2e33;border:1px solid #3b4046;color:#f2f1ec;border-radius:8px;padding:6px 12px;min-height:38px;cursor:pointer;font-size:14px;font-weight:500}
+.steps{display:flex;gap:2px;overflow-x:auto;margin-top:8px}
+.steps button{flex:1 0 auto;background:none;border:0;color:#b8bbc0;padding:10px 12px 12px;border-bottom:3px solid transparent;cursor:pointer;min-height:46px;font-weight:500;white-space:nowrap}
+.steps button b{display:inline-grid;place-items:center;width:22px;height:22px;border-radius:50%;background:#3b4046;color:#fff;font-size:12px;margin-inline-end:6px}
+.steps button[aria-current=step]{color:#fff;border-color:var(--acc);font-weight:700}
+.steps button[aria-current=step] b{background:var(--acc)}
+.steps button.done b{background:#2f7d4a}
+.steps button:disabled{opacity:.45;cursor:default}
+main{padding:14px max(2vw,10px) 90px;max-width:1500px;margin:0 auto}
+.card{background:var(--sf);border:1px solid var(--line);border-radius:12px;padding:14px}
+h2{font-size:22px;line-height:1.15;margin:0 0 4px}
+h3{font-size:16px;margin:0 0 8px}
+.lead{color:var(--mut);margin:0 0 14px;max-width:70ch}
+.btn{border:1px solid var(--line);background:var(--sf);border-radius:9px;padding:8px 14px;min-height:44px;cursor:pointer;white-space:nowrap;font-weight:500}
 .btn:hover{border-color:var(--acc)}
-.btn.pri{background:var(--acc);border-color:var(--acc);color:#fff;font-weight:600}
-.top .btn{background:#2a2e33;border-color:#3b4046;color:#f2f1ec}
-.top .btn.pri{background:var(--acc);border-color:var(--acc)}
-.btn:focus-visible,select:focus-visible,input:focus-visible,textarea:focus-visible{outline:2px solid var(--acc);outline-offset:1px}
-.btn.sm{min-height:32px;padding:4px 9px;font-size:13px}
+.btn.pri{background:var(--acc);border-color:var(--acc);color:#fff;font-weight:700}
+.btn.sm{min-height:36px;padding:4px 10px;font-size:14px}
 .btn:disabled{opacity:.45;cursor:default}
-main.work{display:grid;grid-template-columns:250px minmax(0,1fr) 320px;gap:12px;padding:12px max(1.4vw,10px)}
-.card{background:var(--sf);border:1px solid var(--line);border-radius:12px}
-.lib{padding:10px;max-height:calc(100vh - 90px);overflow:auto;position:sticky;top:8px;align-self:start}
-.lib h3,.insp h3{margin:4px 2px 8px;font-size:15px}
-.lib input{width:100%;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--sf2);font-size:16px}
-.lib .g{margin-top:10px;font-size:12.5px;color:var(--mut);font-weight:600;padding:0 2px}
-.pre{display:flex;align-items:center;gap:8px;padding:6px 8px;border-radius:8px;cursor:grab;border:1px solid transparent;user-select:none}
-.pre:hover{background:var(--sf2);border-color:var(--line)}
-.pre .ic{width:22px;height:30px;flex:none;border-radius:3px;background:#f4f4f0;border:1px solid #b9b9b2;position:relative}
-.pre .ic i{position:absolute;inset:9px 6px;background:#3b3f45;border-radius:2px}
-.pre .ic.rcd i{background:#3b3f45}.pre .ic.rcd::after{content:"";position:absolute;width:5px;height:5px;background:#f2c200;left:2px;bottom:3px;border-radius:50%}
-.pre .ic.main i{background:#d22}.pre .ic.spd i{background:#2b9a4a}.pre .ic.meter i{background:#9bb07c;inset:6px 3px 12px}
-.pre .ic.mccb{background:#2d3136}.pre .ic.mccb i{background:#e6e6e6;inset:10px 7px}
-.pre .t{flex:1;font-size:13.5px;line-height:1.25}
-.pre .t small{display:block;color:var(--mut);font-size:12px}
-.pre .add{border:1px solid var(--line);background:var(--sf);border-radius:6px;width:30px;height:30px;cursor:pointer;flex:none}
-.board{padding:10px 10px 6px}
-.bhead{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between;margin-bottom:6px}
-.bhead h2{margin:0;font-size:17px}
-.bhead .meta{color:var(--mut);font-size:13px}
-.svgwrap{overflow:auto;border-radius:8px;background:light-dark(#d9d6ce,#0e1012);padding:10px;touch-action:pan-y}
+.btn:focus-visible,select:focus-visible,input:focus-visible,textarea:focus-visible,.steps button:focus-visible{outline:2px solid var(--acc);outline-offset:1px}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.grid2{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:14px;align-items:start}
+.fld{display:grid;grid-template-columns:120px minmax(0,1fr);gap:6px;align-items:center;margin:7px 0}
+.fld label{font-size:14px;color:var(--mut)}
+.fld input,.fld select,.fld textarea{width:100%;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--sf2);min-height:44px;font-size:16px}
+.fld textarea{min-height:70px}
+.shoot{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin:12px 0}
+.shoot label{position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;border:2px dashed var(--line);border-radius:12px;padding:18px 10px;cursor:pointer;text-align:center;font-weight:700;min-height:110px;background:var(--sf2)}
+.shoot label.main{border-color:var(--acc);background:var(--acc2)}
+.shoot input{position:absolute;opacity:0;width:1px;height:1px}
+.shoot small{font-weight:400;color:var(--mut);font-size:13px}
+.thumbs{display:grid;grid-template-columns:repeat(auto-fill,minmax(110px,1fr));gap:8px}
+.thumb{position:relative;border-radius:9px;overflow:hidden;border:2px solid var(--line);aspect-ratio:4/3;background:#000}
+.thumb img{width:100%;height:100%;object-fit:cover;display:block}
+.thumb.on{border-color:var(--acc)}
+.thumb button{position:absolute;top:4px;inset-inline-start:4px;width:30px;height:30px;border-radius:50%;border:0;background:#000a;color:#fff;cursor:pointer}
+.tips{margin:10px 0 0;padding-inline-start:20px;color:var(--mut);font-size:14px}
+.tips li{margin:3px 0}
+.chk{display:flex;gap:10px;align-items:flex-start;padding:10px 12px;border-radius:9px;background:var(--sf2);margin:10px 0;cursor:pointer}
+.chk input{width:22px;height:22px;flex:none;margin-top:2px;accent-color:var(--acc)}
+.status{padding:12px 14px;border-radius:10px;background:var(--sf2);margin:12px 0;font-size:15px}
+.status.run{background:var(--acc2)}
+.status.warn{background:var(--amb2)}
+.status.err{background:light-dark(#fde5e2,#3a1a18)}
+.spin{display:inline-block;width:14px;height:14px;border:2px solid var(--acc);border-top-color:transparent;border-radius:50%;animation:sp 1s linear infinite;vertical-align:-2px;margin-inline-end:8px}
+@keyframes sp{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){.spin{animation:none}}
+.photo{background:#111;border-radius:10px;overflow:hidden;display:grid;place-items:center;min-height:220px}
+.photo img{max-width:100%;max-height:62vh;display:block}
+.svgwrap{overflow:auto;border-radius:10px;background:light-dark(#d9d6ce,#0e1012);padding:8px;touch-action:pan-y}
 #front{display:block;width:100%;height:auto;direction:ltr;user-select:none}
-#front .dev{cursor:grab}
-#front .dev:hover .body{stroke:var(--acc)}
-.status{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin-top:8px}
-.st{background:var(--sf2);border-radius:8px;padding:7px 10px;font-size:12.5px;color:var(--mut)}
-.st b{display:block;color:var(--ink);font-size:17px;font-variant-numeric:tabular-nums;direction:ltr;text-align:right}
-.st b.err{color:var(--err)}.st b.warn{color:var(--warn)}.st b.ok{color:var(--ok)}
-.ph{display:flex;flex-direction:column;gap:3px;margin-top:3px}
-.ph div{display:grid;grid-template-columns:20px 1fr 52px;gap:5px;align-items:center;font-size:12px}
-.ph .bar{height:7px;background:var(--line);border-radius:4px;overflow:hidden}
-.ph .bar i{display:block;height:100%}
-.insp{padding:12px;max-height:calc(100vh - 90px);overflow:auto;position:sticky;top:8px;align-self:start}
-.fld{display:grid;grid-template-columns:110px minmax(0,1fr);gap:6px;align-items:center;margin:6px 0}
-.fld label{font-size:13px;color:var(--mut)}
-.fld input,.fld select{width:100%;padding:6px 8px;border:1px solid var(--line);border-radius:7px;background:var(--sf2);min-height:36px;font-size:15px}
-.fld input[type=number]{direction:ltr;text-align:right}
-.kv{display:grid;grid-template-columns:1fr auto;gap:2px 10px;font-size:13.5px;margin:8px 0;padding:8px 10px;background:var(--sf2);border-radius:8px}
-.kv span:nth-child(odd){color:var(--mut)}
-.kv span:nth-child(even){font-variant-numeric:tabular-nums;font-weight:600;text-align:left;direction:ltr}
-.row-btns{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
-.iss{list-style:none;margin:8px 0;padding:0;display:flex;flex-direction:column;gap:5px}
-.iss li{font-size:13px;padding:6px 9px;border-radius:7px;background:var(--sf2);border-inline-start:3px solid var(--line);cursor:pointer}
-.iss li.err{border-color:var(--err)}.iss li.warn{border-color:var(--warn)}.iss li.ok{border-color:var(--ok);cursor:default}
-.iss li small{display:block;color:var(--mut);font-size:11.5px}
-.tabs{margin:0 max(1.4vw,10px) 16px}
-.tabbar{display:flex;gap:4px;overflow-x:auto;border-bottom:1px solid var(--line);padding:0 6px}
-.tabbar button{border:0;background:none;padding:10px 14px;cursor:pointer;border-bottom:3px solid transparent;white-space:nowrap;min-height:44px;color:var(--mut);font-weight:500}
-.tabbar button[aria-selected=true]{border-color:var(--acc);color:var(--ink);font-weight:700}
-.tabbar .cnt{display:inline-block;min-width:20px;padding:0 6px;border-radius:10px;font-size:12px;background:var(--line);margin-inline-start:4px;color:var(--ink)}
-.tabbar .cnt.err{background:var(--err);color:#fff}.tabbar .cnt.warn{background:var(--warn);color:#fff}
-.pane{padding:12px}
-.toolbar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:10px}
-.toolbar .sp{flex:1}
-.scroll{overflow-x:auto}
-table.t{border-collapse:collapse;width:100%;font-size:13.5px}
-table.t th{font-size:12.5px;color:var(--mut);font-weight:600;text-align:start;padding:6px;border-bottom:1px solid var(--line);white-space:nowrap}
+#front .dev{cursor:pointer}
+.pal{display:flex;gap:6px;overflow-x:auto;padding:8px 0}
+.pal button{flex:none}
+.pend{display:flex;gap:8px;align-items:center;padding:10px 12px;border-radius:10px;background:var(--amb2);margin:10px 0;font-size:15px}
+.pend.ok{background:light-dark(#e3f4e8,#173222)}
+.conf{display:inline-block;padding:1px 8px;border-radius:9px;font-size:13px;font-weight:700}
+.conf.lo{background:var(--amb);color:#000}.conf.hi{background:var(--ok);color:#fff}.conf.man{background:var(--line)}
+table.t{border-collapse:collapse;width:100%;font-size:14.5px}
+table.t th{font-size:13px;color:var(--mut);font-weight:600;text-align:start;padding:6px;border-bottom:1px solid var(--line);white-space:nowrap}
 table.t td{padding:4px 6px;border-bottom:1px solid var(--line);vertical-align:middle}
-table.t td.n,table.t th.n{text-align:left;direction:ltr;white-space:nowrap}
-table.t tr.sel td{background:var(--acc2)}
-table.t input,table.t select{border:1px solid transparent;background:transparent;border-radius:6px;padding:4px 5px;width:100%;min-height:32px;font-size:14px}
-table.t input:hover,table.t select:hover,table.t input:focus,table.t select:focus{border-color:var(--line);background:var(--sf2)}
-table.t input[type=number]{direction:ltr;text-align:right;width:72px}
-.dot{display:inline-block;width:10px;height:10px;border-radius:50%;vertical-align:middle}
-.tag{display:inline-block;font-size:12px;padding:1px 7px;border-radius:9px;background:var(--sf2);white-space:nowrap}
-.tag.err{background:var(--err);color:#fff}.tag.warn{background:var(--warn);color:#fff}.tag.ok{background:var(--ok);color:#fff}
-.note{font-size:12.5px;color:var(--mut);margin:8px 0 0}
-.sets{display:grid;grid-template-columns:repeat(auto-fill,minmax(270px,1fr));gap:6px 22px}
-.sets h4{grid-column:1/-1;margin:12px 0 0;font-size:14px}
+table.t input,table.t select{border:1px solid var(--line);background:var(--sf2);border-radius:7px;padding:6px;width:100%;min-height:40px;font-size:15px}
+.scroll{overflow-x:auto}
 #sld{direction:ltr;display:block}
-.quote{max-width:860px;margin:0 auto;background:#fff;color:#111;padding:28px;border-radius:6px;border:1px solid var(--line)}
-.quote h2{margin:0 0 4px;font-size:24px}
-.quote table{width:100%;border-collapse:collapse;font-size:13px;margin-top:14px}
-.quote th,.quote td{border-bottom:1px solid #ddd;padding:5px 6px;text-align:start}
-.quote td.n,.quote th.n{text-align:left;direction:ltr;white-space:nowrap}
-.quote .tot td{font-weight:700;border-bottom:0}
-dialog{border:1px solid var(--line);border-radius:14px;background:var(--sf);color:var(--ink);padding:0;width:min(640px,94vw);max-height:90vh}
+.notes{list-style:none;margin:8px 0;padding:0;display:flex;flex-direction:column;gap:6px}
+.notes li{padding:8px 11px;border-radius:8px;background:var(--sf2);border-inline-start:4px solid var(--line);font-size:15px}
+.notes li.w{border-color:var(--amb)}.notes li.e{border-color:var(--err)}.notes li.i{border-color:#6b8fbf}
+.pages{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:12px;margin-top:12px}
+.pages figure{margin:0;background:#fff;border:1px solid var(--line);border-radius:6px;overflow:hidden;box-shadow:0 2px 8px #0002}
+.pages figure svg,.pages figure img{display:block;width:100%;height:auto}
+.pages figcaption{font-size:13px;color:#555;padding:4px 8px;background:#f5f5f2}
+.saved{display:flex;flex-direction:column;gap:6px;margin-top:8px}
+.saved .it{display:flex;gap:8px;align-items:center;padding:8px 10px;border:1px solid var(--line);border-radius:9px;background:var(--sf2)}
+.saved .it .t{flex:1;font-size:14.5px;line-height:1.3}
+.saved .it small{display:block;color:var(--mut);font-size:12.5px}
+.foot{position:fixed;bottom:0;inset-inline:0;background:var(--sf);border-top:1px solid var(--line);padding:10px max(2vw,12px);display:flex;gap:10px;justify-content:space-between;align-items:center;z-index:5}
+.foot .msg{color:var(--mut);font-size:14px;flex:1}
+dialog{border:1px solid var(--line);border-radius:14px;background:var(--sf);color:var(--ink);padding:0;width:min(560px,94vw);max-height:90vh}
 dialog::backdrop{background:#0008}
-dialog form{padding:18px 20px;overflow:auto;max-height:88vh}
-dialog h3{margin:0 0 10px}
-dialog textarea{width:100%;min-height:180px;border:1px solid var(--line);border-radius:8px;background:var(--sf2);padding:8px;direction:ltr;font:13px/1.4 ui-monospace,monospace}
-.wz{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:2px 18px}
-.dlg-act{display:flex;gap:8px;justify-content:flex-start;margin-top:14px;flex-wrap:wrap}
-#toast{position:fixed;bottom:18px;inset-inline-start:50%;transform:translateX(50%);background:var(--chrome);color:#fff;padding:10px 16px;border-radius:10px;opacity:0;pointer-events:none;transition:opacity .2s;z-index:9;max-width:90vw}
+dialog form{padding:18px 20px}
+#toast{position:fixed;bottom:80px;inset-inline-start:50%;transform:translateX(50%);background:var(--chrome);color:#fff;padding:10px 16px;border-radius:10px;opacity:0;pointer-events:none;transition:opacity .2s;z-index:9;max-width:90vw}
 #toast.on{opacity:1}
-.empty{color:var(--mut);font-size:14px;padding:10px 2px}
-.sample{font-size:12px;color:var(--mut);margin:6px 2px 0}
-@media (prefers-reduced-motion:reduce){#toast{transition:none}}
-@media(max-width:980px){main.work{grid-template-columns:minmax(0,1fr)}.board{order:1}.insp{order:2;position:static;max-height:none}.lib{order:3;position:static;max-height:none}.status{grid-template-columns:repeat(2,minmax(0,1fr))}}
-@media(max-width:600px){.fld{grid-template-columns:96px minmax(0,1fr)}.wz{grid-template-columns:minmax(0,1fr)}.top .grow{display:none}}
-@media print{body{background:#fff}header.top,main.work,.tabbar,.toolbar,.noprint{display:none!important}.tabs{margin:0}.pane{padding:0}.card{border:0}.quote{border:0;padding:0}}
+.empty{color:var(--mut);padding:8px 0}
+.mut{color:var(--mut);font-size:13.5px}
+@media(max-width:900px){.grid2{grid-template-columns:minmax(0,1fr)}.steps button{flex:0 0 auto}}
+@media(max-width:600px){.fld{grid-template-columns:minmax(0,1fr);gap:2px}.shoot{grid-template-columns:minmax(0,1fr)}.brand .hide-s{display:none}
+ .stack thead{display:none}.stack tr{display:grid;padding-block:8px;border-bottom:1px solid var(--line)}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:7.5em}.stack td::before{content:attr(data-l);float:inline-start;width:7em;margin-inline-start:-7.5em;color:var(--mut);font-size:13px;padding-top:8px}}
 </style>
+<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
 </head>
 <body>
 <header class="top">
-  <div class="brand"><svg width="26" height="26" viewBox="0 0 26 26" aria-hidden="true"><rect x="2" y="2" width="22" height="22" rx="3" fill="#dcdcd5"/><rect x="5" y="8" width="16" height="2" fill="#888"/><rect x="6" y="5" width="4" height="8" rx="1" fill="#fff" stroke="#777" stroke-width=".6"/><rect x="11" y="5" width="4" height="8" rx="1" fill="#fff" stroke="#777" stroke-width=".6"/><rect x="16" y="5" width="4" height="8" rx="1" fill="#fff" stroke="#777" stroke-width=".6"/><rect x="5" y="16" width="16" height="2" fill="#888"/><rect x="6" y="14" width="8" height="7" rx="1" fill="#fff" stroke="#777" stroke-width=".6"/><path d="M17 14l-2 4h3l-2 4" stroke="#e8601c" stroke-width="1.6" fill="none"/></svg>מתכנן לוחות</div>
-  <input class="pname" id="pname" aria-label="שם הפרויקט">
-  <div class="grow"></div>
-  <div class="grp">
-    <button class="btn pri" id="bWizard">אשף לוח דירתי</button>
-    <button class="btn" id="bTpl">לוח מסחרי לדוגמה</button>
-    <button class="btn" id="bImport">ייבוא טבלת עומסים</button>
-  </div>
-  <div class="grp">
-    <select id="mfrSel" aria-label="יצרן ברירת מחדל"></select>
-    <button class="btn" id="bSwap" title="המרת כל הרכיבים ליצרן שנבחר">החלף יצרן ללוח</button>
-  </div>
-  <div class="grp">
-    <button class="btn" id="bUndo" title="ביטול (Ctrl+Z)">↶</button>
-    <button class="btn" id="bRedo" title="חזרה (Ctrl+Y)">↷</button>
-    <button class="btn" id="bFile">קובץ</button>
-  </div>
+  <div class="brand"><svg width="26" height="26" viewBox="0 0 26 26" aria-hidden="true"><rect x="2" y="2" width="22" height="22" rx="3" fill="#dcdcd5"/><rect x="5" y="9" width="16" height="2" fill="#888"/><rect x="6" y="5" width="4" height="9" rx="1" fill="#fff" stroke="#777" stroke-width=".6"/><rect x="11" y="5" width="4" height="9" rx="1" fill="#fff" stroke="#777" stroke-width=".6"/><circle cx="18.5" cy="18.5" r="5" fill="#e8601c"/><circle cx="18.5" cy="18.5" r="2" fill="#fff"/></svg>
+  <span>תיעוד לוח קיים</span><span class="sp"></span>
+  <button id="bList">תיעודים שמורים</button><button id="bNew" class="hide-s">תיעוד חדש</button></div>
+  <nav class="steps" id="steps" aria-label="שלבי התיעוד"></nav>
 </header>
-
-<main class="work">
-  <aside class="card lib" aria-label="ספריית רכיבים">
-    <h3>ספריית רכיבים</h3>
-    <input id="q" type="search" placeholder="חיפוש: C16, פחת, מגען…">
-    <div id="libList"></div>
-    <p class="sample">גוררים רכיב אל הלוח, או לוחצים + כדי להוסיף לשורה שנבחרה. מחירים ונתונים טכניים הם נתוני דוגמה לאימות מול קטלוג היצרן.</p>
-  </aside>
-
-  <section class="card board" aria-label="חזית הלוח">
-    <div class="bhead"><h2 id="bTitle">חזית הלוח</h2><span class="meta" id="bMeta"></span>
-      <div class="grp" style="display:flex;gap:6px;flex-wrap:wrap"><button class="btn sm" id="bArrange">סידור אוטומטי</button><button class="btn sm" id="bBalance">איזון פאזות</button><button class="btn sm" id="bLabels">הצג כיתוב</button></div></div>
-    <div class="svgwrap" id="wrap"><svg id="front" role="img" aria-label="חזית הלוח בקנה מידה"></svg></div>
-    <div class="status" id="status"></div>
-  </section>
-
-  <aside class="card insp" id="insp" aria-label="מאפייני רכיב"></aside>
-</main>
-
-<section class="card tabs">
-  <div class="tabbar" role="tablist" id="tabbar"></div>
-  <div class="pane" id="pane"></div>
-</section>
-
+<main id="main"></main>
+<div class="foot" id="foot"></div>
 <dialog id="dlg"><form method="dialog" id="dlgForm"></form></dialog>
 <div id="toast" role="status" aria-live="polite"></div>
 
 <script>
 {
-/* ============ utilities ============ */
+/* ================= utilities ================= */
 const $=s=>document.querySelector(s);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const r1=n=>Math.round(n*10)/10, r2=n=>Math.round(n*100)/100;
-const fmt=(n,d=1)=>Number.isFinite(n)?n.toLocaleString('he-IL',{maximumFractionDigits:d,minimumFractionDigits:0}):'—';
-const nis=n=>'₪'+Math.round(n).toLocaleString('he-IL');
-let uid=Date.now()%1e6; const nid=()=>'i'+(uid++).toString(36);
-let framed=false; try{framed=window.self!==window.top}catch(e){framed=true}
-const toast=m=>{const t=$('#toast');t.textContent=m;t.classList.add('on');clearTimeout(toast.h);toast.h=setTimeout(()=>t.classList.remove('on'),2600)};
+let uid=Date.now()%1e6;const nid=()=>'i'+(uid++).toString(36);
+const toast=m=>{const t=$('#toast');t.textContent=m;t.classList.add('on');clearTimeout(toast.h);toast.h=setTimeout(()=>t.classList.remove('on'),2800)};
+const today=()=>{const d=new Date();return d.getDate()+'.'+(d.getMonth()+1)+'.'+d.getFullYear()};
+const opt=(list,v,lab=x=>x)=>list.map(x=>`<option value="${esc(x)}"${String(x)==String(v)?' selected':''}>${esc(lab(x))}</option>`).join('');
 
-/* ============ reference data (sample, to verify against manufacturer catalogs) ============ */
-const MFRS={
- schneider:{name:'Schneider Electric',short:'Schneider',col:'#3dcd58',f:1.0,series:{main:'Acti9 iSW',mcb:'Acti9 iC60N',mcb10:'Acti9 iC60H',rcbo:'Acti9 iDPN N Vigi',rcd:'Acti9 iID',spd:'Acti9 iPRD',ctr:'Acti9 iCT',timer:'Acti9 IHP',meter:'Acti9 iEM',lamp:'Acti9 iIL',mccb:'ComPacT NSX',blank:'Acti9 כיסוי'},no:{}},
- abb:{name:'ABB',short:'ABB',col:'#ff000f',f:1.05,series:{main:'SD200',mcb:'S200',mcb10:'S200M',rcbo:'DS201',rcd:'F200',spd:'OVR T2',ctr:'ESB',meter:'EQ B',lamp:'E219',mccb:'Tmax XT',blank:'כיסוי ABB'},no:{timer:true}},
- hager:{name:'Hager',short:'Hager',col:'#00a0e1',f:0.95,series:{main:'SBN',mcb:'MCN / MBN',mcb10:'NCN / NBN',rcbo:'ADx',rcd:'CDx',spd:'SPN',ctr:'ESC',timer:'EG',meter:'ECR',lamp:'SVN',mccb:'h3+',blank:'כיסוי Hager'},no:{},noType:{rcd:['F'],rcbo:['B']}},
- generic:{name:'גנרי',short:'גנרי',col:'#8a8a8a',f:0.8,series:{},no:{}}
-};
-const TYPEMUL={AC:1,A:1.3,F:2,B:4.5};
+/* ================= component kinds (generic, no catalog data) ================= */
 const KINDS={
- main:{he:'מפסק ראשי',poles:[2,4],In:[25,40,63,80,100],mods:it=>it.poles,depth:70,loss:it=>0.6*it.poles,base:it=>(it.poles==4?170:95)*(it.In>63?1.4:1),inc:true},
- mccb:{he:'מפסק מבוטח MCCB',poles:[3,4],In:[100,125,160,200,250],mods:it=>it.poles==4?8:6,depth:95,loss:it=>it.In*0.15,base:it=>(it.poles==4?1.25:1)*(1100+it.In*6),inc:true,icn:36},
- mcb:{he:'מאמ"ת',poles:[1,3],In:[6,10,16,20,25,32,40,50,63],curves:['B','C','D'],icns:[6,10],mods:it=>it.poles,depth:70,loss:it=>it.poles*(it.In<=16?2:it.In<=32?2.8:4),base:it=>(it.poles==3?95:26)*(it.In>32?1.5:1)*(it.curve=='D'?1.6:1)*(it.icn==10?1.35:1),icn:6},
- rcbo:{he:'מאמ"ת-פחת RCBO',poles:[2],In:[6,10,16,20,25,32],curves:['B','C'],sens:[10,30],types:['AC','A','B'],mods:()=>2,depth:70,loss:it=>it.In<=16?2.5:3.5,base:it=>210*TYPEMUL[it.type||'A']/1.3,icn:6},
- rcd:{he:'ממסר פחת',poles:[2,4],In:[25,40,63],sens:[30,100,300],types:['AC','A','F','B'],mods:it=>it.poles,depth:70,loss:it=>it.poles*(it.In<=25?.6:it.In<=40?.9:1.6),base:it=>(it.poles==4?260:160)*TYPEMUL[it.type||'A']},
- spd:{he:'מגן ברקים',poles:[2,4],mods:it=>it.poles,depth:70,loss:()=>0,base:it=>it.poles==4?620:360},
- ctr:{he:'מגען',poles:[2,4],In:[25,40,63],mods:it=>it.poles==4?2:1,depth:70,loss:it=>2+it.poles*.4,base:it=>(it.poles==4?210:140)*(it.In>25?1.5:1)},
- timer:{he:'שעון שבת',mods:()=>1,depth:70,loss:()=>1,base:()=>185},
- meter:{he:'מונה אנרגיה',poles:[2,4],mods:it=>it.poles==4?4:1,depth:70,loss:it=>it.poles==4?1.5:.6,base:it=>it.poles==4?640:230},
- lamp:{he:'נורות סימון',mods:()=>1,depth:70,loss:()=>.6,base:()=>85},
- blank:{he:'כיסוי ריק',mods:()=>1,depth:0,loss:()=>0,base:()=>3}
+ main:{he:'מפסק ראשי',poles:[1,2,3,4],In:[25,32,40,50,63,80,100,125]},
+ mcb:{he:'מאמ"ת',poles:[1,2,3,4],In:[2,4,6,10,13,16,20,25,32,40,50,63],curves:['B','C','D']},
+ rcbo:{he:'מאמ"ת-פחת',poles:[1,2],In:[6,10,13,16,20,25,32,40],curves:['B','C','D'],sens:[10,30,100],types:['AC','A','F','B']},
+ rcd:{he:'ממסר פחת',poles:[2,4],In:[25,40,63,80,100],sens:[10,30,100,300,500],types:['AC','A','F','B']},
+ spd:{he:'מגן ברקים',poles:[1,2,3,4]},
+ ctr:{he:'מגען',poles:[1,2,3,4],In:[16,20,25,40,63]},
+ timer:{he:'שעון שבת / קוצב'},
+ meter:{he:'מונה'},
+ lamp:{he:'נורות סימון'},
+ relay:{he:'ממסר / פיקוד'},
+ blank:{he:'כיסוי ריק'},
+ other:{he:'רכיב אחר'}
 };
-const LOADS={
- light:{he:'תאורה',pf:.95,min:1.5,du:3},
- socket:{he:'שקעים',pf:.9,min:2.5,du:5,rcd30:true},
- wet:{he:'שקעים – אזור רטוב',pf:.9,min:2.5,du:5,rcd30:true},
- kitchen:{he:'שקעי מטבח',pf:.95,min:2.5,du:5,rcd30:true},
- ac:{he:'מזגן',pf:.9,min:2.5,du:5},
- heater:{he:'דוד חשמל',pf:1,min:2.5,du:5,rcd30:true},
- cook:{he:'כיריים / תנור',pf:1,min:2.5,du:5,rcd30:true},
- appl:{he:'מכשיר ביתי',pf:.95,min:2.5,du:5,rcd30:true},
- motor:{he:'מנוע',pf:.85,min:1.5,du:5},
- ev:{he:'עמדת טעינה',pf:1,min:2.5,du:5,rcd30:true,ev:true},
- drive:{he:'ממיר תדר / אינברטר',pf:.95,min:1.5,du:5,dc:true},
- sub:{he:'הזנה ללוח משנה',pf:.9,min:2.5,du:3},
- other:{he:'אחר',pf:.9,min:1.5,du:5}
-};
-const SIZES=[1.5,2.5,4,6,10,16,25,35,50,70,95];
-// Copper, PVC 70°C, 30°C ambient — IEC 60364-5-52 Table B.52.4 (A1, B2, C), current-carrying conductors 2 or 3
-const IZ={A1:{2:[14.5,19.5,26,34,46,61,80,99,119,151,182],3:[13.5,18,24,31,42,56,73,89,108,136,164]},
- B2:{2:[16.5,23,30,38,52,69,90,111,133,168,201],3:[15,20,27,34,46,62,80,99,118,149,179]},
- C:{2:[19.5,27,36,46,63,85,112,138,168,213,258],3:[17.5,24,32,41,57,76,96,119,144,184,223]}};
-const METHODS={A1:'A1 – צינור בקיר מבודד',B2:'B2 – כבל בצינור על קיר',C:'C – כבל צמוד לקיר'};
-const KT={10:1.22,15:1.17,20:1.12,25:1.06,30:1,35:.94,40:.87,45:.79,50:.71};
-const KG=[1,1,.8,.7,.65,.6,.57,.54,.52,.5];
-const RHO=0.0225; // Ω·mm²/m copper at operating temperature
-const TRIP={B:5,C:10,D:20};
-const PHC={L1:'var(--L1)',L2:'var(--L2)',L3:'var(--L3)'};
+const KIND_ORDER=['main','rcd','mcb','rcbo','spd','ctr','timer','meter','lamp','relay','blank','other'];
+const defMods=it=>{const k=it.kind;if(k=='rcbo')return it.poles==1?1:2;if(k=='ctr')return it.poles>2?2:1;if(k=='meter')return 4;if(['timer','lamp','relay','blank'].includes(k))return 1;if(k=='other')return 2;return it.poles||1};
+const mods=it=>Math.max(1,Math.min(16,Math.round(it.m||defMods(it))));
+const isCirc=it=>it.kind=='mcb'||it.kind=='rcbo';
 const PHX={L1:'#8b5a2b',L2:'#222',L3:'#8d8d8d'};
+const CABLES=['?','1.5','2.5','4','6','10','16','25','35'];
+function rating(it){const k=it.kind,a=it.In?String(it.In):'?';
+ if(k=='mcb'||k=='rcbo')return (it.curve||'')+a;if(k=='rcd'||k=='main'||k=='ctr')return a+'A';return ''}
+function desc(it){const k=KINDS[it.kind]||KINDS.other;let s=k.he;if(k.poles&&it.poles)s+=' '+it.poles+'P';const r=rating(it);if(r)s+=' '+r;
+ if(it.kind=='rcd'||it.kind=='rcbo')s+=' '+(it.sens?it.sens+'mA':'?mA')+(it.rtype?' סוג '+it.rtype:'');return s}
 
-/* ============ library presets ============ */
-const P_=(g,kind,o,he,sub)=>({g,kind,o,he,sub});
-const PRESETS=[
- P_('מפסקים ראשיים','main',{poles:2,In:40},'מפסק ראשי 2P 40A','חד-פאזי'),
- P_('מפסקים ראשיים','main',{poles:4,In:25},'מפסק ראשי 4P 25A','תלת-פאזי 3×25'),
- P_('מפסקים ראשיים','main',{poles:4,In:40},'מפסק ראשי 4P 40A','תלת-פאזי 3×40'),
- P_('מפסקים ראשיים','main',{poles:4,In:63},'מפסק ראשי 4P 63A',''),
- P_('מפסקים ראשיים','main',{poles:4,In:100},'מפסק ראשי 4P 100A',''),
- P_('מפסקים ראשיים','mccb',{poles:3,In:160},'MCCB 3P 160A','על פלטת הרכבה'),
- P_('מפסקים ראשיים','mccb',{poles:4,In:250},'MCCB 4P 250A','על פלטת הרכבה'),
- ...[['B',6],['B',10],['B',16],['C',10],['C',16],['C',20],['C',25],['C',32],['C',40]].map(([c,a])=>P_('מאמ"תים חד-פאזיים','mcb',{poles:1,In:a,curve:c},'מאמ"ת 1P '+c+a,'6kA – ניתן לשנות ל-10kA')),
- ...[['C',16],['C',20],['C',25],['C',32],['D',16],['C',63]].map(([c,a])=>P_('מאמ"תים תלת-פאזיים','mcb',{poles:3,In:a,curve:c},'מאמ"ת 3P '+c+a,'6kA')),
- P_('ממסרי פחת','rcd',{poles:2,In:40,sens:30,type:'A'},'פחת 2P 40A 30mA','סוג A'),
- P_('ממסרי פחת','rcd',{poles:4,In:40,sens:30,type:'A'},'פחת 4P 40A 30mA','סוג A'),
- P_('ממסרי פחת','rcd',{poles:4,In:63,sens:30,type:'A'},'פחת 4P 63A 30mA','סוג A'),
- P_('ממסרי פחת','rcd',{poles:4,In:40,sens:30,type:'B'},'פחת 4P 40A 30mA','סוג B – טעינה וממירים'),
- P_('ממסרי פחת','rcd',{poles:4,In:63,sens:300,type:'A'},'פחת 4P 63A 300mA','הגנה מפני שריפה'),
- P_('ממסרי פחת','rcbo',{poles:2,In:16,curve:'C',sens:30,type:'A'},'RCBO C16 30mA','סוג A'),
- P_('ממסרי פחת','rcbo',{poles:2,In:32,curve:'C',sens:30,type:'A'},'RCBO C32 30mA','סוג A – עמדת טעינה'),
- P_('הגנה ופיקוד','spd',{poles:2},'מגן ברקים 1P+N','Type 2'),
- P_('הגנה ופיקוד','spd',{poles:4},'מגן ברקים 3P+N','Type 2'),
- P_('הגנה ופיקוד','ctr',{poles:2,In:25},'מגען 2P 25A',''),
- P_('הגנה ופיקוד','ctr',{poles:4,In:25},'מגען 4P 25A',''),
- P_('הגנה ופיקוד','ctr',{poles:4,In:40},'מגען 4P 40A',''),
- P_('הגנה ופיקוד','timer',{},'שעון שבת','מודול 1'),
- P_('מדידה ושונות','meter',{poles:2},'מונה אנרגיה חד-פאזי',''),
- P_('מדידה ושונות','meter',{poles:4},'מונה אנרגיה תלת-פאזי',''),
- P_('מדידה ושונות','lamp',{},'נורות סימון L1 L2 L3',''),
- P_('מדידה ושונות','blank',{},'כיסוי ריק','מקום שמור')
-];
-
-/* ============ project state ============ */
-const DEFSET={type:'apartment',supply:'3P',conn:40,earthing:'TN-C-S',ik:6,ze:.35,amb:30,group:3,div:.6,mat:'plastic',rows:3,perRow:18,depth:100,reserve:20,imbal:20,markup:25,laborMod:22,vat:18,company:'',customer:'',dT:20};
-let P=null, sel=null, tab='circ', showLabels=true;
-const hist=[], redo=[];
-function blankProject(){return {v:1,name:'פרויקט חדש',mfr:'schneider',set:{...DEFSET},rows:[[],[],[]]}}
-function mkItem(kind,o,mfr){const k=KINDS[kind];const it={id:nid(),kind,mfr:mfr||P.mfr,poles:o.poles??(k.poles?k.poles[0]:1),...o};
- if(k.In&&it.In==null)it.In=k.In[0]; if(k.curves&&!it.curve)it.curve='C';if(k.icns&&!it.icn)it.icn=6; if(k.sens&&!it.sens)it.sens=30; if(k.types&&!it.type)it.type='A';
- if(kind=='mcb'||kind=='rcbo'||kind=='mccb')it.c={name:'',load:kind=='mccb'?'sub':'socket',kw:kind=='mccb'?40:1.5,phase:'L1',len:20,method:'B2',cs:'auto',rcd:'auto',...(o.c||{})};
- checkEquiv(it); return it}
-function checkEquiv(it){const m=MFRS[it.mfr];delete it.flag;if(!m)return;
- if(m.no[it.kind])it.flag='אין דגם '+KINDS[it.kind].he+' של '+m.name+' בספרייה';
- else if(m.noType&&m.noType[it.kind]&&m.noType[it.kind].includes(it.type))it.flag='אין '+KINDS[it.kind].he+' סוג '+it.type+' של '+m.name+' בספרייה'}
+/* ================= state & storage ================= */
+function blank(){return {id:nid(),addr:'',location:'',customer:'',tech:'',license:'',date:today(),supply:'3P',feed:'',notes:'',cover:false,photos:[],rows:[[]],recog:null,step:1,updated:Date.now()}}
+let P=blank(), sel=null, selRow=0, selPhoto=0, sampleFn=null, imgOK=false, maxImgs=4, dl=null, capsReady=false, recogCtl=null, recogState=null;
+const DB={db:null,
+ open(){return new Promise(res=>{try{const r=indexedDB.open('panel-docs',1);r.onupgradeneeded=()=>r.result.createObjectStore('p',{keyPath:'id'});r.onsuccess=()=>{this.db=r.result;res(true)};r.onerror=()=>res(false)}catch(e){res(false)}})},
+ tx(m){return this.db.transaction('p',m).objectStore('p')},
+ put(p){return new Promise(res=>{if(!this.db)return res(false);try{const q=this.tx('readwrite').put(JSON.parse(JSON.stringify(p)));q.onsuccess=()=>res(true);q.onerror=()=>res(false)}catch(e){res(false)}})},
+ all(){return new Promise(res=>{if(!this.db)return res([]);try{const q=this.tx('readonly').getAll();q.onsuccess=()=>res(q.result||[]);q.onerror=()=>res([])}catch(e){res([])}})},
+ del(id){return new Promise(res=>{if(!this.db)return res();try{const q=this.tx('readwrite').delete(id);q.onsuccess=()=>res();q.onerror=()=>res()}catch(e){res()}})}};
+let saveT=null;
+function save(){P.updated=Date.now();clearTimeout(saveT);saveT=setTimeout(()=>{DB.put(P);try{localStorage.setItem('panelDocs.last',P.id)}catch(e){}},400)}
 const all=()=>P.rows.flat();
 const byId=id=>all().find(i=>i.id==id);
 function locate(id){for(let r=0;r<P.rows.length;r++){const x=P.rows[r].findIndex(i=>i.id==id);if(x>=0)return[r,x]}return null}
-function syncRows(){const n=P.set.rows;while(P.rows.length<n)P.rows.push([]);if(P.rows.length>n){const ex=P.rows.splice(n);P.rows[n-1].push(...ex.flat())}}
+function mk(kind,o={}){const it={id:nid(),kind,poles:o.poles??(KINDS[kind].poles?KINDS[kind].poles[0]:null),In:null,curve:null,sens:null,rtype:null,m:null,marking:'',conf:null,ok:true,manual:true,...o};
+ if(isCirc(it)&&!it.c)it.c={name:'',phase:'?',cable:'?',rcd:'auto'};return it}
 
-function snapshot(){return JSON.stringify(P)}
-function commit(fn,keepRedo){hist.push(snapshot());if(hist.length>80)hist.shift();if(!keepRedo)redo.length=0;fn();syncRows();save();render()}
-function undo(){if(!hist.length)return;redo.push(snapshot());P=JSON.parse(hist.pop());if(sel&&!byId(sel))sel=null;save();render()}
-function redoF(){if(!redo.length)return;hist.push(snapshot());P=JSON.parse(redo.pop());save();render()}
-function save(){try{localStorage.setItem('panelDesigner.v1',JSON.stringify(P))}catch(e){}}
-function load(){try{const s=localStorage.getItem('panelDesigner.v1');if(s){const p=JSON.parse(s);if(p&&p.rows&&p.set){p.set={...DEFSET,...p.set};return p}}}catch(e){}return null}
+/* ================= recognition (Claude, with images) ================= */
+const PROMPT=`You are helping a licensed electrician in Israel document an EXISTING low-voltage distribution board from photos of its front (inner cover closed, devices visible on DIN rails).
+The images are photos of ONE board. They may show different rows, or the same rows from several angles: merge them into one board and never count the same device twice.
+List the DIN rows from top to bottom, and in each row every device from LEFT to RIGHT as seen in the photo, including blank covers.
+For each device give:
+- kind: one of "main" (main switch / isolator / main breaker), "mcb" (miniature circuit breaker), "rcd" (residual current device without overcurrent protection, has a T test button), "rcbo" (combined breaker and RCD), "spd" (surge protector), "ctr" (contactor), "timer" (time switch / Shabbat clock), "meter" (energy meter), "lamp" (indicator lamps), "relay" (relay / control device), "blank" (blank cover), "other".
+- poles: number of poles (1-4) if visible, else null.
+- In: rated current in amperes as printed (C16 -> 16, 40A -> 40), else null. Never guess a value you cannot read.
+- curve: "B", "C" or "D" for breakers if printed, else null.
+- sens: RCD sensitivity in mA (e.g. 30), else null.
+- rtype: RCD type "AC", "A", "F" or "B" if its symbol or text shows it, else null.
+- modules: width in 18 mm modules (a single-pole breaker is 1).
+- marking: the main text printed on the device, short.
+- brand: manufacturer name if legible, else "".
+- conf: your confidence 0..1 that kind AND rating are right.
+- note: a short note in Hebrew when something is unclear (worn label, glare, partly hidden), else "".
+Also give supply: "1P" or "3P" if you can tell from the main switch, else "unknown"; and notes: one or two short Hebrew sentences on anything the electrician should check on site.
+Reply with only JSON of this shape:
+{"supply":"3P","rows":[[{"kind":"main","poles":4,"In":40,"curve":null,"sens":null,"rtype":null,"modules":4,"marking":"40A","brand":"","conf":0.9,"note":""}]],"notes":""}`;
+const ERRTXT={not_granted:'הגישה לזיהוי לא אושרה. אפשר לבנות את הלוח ידנית.',sampling_disabled:'הזיהוי אינו זמין בחשבון הזה.',rate_limited:'יותר מדי בקשות זיהוי. נסו שוב בעוד דקה.',image_rejected:'אחת התמונות לא התקבלה. נסו תמונה אחרת (JPEG או PNG).',refused:'הזיהוי לא בוצע לתמונות האלה.',invalid_json:'התשובה לא הובנה. נסו שוב.',upstream_error:'תקלה זמנית בזיהוי. נסו שוב.',empty_completion:'לא התקבלה תשובה. נסו שוב.',images_unavailable:'שליחת תמונות לזיהוי אינה זמינה בתצוגה הזו.',session_expired:'צריך להתחבר מחדש ל-Claude.'};
+function dataURLtoBlob(u){const [h,b]=u.split(',');const bin=atob(b);const a=new Uint8Array(bin.length);for(let i=0;i<bin.length;i++)a[i]=bin.charCodeAt(i);return new Blob([a],{type:(h.match(/:(.*?);/)||[])[1]||'image/jpeg'})}
+async function recognize(){if(!sampleFn||!imgOK||!P.photos.length)return;
+ recogCtl=new AbortController();recogState={run:true};render();
+ try{const res=await sampleFn.json(PROMPT,{images:P.photos.slice(0,maxImgs).map(p=>dataURLtoBlob(p.data)),signal:recogCtl.signal,modelTier:'complex',onText:({text})=>{const s=$('#recProg');if(s)s.textContent='מקבל תשובה… '+text.length+' תווים'}});
+  const rows=Array.isArray(res?.rows)?res.rows:[];
+  const n=v=>{const x=parseFloat(v);return Number.isFinite(x)&&x>0?x:null};
+  const clean=rows.map(r=>(Array.isArray(r)?r:[]).filter(d=>d&&typeof d=='object').map(d=>{const kind=KINDS[d.kind]?d.kind:'other';
+   const it=mk(kind,{poles:n(d.poles)?Math.min(4,Math.round(n(d.poles))):null,In:n(d.In),curve:['B','C','D'].includes(d.curve)?d.curve:null,sens:n(d.sens),rtype:['AC','A','F','B'].includes(d.rtype)?d.rtype:null,m:n(d.modules),marking:String(d.marking||'').slice(0,40),brand:String(d.brand||'').slice(0,30),conf:Math.max(0,Math.min(1,+d.conf||0)),note:String(d.note||'').slice(0,140),manual:false});
+   it.ok=it.conf>=0.75&&(it.In!=null||!['main','mcb','rcbo','rcd'].includes(kind));return it})).filter(r=>r.length);
+  if(!clean.length)throw {code:'empty'};
+  recogState=null;
+  commit(()=>{P.rows=clean;if(res.supply=='1P'||res.supply=='3P')P.supply=res.supply;P.recog={at:Date.now(),notes:String(res.notes||'').slice(0,400),count:clean.flat().length};P.step=2;sel=null});
+  toast('זוהו '+clean.flat().length+' רכיבים. עברו על המסומנים בצהוב.');
+ }catch(e){recogState=e?.code=='cancelled'?null:{err:e?.code=='empty'?'לא זוהו רכיבים בתמונות. נסו צילום ישר וקרוב יותר, או בנו ידנית.':(ERRTXT[e?.code]||'הזיהוי נכשל. נסו שוב.')};render()}}
 
-/* ============ model description ============ */
-function series(it){const m=MFRS[it.mfr]||MFRS.generic;if(it.kind=='mcb'&&it.icn==10&&m.series.mcb10)return m.series.mcb10;return m.series[it.kind]||('גנרי – '+KINDS[it.kind].he)}
-function rating(it){const k=it.kind;
- if(k=='mcb')return it.curve+it.In; if(k=='rcbo')return it.curve+it.In+' '+it.sens+'mA';
- if(k=='rcd')return it.In+'A '+it.sens+'mA'; if(k=='main'||k=='mccb'||k=='ctr')return it.In+'A'; return ''}
-function poleTxt(it){if(it.kind=='spd')return it.poles==4?'3P+N':'1P+N';if(it.kind=='rcbo')return '1P+N';if(it.kind=='meter')return it.poles==4?'3φ':'1φ';return KINDS[it.kind].poles?it.poles+'P':''}
-function desc(it){const k=KINDS[it.kind];let s=k.he+' '+poleTxt(it)+' '+rating(it);if(it.kind=='mcb')s+=' '+(it.icn||6)+'kA';if(it.type&&(it.kind=='rcd'||it.kind=='rcbo'))s+=' סוג '+it.type;return s.replace(/\s+/g,' ').trim()}
-function price(it){const k=KINDS[it.kind];const m=MFRS[it.mfr]||MFRS.generic;return Math.round(k.base(it)*m.f)}
-const mods=it=>KINDS[it.kind].mods(it);
+/* ================= undo ================= */
+const hist=[];
+function commit(fn){hist.push(JSON.stringify(P.rows));if(hist.length>60)hist.shift();fn();if(!P.rows.length)P.rows=[[]];save();render()}
+function undo(){if(!hist.length)return;P.rows=JSON.parse(hist.pop());if(sel&&!byId(sel))sel=null;save();render()}
 
-/* ============ calculation engine ============ */
-function incomer(){return all().find(i=>KINDS[i.kind].inc)}
-const isCirc=(it,inc)=>it.kind=='mcb'||it.kind=='rcbo'||(it.kind=='mccb'&&(!inc||it.id!=inc.id));
-const nph=it=>(it.kind=='mcb'&&it.poles==3)||it.kind=='mccb'?3:1;
-function upstreamRcd(it){if(it.kind=='rcbo')return it;const c=it.c;
- if(c&&c.rcd&&c.rcd!='auto'&&c.rcd!='none'){const r=byId(c.rcd);if(r&&r.kind=='rcd')return r}
- if(c&&c.rcd=='none')return null;
+/* ================= protection chain & observations ================= */
+function upRcd(it){if(it.kind=='rcbo')return it;const c=it.c||{};
+ if(c.rcd=='none')return null;if(c.rcd&&c.rcd!='auto'){const r=byId(c.rcd);if(r&&r.kind=='rcd')return r}
  const L=locate(it.id);if(!L)return null;const row=P.rows[L[0]];
- for(let x=L[1]-1;x>=0;x--){const o=row[x];if(o.kind=='rcd')return o;if(KINDS[o.kind].inc)break}
+ for(let x=L[1]-1;x>=0;x--){const o=row[x];if(o.kind=='rcd')return o;if(o.kind=='main')break}
  return null}
-function izFor(method,loaded,S){const i=SIZES.indexOf(S);return i<0?0:IZ[method][loaded][i]}
-function calcCircuit(it,st){const c=it.c,L=LOADS[c.load]||LOADS.other,ph=nph(it);
- const pf=L.pf, Ib=ph==3?c.kw*1000/(Math.sqrt(3)*400*pf):c.kw*1000/(230*pf);
- const loaded=ph==3?3:2, kt=KT[st.amb]??1, kg=KG[Math.min(9,Math.max(1,st.group))];
- const du=S=>ph==3?Math.sqrt(3)*c.len*Ib*RHO/S*pf/400*100:2*c.len*Ib*RHO/S*pf/230*100;
- let S=c.cs;
- if(S=='auto'){S=SIZES[SIZES.length-1];for(const s of SIZES){if(s<L.min)continue;if(izFor(c.method,loaded,s)*kt*kg>=it.In&&du(s)<=L.du){S=s;break}}}
- S=+S;const Iz=izFor(c.method,loaded,S)*kt*kg, dU=du(S);
- const Zs=st.ze+2*c.len*RHO/S, ikEnd=0.95*230/Zs, need=(TRIP[it.curve]||10)*it.In;
- const rcd=upstreamRcd(it);
- const iss=[];
- const ref='IEC 60364-4-43 §433.1';
- if(Ib>it.In)iss.push(['err','זרם התכנון '+fmt(Ib)+'A גדול מזרם ההגנה '+it.In+'A',ref]);
- if(it.In>Iz)iss.push(['err','ההגנה '+it.In+'A גדולה מכושר ההולכה של הכבל '+fmt(Iz)+'A ('+S+' ממ"ר)',ref]);
- if(S<L.min)iss.push(['err','חתך '+S+' ממ"ר קטן מהמינימום '+L.min+' ממ"ר ל'+L.he,'כללי הדוגמה']);
- if(dU>L.du)iss.push(['warn','מפל מתח '+fmt(dU,2)+'% מעל '+L.du+'%','IEC 60364-5-52 נספח G']);
- const icn=it.kind=='mccb'?KINDS.mccb.icn:(it.icn||KINDS[it.kind].icn||6);
- if(st.ik>icn)iss.push(['err','זרם קצר בלוח '+st.ik+'kA גדול מכושר הניתוק '+icn+'kA','IEC 60898 / 60947-2']);
- if(st.earthing!='TT'&&it.kind!='mccb'&&ikEnd<need&&!rcd)iss.push(['err','זרם תקלה בקצה '+fmt(ikEnd,0)+'A לא מנתק מגנטית ('+need+'A) ואין פחת','IEC 60364-4-41 §411.4']);
- if(st.earthing=='TT'&&!rcd)iss.push(['err','בשיטת TT כל מעגל צריך הגנת פחת','IEC 60364-4-41 §411.5']);
- if(L.rcd30&&(!rcd||rcd.sens>30))iss.push(['err',L.he+': נדרש פחת 30mA','IEC 60364-4-41 §411.3.3']);
- if(rcd&&L.ev&&rcd.type=='AC')iss.push(['err','עמדת טעינה: פחת סוג AC אינו מתאים, נדרש A עם זיהוי 6mA DC או B','IEC 60364-7-722']);
- else if(rcd&&L.ev&&rcd.type=='A')iss.push(['warn','עמדת טעינה עם פחת סוג A: לוודא זיהוי זרם DC של 6mA בעמדה','IEC 60364-7-722']);
- if(rcd&&L.dc&&!(rcd.type=='B'||rcd.type=='F'))iss.push(['warn','ממיר תדר מתחת לפחת סוג '+rcd.type+': מומלץ סוג F או B','IEC 60364-5-53']);
- if(ph==3&&st.supply=='1P')iss.push(['err','מעגל תלת-פאזי בלוח עם הזנה חד-פאזית','']);
- if(L.motor&&it.curve=='B')iss.push(['warn','מנוע עם עקומה B: זרם ההתנעה עלול להפיל, מומלץ C או D','']);
- return {Ib,S,Iz,dU,ikEnd,need,rcd,iss,ph}}
-function recommendIn(it){const r=calcCircuit(it,P.set);const list=KINDS[it.kind].In;return list.find(a=>a>=r.Ib*1.0)||list[list.length-1]}
+function chain(){const items=all(),inc=items.find(i=>i.kind=='main');const num={};let n=0;
+ for(const it of items)if(isCirc(it))num[it.id]=++n;return {inc,num,n}}
+function pending(){return all().filter(i=>!i.ok)}
+function observations(){const items=all(),ch=chain(),o=[];
+ if(!ch.inc)o.push(['e','לא זוהה מפסק ראשי בלוח.']);
+ const circ=items.filter(isCirc),noR=circ.filter(i=>!upRcd(i));
+ const rcds=items.filter(i=>i.kind=='rcd'||i.kind=='rcbo');
+ if(!rcds.length&&circ.length)o.push(['e','לא זוהה ממסר פחת בלוח.']);
+ else if(noR.length)o.push(['w',noR.length+' מעגלים ללא הגנת פחת לפי מיקום הרכיבים (מעגלים '+noR.map(i=>ch.num[i.id]).join(', ')+').']);
+ if(rcds.length&&!rcds.some(r=>r.sens&&r.sens<=30))o.push(['w','לא זוהה ממסר פחת ברגישות 30mA.']);
+ const ac=rcds.filter(r=>r.rtype=='AC');if(ac.length)o.push(['i',ac.length+' ממסרי פחת מסוג AC. לבחון התאמה לעומסים אלקטרוניים, ממירים ועמדת טעינה.']);
+ if(!items.some(i=>i.kind=='spd'))o.push(['i','לא זוהה מגן ברקים.']);
+ const unk=items.filter(i=>['main','mcb','rcbo','rcd'].includes(i.kind)&&!i.In);if(unk.length)o.push(['w',unk.length+' רכיבי הגנה בלי זרם נקוב ידוע.']);
+ if(ch.inc&&ch.inc.In&&circ.some(i=>i.In&&i.In>=ch.inc.In))o.push(['w','יש מעגל עם הגנה שאינה קטנה מהמפסק הראשי.']);
+ const man=items.filter(i=>i.manual);if(man.length&&P.recog)o.push(['i',man.length+' רכיבים הוזנו או תוקנו ידנית.']);
+ const noName=circ.filter(i=>!i.c.name);if(noName.length)o.push(['i',noName.length+' מעגלים בלי שם, מסומנים "לא ידוע".']);
+ const noCab=circ.filter(i=>i.c.cable=='?');if(noCab.length)o.push(['i','חתך הכבל לא ידוע ב-'+noCab.length+' מעגלים (לא נראה בצילום חזיתי).']);
+ if(P.recog?.notes)o.push(['i','הערת הזיהוי: '+P.recog.notes]);
+ return o}
 
-function analyse(){const st=P.set, inc=incomer(), items=all();
- const res={circ:{},num:{},ph:{L1:0,L2:0,L3:0},issues:[],rcdLoad:{},heat:0,cap:0,used:[],inc};
- let n=0;
- for(const it of items){if(!isCirc(it,inc))continue;n++;res.num[it.id]=n;const r=calcCircuit(it,st);res.circ[it.id]=r;
-  if(r.ph==3){res.ph.L1+=r.Ib;res.ph.L2+=r.Ib;res.ph.L3+=r.Ib}else{const p=st.supply=='1P'?'L1':(it.c.phase||'L1');res.ph[p]+=r.Ib}
-  const rc=r.rcd&&r.rcd.kind=='rcd'?r.rcd:null;
-  if(rc){const o=res.rcdLoad[rc.id]||(res.rcdLoad[rc.id]={L1:0,L2:0,L3:0,n:0});o.n++;if(r.ph==3){o.L1+=r.Ib;o.L2+=r.Ib;o.L3+=r.Ib}else o[st.supply=='1P'?'L1':it.c.phase]+=r.Ib}
-  for(const [sev,msg,ref] of r.iss)res.issues.push({sev,msg:'מעגל '+n+(it.c.name?' ('+it.c.name+')':'')+': '+msg,ref,id:it.id});
-  if(inc&&it.In>=inc.In)res.issues.push({sev:'err',msg:'מעגל '+n+': ההגנה '+it.In+'A לא קטנה מהמפסק הראשי '+inc.In+'A – אין סלקטיביות','ref':'תיאום הגנות',id:it.id});
- }
- const maxPh=Math.max(res.ph.L1,res.ph.L2,res.ph.L3), dem=maxPh*st.div; res.demand=dem;
- // rows & modules
- P.rows.forEach((row,ri)=>{const u=row.reduce((a,i)=>a+mods(i),0);res.used.push(u);if(u>st.perRow)res.issues.push({sev:'err',msg:'שורה '+(ri+1)+': '+u+' מודולים על פס של '+st.perRow,ref:'פריסה פיזית',id:row[row.length-1]?.id})});
- const tot=st.rows*st.perRow, used=res.used.reduce((a,b)=>a+b,0), free=tot-used; res.tot=tot;res.usedSum=used;res.free=free;
- if(free>=0&&free<tot*st.reserve/100)res.issues.push({sev:'warn',msg:'נשארו '+free+' מודולים פנויים, פחות מרזרבה של '+st.reserve+'% ('+Math.ceil(tot*st.reserve/100)+')',ref:'הגדרות פרויקט'});
- // depth
- const maxD=Math.max(0,...items.map(i=>KINDS[i.kind].depth));if(maxD+10>st.depth)res.issues.push({sev:'err',msg:'עומק רכיב '+maxD+' מ"מ + מרווח דלת לא נכנס במעטפת בעומק '+st.depth+' מ"מ',ref:'פריסה פיזית'});
- // incomer
- if(!inc)res.issues.push({sev:'err',msg:'אין מפסק ראשי בלוח',ref:'IEC 61439-3'});
- else{
-  if(st.supply=='3P'&&inc.poles<4)res.issues.push({sev:'warn',msg:'הזנה תלת-פאזית עם מפסק ראשי '+inc.poles+'P: מקובל 4P',ref:'',id:inc.id});
-  if(st.supply=='1P'&&inc.poles>2)res.issues.push({sev:'warn',msg:'הזנה חד-פאזית עם מפסק ראשי '+inc.poles+'P',ref:'',id:inc.id});
-  if(dem>inc.In)res.issues.push({sev:'err',msg:'זרם ביקוש '+fmt(dem)+'A בפאזה העמוסה גדול מהמפסק הראשי '+inc.In+'A',ref:'מקדם ביקוש '+st.div,id:inc.id});
-  if(inc.In>st.conn)res.issues.push({sev:'warn',msg:'המפסק הראשי '+inc.In+'A גדול מגודל החיבור '+st.conn+'A',ref:'',id:inc.id});
- }
- if(dem>st.conn)res.issues.push({sev:'err',msg:'זרם ביקוש '+fmt(dem)+'A חורג מגודל החיבור '+st.conn+'A',ref:'מקדם ביקוש '+st.div});
- // phase balance
- if(st.supply=='3P'){const v=[res.ph.L1,res.ph.L2,res.ph.L3],avg=(v[0]+v[1]+v[2])/3;res.imb=avg>0?(Math.max(...v)-Math.min(...v))/Math.max(...v)*100:0;
-  if(res.imb>st.imbal)res.issues.push({sev:'warn',msg:'חוסר איזון פאזות '+fmt(res.imb,0)+'% (סף '+st.imbal+'%)',ref:'לחצו "איזון פאזות"'})}else res.imb=0;
- // rcd checks
- for(const it of items){if(it.kind!='rcd')continue;const o=res.rcdLoad[it.id];
-  if(!o){res.issues.push({sev:'warn',msg:'פחת '+desc(it)+' בלי מעגלים אחריו',ref:'',id:it.id});continue}
-  const m=Math.max(o.L1,o.L2,o.L3)*st.div;if(m>it.In)res.issues.push({sev:'err',msg:'עומס '+fmt(m)+'A מתחת לפחת '+it.In+'A',ref:'',id:it.id});
-  if(it.poles==2&&(o.L2>0||o.L3>0)&&st.supply=='3P'){const ph=['L1','L2','L3'].filter(p=>o[p]>0);if(ph.length>1)res.issues.push({sev:'err',msg:'פחת דו-קוטבי מזין מעגלים בכמה פאזות ('+ph.join(', ')+')',ref:'',id:it.id})}
-  if(o.n>8)res.issues.push({sev:'warn',msg:'פחת אחד מגן על '+o.n+' מעגלים: תקלה אחת תפיל את כולם',ref:'IEC 60364-3 §314',id:it.id});
- }
- // heat (approximation, IEC/TR 60890 style)
- let loss=0;for(const it of items){const k=KINDS[it.kind];let f=1;
-  if(res.circ[it.id])f=Math.min(1.2,res.circ[it.id].Ib/it.In)**2;
-  else if(it.kind=='rcd'){const o=res.rcdLoad[it.id];f=o?Math.min(1,Math.max(o.L1,o.L2,o.L3)*st.div/it.In)**2:0}
-  else if(inc&&it.id==inc.id)f=Math.min(1,dem/it.In)**2;
-  loss+=k.loss(it)*f}
- const W=(st.perRow*18+60)/1000,H=(st.rows*125+80)/1000,D=st.depth/1000,A=W*H+2*H*D+2*W*D;
- res.heat=loss;res.cap=(st.mat=='metal'?5.5:3.5)*A*st.dT;
- if(loss>res.cap)res.issues.push({sev:'err',msg:'הפסדי חום '+fmt(loss)+'W מעל יכולת הפיזור '+fmt(res.cap)+'W: צריך מעטפת גדולה יותר או אוורור',ref:'IEC/TR 60890 (קירוב)'});
- else if(loss>res.cap*.8)res.issues.push({sev:'warn',msg:'הפסדי חום '+fmt(loss)+'W קרובים ליכולת הפיזור '+fmt(res.cap)+'W',ref:'IEC/TR 60890 (קירוב)'});
- // manufacturers
- const prot=new Set(items.filter(i=>['main','mccb','mcb','rcbo','rcd'].includes(i.kind)).map(i=>i.mfr));
- if(prot.size>1)res.issues.push({sev:'warn',msg:'רכיבי הגנה מכמה יצרנים ('+[...prot].map(m=>MFRS[m].name).join(', ')+'): טבלאות סלקטיביות ו-back-up של יצרן אינן חלות בין יצרנים',ref:'תיאום הגנות'});
- for(const it of items)if(it.flag)res.issues.push({sev:'warn',msg:desc(it)+': '+it.flag,ref:'החלפת יצרן',id:it.id});
- res.issues.sort((a,b)=>(a.sev=='err'?0:1)-(b.sev=='err'?0:1));
- return res}
-
-/* ============ layout helpers ============ */
-function autoBalance(){if(P.set.supply=='1P'){all().forEach(i=>{if(i.c)i.c.phase='L1'});return}
- const inc=incomer(),L={L1:0,L2:0,L3:0},list=[];
- for(const it of all()){if(!isCirc(it,inc))continue;const r=calcCircuit(it,P.set);if(r.ph==3){L.L1+=r.Ib;L.L2+=r.Ib;L.L3+=r.Ib}else list.push([it,r.Ib])}
- // keep circuits under a 2-pole RCD on one phase: balance by RCD group
- const groups=new Map();for(const [it,ib] of list){const rc=upstreamRcd(it);const key=rc&&rc.kind=='rcd'&&rc.poles==2?rc.id:it.id;const g=groups.get(key)||{its:[],ib:0};g.its.push(it);g.ib+=ib;groups.set(key,g)}
- [...groups.values()].sort((a,b)=>b.ib-a.ib).forEach(g=>{const p=['L1','L2','L3'].sort((a,b)=>L[a]-L[b])[0];g.its.forEach(i=>i.c.phase=p);L[p]+=g.ib})}
-function autoArrange(split){const items=all(),inc=incomer();const order=[];
- const take=f=>{for(const i of items)if(!order.includes(i)&&f(i))order.push(i)};
- if(inc)order.push(inc);take(i=>i.kind=='meter');take(i=>i.kind=='lamp');take(i=>i.kind=='spd');take(i=>i.kind=='mccb');
- const groups=[];const rcds=items.filter(i=>i.kind=='rcd');
- for(const r of rcds){const ch=items.filter(i=>i.c&&i.kind=='mcb'&&upstreamRcd(i)===r);groups.push([r,...ch])}
- // freeze manual assignment so moving keeps grouping
- for(const g of groups)for(const i of g.slice(1))i.c.rcd=g[0].id;
- const head=[...order];const rest=items.filter(i=>!head.includes(i)&&!groups.flat().includes(i));
- const tail=[...rest.filter(i=>i.kind=='rcbo'),...rest.filter(i=>i.kind=='mcb'),...rest.filter(i=>!['rcbo','mcb','blank'].includes(i.kind)),...rest.filter(i=>i.kind=='blank')];
- const per=P.set.perRow,rows=Array.from({length:P.set.rows},()=>[]);let r=0,u=0;
- const put=i=>{const m=mods(i);if(u+m>per&&r<rows.length-1){r++;u=0}rows[r].push(i);u+=m};
- head.forEach(put);
- for(const g of groups){const gm=g.reduce((a,i)=>a+mods(i),0);if(!split&&u+gm>per&&gm<=per&&r<rows.length-1){r++;u=0}
-  for(const i of g){const m=mods(i);if(u+m>per&&r<rows.length-1){r++;u=0}rows[r].push(i);u+=m}}
- tail.forEach(put);P.rows=rows}
-function arrangeFit(){const over=()=>P.rows.some(r=>r.reduce((a,i)=>a+mods(i),0)>P.set.perRow);
- const r0=P.set.rows,p0=P.set.perRow;
- for(let r=r0;r<=6;r++)for(const per of [...new Set([p0,24])].filter(x=>x>=p0)){P.set.rows=r;P.set.perRow=per;syncRows();autoArrange(false);if(!over())return}
- P.set.rows=r0;P.set.perRow=p0;syncRows();autoArrange(true);if(!over())return;
- for(let r=r0+1;r<=6&&over();r++){P.set.rows=r;syncRows();autoArrange(true)}}
-function fitEnclosure(){const m=all().reduce((a,i)=>a+mods(i),0)*(1+P.set.reserve/100)+4;
- let per=P.set.type=='apartment'?18:24;let rows=Math.ceil(m/per);if(rows>4&&per==18){per=24;rows=Math.ceil(m/per)}
- P.set.perRow=per;P.set.rows=Math.max(2,Math.min(6,rows));syncRows()}
-
-/* ============ front view rendering ============ */
-const RH=125, MX=32, TOP=46;
-function geom(){const st=P.set;const maxU=Math.max(st.perRow,...P.rows.map(r=>r.reduce((a,i)=>a+mods(i),0)));
- return {W:st.perRow*18+MX*2, H:st.rows*RH+TOP+26, VW:maxU*18+MX*2+12}}
-function devSVG(it,x,y,w,num,phase,bad){const k=it.kind,h=86,cx=x+w/2;let s='';
- const body=k=='mccb'?'#2c3035':'#f6f6f2', stroke=bad?'#c0261c':(it.id==sel?'#e8601c':'#9e9e97'), sw=it.id==sel||bad?1.6:.6;
- s+=`<rect class="body" x="${x+.4}" y="${y}" width="${w-.8}" height="${h}" rx="2" fill="${body}" stroke="${stroke}" stroke-width="${sw}"/>`;
- if(k!='mccb'&&k!='blank'){s+=`<rect x="${x+1.5}" y="${y+2}" width="${w-3}" height="13" fill="#e3e3dd"/><rect x="${x+1.5}" y="${y+h-15}" width="${w-3}" height="13" fill="#e3e3dd"/>`;
-  for(let p=0;p<Math.max(1,Math.round(w/18));p++){const px=x+9+p*18;s+=`<circle cx="${px}" cy="${y+8.5}" r="2.6" fill="#bdbdb6"/><circle cx="${px}" cy="${y+h-8.5}" r="2.6" fill="#bdbdb6"/>`}}
- const mf=MFRS[it.mfr]||MFRS.generic;
- if(k=='mcb'||k=='main'||k=='rcd'||k=='rcbo'){const lw=Math.min(w-6,k=='mcb'?9:Math.max(9,w-12));
-  s+=`<rect x="${cx-lw/2}" y="${y+30}" width="${lw}" height="18" rx="2" fill="${k=='main'?'#d3271c':'#3b3f45'}"/><rect x="${cx-lw/2}" y="${y+30}" width="${lw}" height="6" rx="2" fill="#ffffff22"/>`;
-  s+=`<text x="${cx}" y="${y+61}" font-size="${w<20?6.4:7.5}" font-weight="700" text-anchor="middle" fill="#222">${esc(rating(it).split(' ')[0])}</text>`;
-  if(k=='rcd'||k=='rcbo'){s+=`<circle cx="${x+6}" cy="${y+72}" r="2.6" fill="#f2c200" stroke="#a88800" stroke-width=".4"/><text x="${cx+3}" y="${y+73.5}" font-size="5" text-anchor="middle" fill="#555">${it.sens}mA ${esc(it.type)}</text>`}
-  else s+=`<text x="${cx}" y="${y+71}" font-size="5" text-anchor="middle" fill="#666">${esc(poleTxt(it))}</text>`}
- else if(k=='spd'){s+=`<rect x="${x+4}" y="${y+28}" width="${w-8}" height="14" rx="1.5" fill="#1f8a43"/><text x="${cx}" y="${y+58}" font-size="6.5" font-weight="700" text-anchor="middle" fill="#222">SPD T2</text><path d="M${cx-3} ${y+63}l-2 5h4l-2 5" stroke="#e8601c" fill="none" stroke-width="1.1"/>`}
- else if(k=='ctr'){s+=`<rect x="${x+3}" y="${y+28}" width="${w-6}" height="16" rx="1" fill="#d8dccf" stroke="#999" stroke-width=".4"/><text x="${cx}" y="${y+39}" font-size="6" text-anchor="middle" fill="#333">I/O</text><text x="${cx}" y="${y+58}" font-size="6.4" font-weight="700" text-anchor="middle" fill="#222">${it.In}A</text>`}
- else if(k=='timer'){s+=`<circle cx="${cx}" cy="${y+43}" r="${Math.min(7,w/2-2)}" fill="#fff" stroke="#555" stroke-width=".6"/><path d="M${cx} ${y+43}v-5M${cx} ${y+43}h3" stroke="#e8601c" stroke-width=".9"/><text x="${cx}" y="${y+62}" font-size="5" text-anchor="middle" fill="#444">שבת</text>`}
- else if(k=='meter'){s+=`<rect x="${x+3}" y="${y+24}" width="${w-6}" height="16" rx="1" fill="#a9bf8a"/><text x="${cx}" y="${y+35}" font-size="6" text-anchor="middle" fill="#223" font-family="monospace">kWh</text>`}
- else if(k=='lamp'){['#c0261c','#e8b400','#2b9a4a'].forEach((c,i)=>s+=`<circle cx="${cx}" cy="${y+28+i*11}" r="3.4" fill="${c}"/>`)}
- else if(k=='mccb'){s+=`<rect x="${x+8}" y="${y+18}" width="${w-16}" height="50" rx="2" fill="#3a3f45"/><rect x="${cx-5}" y="${y+30}" width="10" height="22" rx="1.5" fill="#e9e9e4"/><text x="${cx}" y="${y+79}" font-size="8" font-weight="700" text-anchor="middle" fill="#eee">${it.In}A</text>`}
- else if(k=='blank'){s+=`<rect x="${x+3}" y="${y+30}" width="${w-6}" height="26" fill="#e6e6e0"/>`}
- if(k!='blank'&&k!='mccb')s+=`<rect x="${x+2}" y="${y+16}" width="${w-4}" height="3" fill="${mf.col}"/>`;
- if(it.flag)s+=`<circle cx="${x+w-4}" cy="${y+4}" r="3.4" fill="#e8b400"/><text x="${x+w-4}" y="${y+6}" font-size="5" text-anchor="middle" fill="#000">!</text>`;
- if(bad)s+=`<circle cx="${x+4}" cy="${y+4}" r="3.4" fill="#c0261c"/><text x="${x+4}" y="${y+6}" font-size="5" font-weight="700" text-anchor="middle" fill="#fff">!</text>`;
- if(showLabels&&num){s+=`<rect x="${x+.5}" y="${y+h+3}" width="${w-1}" height="13" fill="#fbf7e8" stroke="#cbc3a3" stroke-width=".4"/>`;
-  if(phase)s+=`<rect x="${x+.5}" y="${y+h+3}" width="${w-1}" height="2.2" fill="${PHX[phase]||'#555'}"/>`;
-  s+=`<text x="${cx}" y="${y+h+13.2}" font-size="6.4" font-weight="700" text-anchor="middle" fill="#222">${num}</text>`}
- return `<g class="dev" data-id="${it.id}">${s}<title>${esc(desc(it)+' · '+series(it))}</title></g>`}
-let A=null;
-function renderBoard(){const st=P.set,g=geom(),svg=$('#front');const rows=P.rows;
- svg.setAttribute('viewBox',`0 0 ${g.VW} ${g.H}`);
- let s=`<defs><linearGradient id="rail" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#c8c8c2"/><stop offset=".5" stop-color="#f1f1ec"/><stop offset="1" stop-color="#a8a8a2"/></linearGradient>
- <pattern id="hatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="6" height="6" fill="#fbe2dd"/><line x1="0" y1="0" x2="0" y2="6" stroke="#e08b80" stroke-width="2"/></pattern></defs>`;
- s+=`<rect x="2" y="2" width="${g.W-4}" height="${g.H-4}" rx="8" fill="${st.mat=='metal'?'#d6d6cf':'#ebebe6'}" stroke="#9c9c95" stroke-width="1.2"/>`;
- s+=`<rect x="10" y="10" width="${g.W-20}" height="${g.H-20}" rx="5" fill="#cfcfc8" stroke="#b0b0a9" stroke-width=".6"/>`;
- s+=`<text x="${MX}" y="30" font-size="11" font-weight="700" fill="#333">${esc(P.name)}</text><text x="${g.W-MX}" y="30" font-size="8" text-anchor="end" fill="#555">${st.rows}×${st.perRow} מודולים · ${esc(MFRS[P.mfr].name)}</text>`;
- rows.forEach((row,ri)=>{const y0=TOP+ri*RH, ry=y0+44;
-  s+=`<rect class="rowhit" data-row="${ri}" x="${MX-10}" y="${y0}" width="${g.VW-MX}" height="${RH}" fill="${ri===A?.row?'#e8601c14':'transparent'}"/>`;
-  s+=`<rect x="${MX-8}" y="${ry-4}" width="${st.perRow*18+16}" height="17" fill="url(#rail)" stroke="#999" stroke-width=".4"/>`;
+/* ================= front view (string, reused in PDF) ================= */
+const RH=125,MX=30,TOP=40;
+function frontSVG(forPdf){const rows=P.rows,per=Math.max(12,...rows.map(r=>r.reduce((a,i)=>a+mods(i),0)));const ch=chain();
+ const W=per*18+MX*2,H=rows.length*RH+TOP+20;let s='';
+ s+=`<rect x="2" y="2" width="${W-4}" height="${H-4}" rx="8" fill="#ebebe6" stroke="#9c9c95" stroke-width="1.2"/><rect x="10" y="10" width="${W-20}" height="${H-20}" rx="5" fill="#cfcfc8" stroke="#b0b0a9" stroke-width=".6"/>`;
+ s+=`<text x="${MX}" y="28" font-size="10" font-weight="700" fill="#333">${esc(P.location||P.addr||'לוח חשמל')}</text>`;
+ rows.forEach((row,ri)=>{const y0=TOP+ri*RH,ry=y0+44;
+  s+=`<rect class="rowhit" data-row="${ri}" x="${MX-10}" y="${y0}" width="${W-MX}" height="${RH}" fill="${!forPdf&&!sel&&ri==selRow?'#e8601c12':'transparent'}"/>`;
+  s+=`<rect x="${MX-8}" y="${ry-4}" width="${per*18+16}" height="17" fill="#e2e2dc" stroke="#999" stroke-width=".4"/><rect x="${MX-8}" y="${ry+2}" width="${per*18+16}" height="5" fill="#f4f4ef"/>`;
   s+=`<text x="${MX-14}" y="${ry+8}" font-size="8" text-anchor="end" fill="#777">${ri+1}</text>`;
-  let x=MX,used=0;
-  for(const it of row){const m=mods(it),w=m*18;const over=used+m>st.perRow;
-   if(over)s+=`<rect x="${x}" y="${y0+6}" width="${w}" height="${RH-14}" fill="url(#hatch)"/>`;
-   const r=A&&A.circ[it.id];const bad=A&&A.issues.some(i=>i.id==it.id&&i.sev=='err');
-   const ph=r?(r.ph==3?null:(st.supply=='1P'?'L1':it.c.phase)):null;
-   s+=devSVG(it,x,y0+8,w,A&&A.num[it.id],ph,bad||over);x+=w;used+=m}
-  if(!row.length)s+=`<text x="${MX+st.perRow*9}" y="${ry+42}" font-size="8" text-anchor="middle" fill="#888">שורה ריקה – גררו לכאן רכיב</text>`;
- });
- s+=`<line id="ins" x1="0" y1="0" x2="0" y2="0" stroke="#e8601c" stroke-width="2.2" stroke-linecap="round" visibility="hidden"/>`;
- svg.innerHTML=s}
-function svgPt(e){const svg=$('#front');const p=svg.createSVGPoint();p.x=e.clientX;p.y=e.clientY;return p.matrixTransform(svg.getScreenCTM().inverse())}
-function dropTarget(e,skipId){const p=svgPt(e);let r=Math.floor((p.y-TOP)/RH);r=Math.max(0,Math.min(P.rows.length-1,r));
- const row=P.rows[r];let x=MX,idx=row.length,cx=x;
- for(let i=0;i<row.length;i++){const w=mods(row[i])*18;if(row[i].id!==skipId&&p.x<x+w/2){idx=i;cx=x;break}x+=w;cx=x}
- return {r,idx,x:cx,y:TOP+r*RH}}
-function showIns(t){const l=$('#ins');if(!l)return;if(!t){l.setAttribute('visibility','hidden');return}
- l.setAttribute('x1',t.x);l.setAttribute('x2',t.x);l.setAttribute('y1',t.y+4);l.setAttribute('y2',t.y+RH-8);l.setAttribute('visibility','visible')}
-function insertAt(item,r,idx){const loc=locate(item.id);if(loc){const [rr,xx]=loc;P.rows[rr].splice(xx,1);if(rr==r&&xx<idx)idx--}P.rows[r].splice(idx,0,item)}
+  let x=MX;for(const it of row){const w=mods(it)*18;s+=dev(it,x,y0+8,w,ch.num[it.id],forPdf);x+=w}
+  if(!row.length&&!forPdf)s+=`<text x="${MX+per*9}" y="${ry+42}" font-size="8" text-anchor="middle" fill="#888">שורה ריקה</text>`});
+ return {W,H,s}}
+function dev(it,x,y,w,num,forPdf){const k=it.kind,h=86,cx=x+w/2;let s='';const S=!forPdf&&it.id==sel,pend=!it.ok&&!forPdf;
+ s+=`<rect x="${x+.4}" y="${y}" width="${w-.8}" height="${h}" rx="2" fill="#f6f6f2" stroke="${S?'#e8601c':pend?'#d18f00':'#9e9e97'}" stroke-width="${S||pend?1.8:.6}"${pend&&!S?' stroke-dasharray="3 2"':''}/>`;
+ if(k!='blank'){s+=`<rect x="${x+1.5}" y="${y+2}" width="${w-3}" height="13" fill="#e3e3dd"/><rect x="${x+1.5}" y="${y+h-15}" width="${w-3}" height="13" fill="#e3e3dd"/>`;
+  for(let p=0;p<Math.max(1,Math.round(w/18));p++){const px=x+9+p*18;s+=`<circle cx="${px}" cy="${y+8.5}" r="2.6" fill="#bdbdb6"/><circle cx="${px}" cy="${y+h-8.5}" r="2.6" fill="#bdbdb6"/>`}}
+ const R=rating(it);
+ if(['mcb','main','rcd','rcbo'].includes(k)){const lw=Math.min(w-6,k=='mcb'?9:Math.max(9,w-12));
+  s+=`<rect x="${cx-lw/2}" y="${y+28}" width="${lw}" height="18" rx="2" fill="${k=='main'?'#d3271c':'#3b3f45'}"/>`;
+  s+=`<text x="${cx}" y="${y+59}" font-size="${w<20?6.4:7.5}" font-weight="700" text-anchor="middle" fill="#222">${esc(R)}</text>`;
+  if(k=='rcd'||k=='rcbo')s+=`<circle cx="${x+6}" cy="${y+70}" r="2.6" fill="#f2c200"/><text x="${cx+(w>20?3:0)}" y="${y+71.5}" font-size="${w<20?4.2:5}" text-anchor="middle" fill="#555">${esc((it.sens||'?')+'mA')}</text>`;
+  else if(it.poles)s+=`<text x="${cx}" y="${y+70}" font-size="5" text-anchor="middle" fill="#666">${it.poles}P</text>`}
+ else if(k=='spd')s+=`<rect x="${x+4}" y="${y+26}" width="${w-8}" height="14" rx="1.5" fill="#1f8a43"/><text x="${cx}" y="${y+56}" font-size="6.5" font-weight="700" text-anchor="middle" fill="#222">SPD</text>`;
+ else if(k=='ctr')s+=`<rect x="${x+3}" y="${y+26}" width="${w-6}" height="16" rx="1" fill="#d8dccf" stroke="#999" stroke-width=".4"/><text x="${cx}" y="${y+37}" font-size="6" text-anchor="middle" fill="#333">I/O</text><text x="${cx}" y="${y+56}" font-size="6.4" font-weight="700" text-anchor="middle" fill="#222">${esc(R)}</text>`;
+ else if(k=='timer')s+=`<circle cx="${cx}" cy="${y+42}" r="${Math.min(7,w/2-2)}" fill="#fff" stroke="#555" stroke-width=".6"/><path d="M${cx} ${y+42}v-5M${cx} ${y+42}h3" stroke="#e8601c" stroke-width=".9"/>`;
+ else if(k=='meter')s+=`<rect x="${x+3}" y="${y+24}" width="${w-6}" height="16" rx="1" fill="#a9bf8a"/><text x="${cx}" y="${y+35}" font-size="6" text-anchor="middle" fill="#223">kWh</text>`;
+ else if(k=='lamp')['#c0261c','#e8b400','#2b9a4a'].forEach((c,i)=>s+=`<circle cx="${cx}" cy="${y+28+i*11}" r="3.4" fill="${c}"/>`);
+ else if(k=='relay')s+=`<rect x="${x+3}" y="${y+28}" width="${w-6}" height="12" rx="1" fill="#c9d3e0"/><circle cx="${cx}" cy="${y+52}" r="2" fill="#2b9a4a"/>`;
+ else if(k=='blank')s+=`<rect x="${x+3}" y="${y+28}" width="${w-6}" height="28" fill="#e6e6e0"/>`;
+ else s+=`<rect x="${x+3}" y="${y+26}" width="${w-6}" height="22" rx="1" fill="#dedede"/><text x="${cx}" y="${y+40}" font-size="7" text-anchor="middle" fill="#444">?</text>`;
+ if(pend)s+=`<circle cx="${x+w-5}" cy="${y+5}" r="4.4" fill="#e3a008"/><text x="${x+w-5}" y="${y+7.4}" font-size="6.5" font-weight="800" text-anchor="middle" fill="#000">?</text>`;
+ if(num){const ph=it.c?.phase;s+=`<rect x="${x+.5}" y="${y+h+3}" width="${w-1}" height="13" fill="#fbf7e8" stroke="#cbc3a3" stroke-width=".4"/>`;
+  if(PHX[ph])s+=`<rect x="${x+.5}" y="${y+h+3}" width="${w-1}" height="2.2" fill="${PHX[ph]}"/>`;
+  s+=`<text x="${cx}" y="${y+h+13.2}" font-size="6.4" font-weight="700" text-anchor="middle" fill="#222">${num}</text>`}
+ return `<g class="dev" data-id="${it.id}">${s}</g>`}
 
-/* ============ pointer drag inside board ============ */
-{const svg=$('#front');let d=null;
- svg.addEventListener('pointerdown',e=>{const g=e.target.closest('.dev');if(!g){const rh=e.target.closest('.rowhit');if(rh){sel=null;selRow=+rh.dataset.row;render()}return}
-  d={id:g.dataset.id,g,x:e.clientX,y:e.clientY,moved:false,p0:svgPt(e)};svg.setPointerCapture(e.pointerId)});
- svg.addEventListener('pointermove',e=>{if(!d)return;if(!d.moved&&Math.hypot(e.clientX-d.x,e.clientY-d.y)<5)return;d.moved=true;
-  const p=svgPt(e);d.g.setAttribute('transform',`translate(${p.x-d.p0.x} ${p.y-d.p0.y})`);d.g.style.opacity=.7;d.t=dropTarget(e,d.id);showIns(d.t)});
- const end=e=>{if(!d)return;const dd=d;d=null;showIns(null);
-  if(!dd.moved){sel=dd.id;selRow=locate(sel)?.[0]??selRow;render();return}
-  const t=dd.t;if(!t){render();return}commit(()=>{insertAt(byId(dd.id),t.r,t.idx)});sel=dd.id;render()};
- svg.addEventListener('pointerup',end);svg.addEventListener('pointercancel',()=>{d=null;showIns(null);render()});
- // drag from library (HTML5)
- svg.addEventListener('dragover',e=>{e.preventDefault();showIns(dropTarget(e))});
- svg.addEventListener('dragleave',()=>showIns(null));
- svg.addEventListener('drop',e=>{e.preventDefault();showIns(null);const k=e.dataTransfer.getData('text/plain');const pr=PRESETS[+k];if(!pr)return;const t=dropTarget(e);
-  commit(()=>{const it=mkItem(pr.kind,JSON.parse(JSON.stringify(pr.o)));P.rows[t.r].splice(t.idx,0,it);sel=it.id})});
-}
-let selRow=0;
-
-/* ============ library ============ */
-function renderLib(){const q=$('#q').value.trim().toLowerCase();let h='',g='';
- PRESETS.forEach((p,i)=>{const hay=(p.he+' '+p.sub+' '+p.g+' '+KINDS[p.kind].he).toLowerCase();if(q&&!hay.includes(q))return;
-  if(p.g!=g){g=p.g;h+=`<div class="g">${esc(g)}</div>`}
-  h+=`<div class="pre" draggable="true" data-k="${i}"><span class="ic ${p.kind}"><i></i></span><span class="t">${esc(p.he)}<small>${esc(p.sub||KINDS[p.kind].he)}</small></span><button class="add" data-add="${i}" aria-label="הוסף ${esc(p.he)}">+</button></div>`});
- $('#libList').innerHTML=h||'<p class="empty">לא נמצא רכיב.</p>'}
-$('#q').addEventListener('input',renderLib);
-$('#libList').addEventListener('dragstart',e=>{const p=e.target.closest('.pre');if(p){e.dataTransfer.setData('text/plain',p.dataset.k);e.dataTransfer.effectAllowed='copy'}});
-$('#libList').addEventListener('click',e=>{const b=e.target.closest('[data-add]');if(!b)return;const pr=PRESETS[+b.dataset.add];
- commit(()=>{const it=mkItem(pr.kind,JSON.parse(JSON.stringify(pr.o)));let r=selRow;
-  if(sel){const L=locate(sel);if(L){P.rows[L[0]].splice(L[1]+1,0,it);sel=it.id;return}}
-  const used=P.rows.map(rw=>rw.reduce((a,i)=>a+mods(i),0));if(used[r]+mods(it)>P.set.perRow){const f=used.findIndex(u=>u+mods(it)<=P.set.perRow);if(f>=0)r=f}
-  P.rows[r].push(it);sel=it.id});toast('נוסף: '+pr.he)});
-
-/* ============ inspector ============ */
-const opt=(list,v,lab=x=>x)=>list.map(x=>`<option value="${esc(x)}"${String(x)==String(v)?' selected':''}>${esc(lab(x))}</option>`).join('');
-function renderInsp(){const el=$('#insp');const it=sel&&byId(sel);
- if(!it){const st=P.set;const err=A.issues.filter(i=>i.sev=='err').length,warn=A.issues.length-err;
-  el.innerHTML=`<h3>סיכום הלוח</h3>
-  <div class="kv"><span>סוג</span><span>${st.type=='apartment'?'דירתי':'מסחרי / משני'}</span><span>הזנה</span><span>${st.supply=='3P'?'3×'+st.conn+'A':'1×'+st.conn+'A'} ${esc(st.earthing)}</span><span>מעגלים</span><span>${Object.keys(A.circ).length}</span><span>זרם ביקוש</span><span>${fmt(A.demand)} A</span><span>מודולים</span><span>${A.usedSum} / ${A.tot}</span><span>עלות חומרים</span><span>${nis(bom().mat)}</span></div>
-  <p class="note">לחצו על רכיב בלוח כדי לערוך אותו ואת המעגל שלו. לחיצה על שורה ריקה בוחרת אותה כיעד להוספה מהספרייה.</p>
-  <h3 style="margin-top:14px">בדיקות ${err?`<span class="tag err">${err} שגיאות</span>`:''} ${warn?`<span class="tag warn">${warn} אזהרות</span>`:''}</h3>
-  ${issuesHTML(A.issues.slice(0,8))}${A.issues.length>8?`<button class="btn sm" data-tab="checks">לכל ${A.issues.length} הבדיקות</button>`:''}`;return}
- const k=KINDS[it.kind],r=A.circ[it.id],c=it.c;
- let h=`<h3>${esc(desc(it))}</h3><div class="note" style="margin-top:-4px">${esc((MFRS[it.mfr]||MFRS.generic).name)} · ${esc(series(it))}</div>`;
- h+=`<div class="fld"><label>יצרן</label><select data-f="mfr">${opt(Object.keys(MFRS),it.mfr,m=>MFRS[m].name)}</select></div>`;
- if(k.poles&&k.poles.length>1)h+=`<div class="fld"><label>קטבים</label><select data-f="poles" data-num>${opt(k.poles,it.poles,p=>p+'P')}</select></div>`;
- if(k.In)h+=`<div class="fld"><label>זרם נקוב In</label><select data-f="In" data-num>${opt(k.In,it.In,a=>a+' A')}</select></div>`;
- if(k.curves)h+=`<div class="fld"><label>עקומה</label><select data-f="curve">${opt(k.curves,it.curve)}</select></div>`;
- if(k.icns)h+=`<div class="fld"><label>כושר ניתוק</label><select data-f="icn" data-num>${opt(k.icns,it.icn,a=>a+' kA')}</select></div>`;
- if(k.sens)h+=`<div class="fld"><label>רגישות IΔn</label><select data-f="sens" data-num>${opt(k.sens,it.sens,a=>a+' mA')}</select></div>`;
- if(k.types)h+=`<div class="fld"><label>סוג פחת</label><select data-f="type">${opt(k.types,it.type)}</select></div>`;
- if(it.flag)h+=`<ul class="iss"><li class="warn">${esc(it.flag)}<small>הרכיב נשאר מהיצרן הקודם</small></li></ul>`;
- h+=`<div class="kv"><span>רוחב</span><span>${mods(it)} מודולים</span><span>הפסד בזרם נקוב</span><span>${fmt(k.loss(it))} W</span>${k.icn&&!k.icns?`<span>כושר ניתוק</span><span>${k.icn} kA</span>`:''}<span>מחיר (דוגמה)</span><span>${nis(price(it))}</span></div>`;
- if(c&&r){const L=LOADS[c.load];
-  h+=`<h3 style="margin-top:14px">מעגל ${A.num[it.id]}</h3>
-  <div class="fld"><label>שם המעגל</label><input data-c="name" value="${esc(c.name)}" placeholder="למשל: שקעים סלון"></div>
-  <div class="fld"><label>סוג עומס</label><select data-c="load">${opt(Object.keys(LOADS),c.load,x=>LOADS[x].he)}</select></div>
-  <div class="fld"><label>הספק (kW)</label><input data-c="kw" type="number" step="0.1" min="0" value="${c.kw}"></div>
-  ${r.ph==1&&P.set.supply=='3P'?`<div class="fld"><label>פאזה</label><select data-c="phase">${opt(['L1','L2','L3'],c.phase)}</select></div>`:''}
-  <div class="fld"><label>אורך כבל (מ׳)</label><input data-c="len" type="number" step="1" min="1" value="${c.len}"></div>
-  <div class="fld"><label>שיטת התקנה</label><select data-c="method">${opt(Object.keys(METHODS),c.method,x=>METHODS[x])}</select></div>
-  <div class="fld"><label>חתך (ממ"ר)</label><select data-c="cs">${opt(['auto',...SIZES],c.cs,x=>x=='auto'?'אוטומטי ('+r.S+')':x)}</select></div>
-  ${it.kind=='mcb'?`<div class="fld"><label>פחת מגן</label><select data-c="rcd"><option value="auto"${c.rcd=='auto'?' selected':''}>לפי מיקום${r.rcd?' ('+esc(rcdName(r.rcd))+')':''}</option><option value="none"${c.rcd=='none'?' selected':''}>ללא פחת</option>${all().filter(i=>i.kind=='rcd').map(i=>`<option value="${i.id}"${c.rcd==i.id?' selected':''}>${esc(rcdName(i))}</option>`).join('')}</select></div>`:''}
-  <div class="kv"><span>זרם תכנון Ib</span><span>${fmt(r.Ib)} A</span><span>הגנה In</span><span>${it.In} A</span><span>כושר הולכה Iz</span><span>${fmt(r.Iz)} A</span><span>מפל מתח</span><span>${fmt(r.dU,2)} % (≤${L.du}%)</span><span>זרם תקלה בקצה</span><span>${fmt(r.ikEnd,0)} A</span></div>`;
-  h+=r.iss.length?issuesHTML(r.iss.map(([sev,msg,ref])=>({sev,msg,ref}))):`<ul class="iss"><li class="ok">Ib ≤ In ≤ Iz מתקיים, מפל המתח בגבול<small>IEC 60364-4-43</small></li></ul>`;
-  const rec=recommendIn(it);if(rec!=it.In&&k.In.includes(rec))h+=`<button class="btn sm" data-act="rec">התאם הגנה לעומס: ${rec}A</button>`}
- h+=`<div class="row-btns"><button class="btn sm" data-act="left">→ ימינה</button><button class="btn sm" data-act="right">שמאלה ←</button><button class="btn sm" data-act="up">שורה למעלה</button><button class="btn sm" data-act="down">שורה למטה</button><button class="btn sm" data-act="dup">שכפל</button><button class="btn sm" data-act="del" style="color:var(--err)">מחק</button></div>`;
- el.innerHTML=h}
-function rcdName(r){const L=locate(r.id);return 'פחת '+r.In+'A '+r.sens+'mA '+r.type+(L?' · שורה '+(L[0]+1):'')}
-function issuesHTML(list){if(!list.length)return '<ul class="iss"><li class="ok">אין ממצאים</li></ul>';return '<ul class="iss">'+list.map(i=>`<li class="${i.sev}"${i.id?` data-sel="${i.id}"`:''}>${esc(i.msg)}${i.ref?`<small>${esc(i.ref)}</small>`:''}</li>`).join('')+'</ul>'}
-$('#insp').addEventListener('change',e=>{const t=e.target,it=sel&&byId(sel);if(!it)return;
- commit(()=>{if(t.dataset.f){let v=t.value;if('num' in t.dataset)v=+v;it[t.dataset.f]=v;
-   if(t.dataset.f=='poles'&&it.kind=='mcb'&&P.set.supply=='3P'){}checkEquiv(it)}
-  if(t.dataset.c){let v=t.value;if(t.type=='number')v=Math.max(0,+v||0);if(t.dataset.c=='cs'&&v!='auto')v=+v;it.c[t.dataset.c]=v}})});
-$('#insp').addEventListener('click',e=>{const s=e.target.closest('[data-sel]');if(s){sel=s.dataset.sel;render();return}
- const tb=e.target.closest('[data-tab]');if(tb){tab=tb.dataset.tab;render();document.querySelector('.tabs').scrollIntoView({behavior:'smooth'});return}
- const b=e.target.closest('[data-act]');if(!b)return;const it=byId(sel);if(!it)return;const a=b.dataset.act;
- commit(()=>{const [r,x]=locate(it.id);const row=P.rows[r];
-  if(a=='del'){row.splice(x,1);sel=null}
-  else if(a=='dup'){const cp=JSON.parse(JSON.stringify(it));cp.id=nid();if(cp.c){cp.c.name='';cp.c.rcd='auto'}row.splice(x+1,0,cp);sel=cp.id}
-  else if(a=='left'&&x>0){row.splice(x,1);row.splice(x-1,0,it)}
-  else if(a=='right'&&x<row.length-1){row.splice(x,1);row.splice(x+1,0,it)}
-  else if(a=='up'&&r>0){row.splice(x,1);P.rows[r-1].push(it)}
-  else if(a=='down'&&r<P.rows.length-1){row.splice(x,1);P.rows[r+1].push(it)}
-  else if(a=='rec')it.In=recommendIn(it)})});
-
-/* ============ status strip ============ */
-function renderStatus(){const st=P.set,mx=Math.max(st.conn,...Object.values(A.ph))||1;
- const err=A.issues.filter(i=>i.sev=='err').length,warn=A.issues.length-err;
- const phHTML=(st.supply=='3P'?['L1','L2','L3']:['L1']).map(p=>`<div><span>${p}</span><span class="bar"><i style="width:${Math.min(100,A.ph[p]/mx*100)}%;background:${PHC[p]}"></i></span><span class="num">${fmt(A.ph[p])}A</span></div>`).join('');
- const hp=A.cap?A.heat/A.cap*100:0;
- $('#status').innerHTML=`<div class="st">מודולים בשימוש<b class="${A.free<0||A.used.some(u=>u>st.perRow)?'err':A.free<A.tot*st.reserve/100?'warn':''}">${A.usedSum} / ${A.tot}</b>${A.free>=0?A.free+' פנויים':'חריגה של '+(-A.free)}</div>
- <div class="st">עומס מחובר לפי פאזה<div class="ph">${phHTML}</div></div>
- <div class="st">חום (קירוב IEC/TR 60890)<b class="${hp>100?'err':hp>80?'warn':'ok'}">${fmt(A.heat)} / ${fmt(A.cap,0)} W</b>${fmt(hp,0)}% מיכולת הפיזור</div>
- <div class="st">בדיקות<b class="${err?'err':warn?'warn':'ok'}">${err?err+' שגיאות':warn?warn+' אזהרות':'תקין'}</b>${err&&warn?warn+' אזהרות':'ביקוש '+fmt(A.demand)+'A מתוך '+st.conn+'A'}</div>`;
- $('#bMeta').textContent=(st.type=='apartment'?'לוח דירתי':'לוח מסחרי')+' · '+(st.supply=='3P'?'3×':'1×')+st.conn+'A · '+(st.mat=='metal'?'מתכת':'פלסטיק')}
-
-/* ============ tabs ============ */
-const TABS=[['circ','מעגלים'],['checks','בדיקות'],['sld','תכנית חד-קווית'],['bom','כתב כמויות והצעת מחיר'],['set','הגדרות לוח']];
-function renderTabs(){const err=A.issues.filter(i=>i.sev=='err').length;
- $('#tabbar').innerHTML=TABS.map(([k,l])=>`<button role="tab" data-t="${k}" aria-selected="${tab==k}">${l}${k=='checks'?`<span class="cnt ${err?'err':A.issues.length?'warn':''}">${A.issues.length}</span>`:k=='circ'?`<span class="cnt">${Object.keys(A.circ).length}</span>`:''}</button>`).join('');
- const f={circ:paneCirc,checks:paneChecks,sld:paneSLD,bom:paneBOM,set:paneSet}[tab];$('#pane').innerHTML=f();if(tab=='sld')drawSLD()}
-$('#tabbar').addEventListener('click',e=>{const b=e.target.closest('[data-t]');if(b){tab=b.dataset.t;renderTabs()}});
-
-function paneCirc(){const inc=A.inc;const list=all().filter(i=>isCirc(i,inc));
- if(!list.length)return '<p class="empty">אין עדיין מעגלים. הוסיפו מאמ"תים מהספרייה, הריצו את אשף הלוח הדירתי, או ייבאו טבלת עומסים.</p>';
- const tri=P.set.supply=='3P';
- return `<div class="toolbar"><button class="btn sm" data-a="bal">איזון פאזות אוטומטי</button><button class="btn sm" data-a="rec">התאם הגנות לעומס</button><button class="btn sm" data-a="cab">חתך אוטומטי לכל המעגלים</button><span class="sp"></span><span class="note">שינוי בטבלה מתעדכן מיד בחזית, בחישובים וב-BOM</span></div>
- <div class="scroll"><table class="t"><thead><tr><th>#</th><th>שם המעגל</th><th>סוג עומס</th><th class="n">kW</th><th>פאזה</th><th>הגנה</th><th class="n">אורך מ׳</th><th>התקנה</th><th class="n">חתך</th><th class="n">Ib A</th><th class="n">Iz A</th><th class="n">ΔU %</th><th>פחת</th><th>מצב</th></tr></thead><tbody>
- ${list.map(it=>{const c=it.c,r=A.circ[it.id];const e=r.iss.some(i=>i[0]=='err'),w=r.iss.length;
-  return `<tr data-id="${it.id}" class="${it.id==sel?'sel':''}"><td class="n">${A.num[it.id]}</td>
-  <td><input data-c="name" value="${esc(c.name)}" placeholder="ללא שם" aria-label="שם המעגל"></td>
-  <td><select data-c="load" aria-label="סוג עומס">${opt(Object.keys(LOADS),c.load,x=>LOADS[x].he)}</select></td>
-  <td class="n"><input data-c="kw" type="number" step="0.1" min="0" value="${c.kw}" aria-label="הספק"></td>
-  <td>${r.ph==3?'<span class="tag">3φ</span>':tri?`<select data-c="phase" aria-label="פאזה">${opt(['L1','L2','L3'],c.phase)}</select>`:'L1'}</td>
-  <td style="white-space:nowrap">${esc(poleTxt(it)+' '+rating(it).split(' ')[0])}</td>
-  <td class="n"><input data-c="len" type="number" min="1" value="${c.len}" aria-label="אורך"></td>
-  <td><select data-c="method" aria-label="שיטת התקנה">${opt(Object.keys(METHODS),c.method)}</select></td>
-  <td class="n"><select data-c="cs" aria-label="חתך">${opt(['auto',...SIZES],c.cs,x=>x=='auto'?'אוטו׳ '+r.S:x)}</select></td>
-  <td class="n">${fmt(r.Ib)}</td><td class="n">${fmt(r.Iz)}</td><td class="n">${fmt(r.dU,2)}</td>
-  <td style="white-space:nowrap">${r.rcd?esc(r.rcd.sens+'mA '+r.rcd.type):'<span class="tag warn">אין</span>'}</td>
-  <td>${e?'<span class="tag err">שגיאה</span>':w?'<span class="tag warn">אזהרה</span>':'<span class="tag ok">תקין</span>'}</td></tr>`}).join('')}
- </tbody></table></div><p class="note">כושר הולכה לפי IEC 60364-5-52 (נחושת, בידוד PVC) עם מקדם טמפרטורה ${KT[P.set.amb]} (${P.set.amb}°C) ומקדם קיבוץ ${KG[Math.min(9,P.set.group)]} (${P.set.group} מעגלים יחד). מפל מתח בלי ריאקטנס.</p>`}
-$('#pane').addEventListener('change',e=>{const t=e.target;const tr=t.closest('tr[data-id]');
- if(tr&&t.dataset.c){const it=byId(tr.dataset.id);commit(()=>{let v=t.value;if(t.type=='number')v=Math.max(0,+v||0);if(t.dataset.c=='cs'&&v!='auto')v=+v;it.c[t.dataset.c]=v});return}
- if(t.dataset.s){commit(()=>{let v=t.value;if(t.type=='number'||'num' in t.dataset)v=+v;P.set[t.dataset.s]=v;if(t.dataset.s=='supply'&&v=='1P')autoBalance()})}});
-$('#pane').addEventListener('input',e=>{const t=e.target;if(t.dataset.q){P.set[t.dataset.q]=t.value;save();const q=$('#qdoc');if(q)q.outerHTML=quoteHTML()}});
-$('#pane').addEventListener('click',e=>{const t=e.target;
- const tr=t.closest('tr[data-id]');if(tr&&!t.closest('input,select')){sel=tr.dataset.id;render();return}
- const s=t.closest('[data-sel]');if(s){sel=s.dataset.sel;render();$('.board').scrollIntoView({behavior:'smooth'});return}
- const a=t.closest('[data-a]')?.dataset.a;if(!a)return;
- if(a=='bal')commit(autoBalance);
- if(a=='rec')commit(()=>all().forEach(i=>{if(isCirc(i,A.inc)&&i.kind!='mccb')i.In=recommendIn(i)}));
- if(a=='cab')commit(()=>all().forEach(i=>{if(i.c)i.c.cs='auto'}));
- if(a=='csv')copyText(bomCSV(),'כתב הכמויות הועתק (CSV) – אפשר להדביק באקסל');
- if(a=='csvdl')download('BOM-'+P.name+'.csv',bomCSV(),'text/csv');
- if(a=='print')window.print();
- if(a=='svgdl')download('single-line-'+P.name+'.svg',$('#sld').outerHTML,'image/svg+xml');
-});
-
-function paneChecks(){const e=A.issues.filter(i=>i.sev=='err'),w=A.issues.filter(i=>i.sev=='warn');
- return `<p style="margin-top:0">${e.length?e.length+' שגיאות שחייבים לתקן':'אין שגיאות'}${w.length?', '+w.length+' אזהרות לבדיקה':''}. לחיצה על ממצא מסמנת את הרכיב בלוח.</p>
- ${issuesHTML(A.issues)}
- <p class="note">הבדיקות הן כלי עזר למתכנן ואינן מחליפות תכנון וחתימה של חשמלאי או מהנדס בעל רישיון, או אימות תכן לפי ת"י 61439. כללי החישוב הם ערכת דוגמה שעוד לא אושרה על ידי מהנדס.</p>`}
-
-/* ============ single-line diagram ============ */
-function paneSLD(){return `<div class="toolbar"><span class="note">נגזרת אוטומטית מהלוח: הזנה ← מפסק ראשי ← פחתים ← מעגלים</span><span class="sp"></span>${framed?'':'<button class="btn sm" data-a="svgdl">הורדת SVG</button>'}</div><div class="scroll" style="background:#fff;border-radius:8px;border:1px solid var(--line)"><svg id="sld"></svg></div>`}
-function drawSLD(){const svg=$('#sld');if(!svg)return;const inc=A.inc,st=P.set;
- const leaves=[];const groups=[];
- for(const it of all()){if(it.kind=='rcd'){const ch=all().filter(i=>A.circ[i.id]&&A.circ[i.id].rcd===it);groups.push({h:it,ch});}
+/* ================= single-line (string, reused in PDF) ================= */
+function sldSVG(){const ch=chain(),items=all();const groups=[];
+ for(const it of items){if(it.kind=='rcd')groups.push({h:it,ch:items.filter(i=>i.kind=='mcb'&&upRcd(i)===it)});
   else if(it.kind=='spd')groups.push({h:it,ch:[]});
-  else if(A.circ[it.id]&&!(A.circ[it.id].rcd&&A.circ[it.id].rcd.kind=='rcd'))groups.push({h:null,ch:[it]})}
- const CW=62;let col=0;groups.forEach(g=>{g.c0=col;col+=Math.max(1,g.ch.length)});
- const W=Math.max(420,col*CW+80),H=470,x0=50;const X=c=>x0+c*CW+CW/2;
- const T=(x,y,t,o='')=>`<text x="${x}" y="${y}" ${o}>${esc(t)}</text>`;
- const brk=(x,y,lab,rc)=>`<line x1="${x}" y1="${y}" x2="${x}" y2="${y+10}"/><line x1="${x}" y1="${y+10}" x2="${x-8}" y2="${y+28}"/><path d="M${x-3} ${y+7}l6 6m0-6l-6 6"/><line x1="${x}" y1="${y+30}" x2="${x}" y2="${y+42}"/>${rc?`<ellipse cx="${x}" cy="${y+36}" rx="7" ry="3" fill="none"/>`:''}${T(x+9,y+24,lab,'font-size="9" fill="#333" stroke="none"')}`;
- const mx=X(col-1)||X(0);let s=`<g stroke="#222" stroke-width="1.2" fill="none" font-family="Heebo,Arial">`;
- const ix=X(0)+(mx-X(0))/2;
- s+=`</g><g font-family="Heebo,Arial" font-size="10" fill="#222">${T(ix,16,'הזנה '+(st.supply=='3P'?'3×':'1×')+st.conn+'A · '+st.earthing+' · Ik='+st.ik+'kA','text-anchor="middle" font-weight="700"')}</g><g stroke="#222" stroke-width="1.2" fill="none">`;
- s+=`<line x1="${ix}" y1="22" x2="${ix}" y2="34"/>`+brk(ix,34,inc?(inc.kind=='mccb'?'MCCB ':'')+inc.poles+'P '+inc.In+'A':'אין מפסק ראשי');
- s+=`<line x1="${ix}" y1="76" x2="${ix}" y2="92"/><line x1="${X(0)-14}" y1="92" x2="${mx+14}" y2="92" stroke-width="3.2"/>`;
- let txt='';
+  else if(isCirc(it)&&!(it.kind=='mcb'&&upRcd(it)))groups.push({h:null,ch:[it]})}
+ const CW=60;let col=0;groups.forEach(g=>{g.c0=col;col+=Math.max(1,g.ch.length)});
+ const W=Math.max(460,col*CW+90),H=480,x0=50,X=c=>x0+c*CW+CW/2;
+ const T=(x,y,t,o='')=>{const he=/[\u0590-\u05FF]/.test(String(t));if(he){o+=' direction="rtl"';if(!/text-anchor/.test(o))o+=' text-anchor="end"'}return `<text x="${x}" y="${y}" ${o}>${esc(t)}</text>`};
+ const brk=(x,y,rc)=>`<line x1="${x}" y1="${y}" x2="${x}" y2="${y+10}"/><line x1="${x}" y1="${y+10}" x2="${x-8}" y2="${y+28}"/><path d="M${x-3} ${y+7}l6 6m0-6l-6 6"/><line x1="${x}" y1="${y+30}" x2="${x}" y2="${y+42}"/>${rc?`<ellipse cx="${x}" cy="${y+36}" rx="7" ry="3"/>`:''}`;
+ const last=col?X(col-1):X(0),ix=col?X(0)+(last-X(0))/2:X(0);let s='',txt='';
+ txt+=T(ix,16,'הזנה '+(P.supply=='3P'?'תלת-פאזית':P.supply=='1P'?'חד-פאזית':'')+(P.feed?' · כבל '+P.feed:' · כבל הזנה: לא ידוע'),'text-anchor="middle" font-weight="700"');
+ s+=`<line x1="${ix}" y1="22" x2="${ix}" y2="34"/>`+brk(ix,34);
+ txt+=T(ix+12,58,ch.inc?('מפסק ראשי '+(ch.inc.poles?ch.inc.poles+'P ':'')+(ch.inc.In?ch.inc.In+'A':'?A')):'מפסק ראשי לא זוהה','font-size="9.5"');
+ s+=`<line x1="${ix}" y1="76" x2="${ix}" y2="92"/><line x1="${X(0)-16}" y1="92" x2="${last+16}" y2="92" stroke-width="3.2"/>`;
  groups.forEach(g=>{const n=Math.max(1,g.ch.length),gx=X(g.c0)+(n-1)*CW/2;
-  if(g.h&&g.h.kind=='spd'){s+=`<line x1="${gx}" y1="92" x2="${gx}" y2="120"/><rect x="${gx-8}" y="120" width="16" height="24"/><path d="M${gx-2} 124l-3 8h5l-3 8"/><line x1="${gx}" y1="144" x2="${gx}" y2="156"/><line x1="${gx-8}" y1="156" x2="${gx+8}" y2="156"/><line x1="${gx-5}" y1="160" x2="${gx+5}" y2="160"/><line x1="${gx-2}" y1="164" x2="${gx+2}" y2="164"/>`;txt+=T(gx,180,'מגן ברקים','text-anchor="middle"');return}
+  if(g.h&&g.h.kind=='spd'){s+=`<line x1="${gx}" y1="92" x2="${gx}" y2="120"/><rect x="${gx-8}" y="120" width="16" height="24"/><path d="M${gx-2} 124l-3 8h5l-3 8"/><line x1="${gx}" y1="144" x2="${gx}" y2="156"/><line x1="${gx-8}" y1="156" x2="${gx+8}" y2="156"/><line x1="${gx-5}" y1="160" x2="${gx+5}" y2="160"/><line x1="${gx-2}" y1="164" x2="${gx+2}" y2="164"/>`;txt+=T(gx,182,'מגן ברקים','text-anchor="middle" font-size="9"');return}
   let by=92;
-  if(g.h){s+=`<line x1="${gx}" y1="92" x2="${gx}" y2="104"/>`+brk(gx,104,'',true)+`<line x1="${gx}" y1="146" x2="${gx}" y2="158"/>`;
-   txt+=T(gx+12,124,g.h.poles+'P '+g.h.In+'A','font-size="9"')+T(gx+12,136,g.h.sens+'mA '+g.h.type,'font-size="9"');
+  if(g.h){s+=`<line x1="${gx}" y1="92" x2="${gx}" y2="104"/>`+brk(gx,104,true)+`<line x1="${gx}" y1="146" x2="${gx}" y2="158"/>`;
+   txt+=T(gx+11,122,(g.h.poles?g.h.poles+'P ':'')+(g.h.In?g.h.In+'A':'?A'),'font-size="9"')+T(gx+11,134,(g.h.sens?g.h.sens:'?')+'mA'+(g.h.rtype?' '+g.h.rtype:''),'font-size="9"');
    if(g.ch.length>1)s+=`<line x1="${X(g.c0)}" y1="158" x2="${X(g.c0+n-1)}" y2="158" stroke-width="2.2"/>`;by=158}
-  g.ch.forEach((it,i)=>{const x=X(g.c0+i),r=A.circ[it.id];s+=`<line x1="${x}" y1="${by}" x2="${x}" y2="190"/>`+brk(x,190,'',it.kind=='rcbo')+`<line x1="${x}" y1="232" x2="${x}" y2="262"/><path d="M${x-4} 262l4 7 4-7"/>`;
-   const bad=r.iss.some(q=>q[0]=='err');
-   txt+=T(x,284,A.num[it.id],`text-anchor="middle" font-weight="700" font-size="11" fill="${bad?'#c0261c':'#222'}"`)+T(x,298,poleTxt(it)+' '+it.curve+it.In,'text-anchor="middle" font-size="9"')+T(x,310,(r.ph==3?'5×':'3×')+r.S,'text-anchor="middle" font-size="9"')+T(x,322,r.ph==3?'3φ':(st.supply=='1P'?'L1':it.c.phase),`text-anchor="middle" font-size="9" fill="${r.ph==3?'#222':PHX[it.c.phase]}"`)+T(x,334,fmt(it.c.kw)+'kW','text-anchor="middle" font-size="9"');
-   txt+=`<text transform="translate(${x+3} 344) rotate(90)" font-size="9.5" fill="#333">${esc((it.c.name||LOADS[it.c.load].he).slice(0,22))}</text>`})});
- s+=`</g><g font-family="Heebo,Arial" font-size="10" fill="#222" direction="ltr">${txt}</g>`;
- svg.setAttribute('viewBox',`0 0 ${W} ${H}`);svg.setAttribute('width',W);svg.setAttribute('height',H);svg.setAttribute('xmlns','http://www.w3.org/2000/svg');svg.innerHTML=s}
+  g.ch.forEach((it,i)=>{const x=X(g.c0+i);s+=`<line x1="${x}" y1="${by}" x2="${x}" y2="190"/>`+brk(x,190,it.kind=='rcbo')+`<line x1="${x}" y1="232" x2="${x}" y2="262"/><path d="M${x-4} 262l4 7 4-7"/>`;
+   const c=it.c||{},ph=c.phase;
+   txt+=T(x,284,ch.num[it.id],'text-anchor="middle" font-weight="700" font-size="11"')+T(x,298,(it.poles?it.poles+'P ':'')+(rating(it)||'?'),'text-anchor="middle" font-size="9"')
+   +T(x,310,c.cable&&c.cable!='?'?c.cable+' ממ"ר':'חתך ?','text-anchor="middle" font-size="8.5"')+T(x,322,PHX[ph]?ph:(it.poles>=3?'3φ':'פאזה ?'),`text-anchor="middle" font-size="9" fill="${PHX[ph]||'#666'}"`);
+   if(it.kind=='rcbo')txt+=T(x,334,(it.sens||'?')+'mA','text-anchor="middle" font-size="8.5"');
+   txt+=`<text transform="translate(${x+3} 344) rotate(90)" font-size="9.5" direction="rtl" text-anchor="end" fill="${c.name?'#222':'#888'}">${esc((c.name||'לא ידוע').slice(0,22))}</text>`})});
+ return {W,H,s:`<g stroke="#222" stroke-width="1.2" fill="none">${s}</g><g font-family="Arial,Heebo,sans-serif" font-size="10" fill="#222">${txt}</g>`}}
 
-/* ============ BOM & quote ============ */
-function bom(){const m=new Map();for(const it of all()){const key=[it.mfr,series(it),desc(it)].join('|');const o=m.get(key)||{mfr:(MFRS[it.mfr]||MFRS.generic).name,ser:series(it),d:desc(it),q:0,p:price(it)};o.q++;m.set(key,o)}
- const st=P.set,lines=[...m.values()].sort((a,b)=>b.p*b.q-a.p*a.q);
- const encP=Math.round(st.mat=='metal'?160+st.rows*st.perRow*6.5:45+st.rows*st.perRow*3.2);
- lines.unshift({mfr:st.mat=='metal'?'Rittal':MFRS[P.mfr].name,ser:'מעטפת',d:`מעטפת ${st.mat=='metal'?'מתכת':'פלסטיק'} ${st.rows} שורות × ${st.perRow} מודולים, עומק ${st.depth} מ"מ`,q:1,p:encP});
- const combs=P.rows.filter(r=>r.some(i=>i.kind=='mcb'||i.kind=='rcd')).length;
- if(combs)lines.push({mfr:MFRS[P.mfr].name,ser:'אביזרים',d:'פס גישור (מסרק) לשורה',q:combs,p:Math.round(48*MFRS[P.mfr].f)});
- lines.push({mfr:'גנרי',ser:'אביזרים',d:'פסי אפס והארקה, מהדקים, שילוט ומפתח מעגלים',q:1,p:120});
- const mat=lines.reduce((a,l)=>a+l.p*l.q,0),labor=A.usedSum*st.laborMod,mk=mat*st.markup/100,sub=mat+mk+labor,vat=sub*st.vat/100;
- return {lines,mat,labor,mk,sub,vat,total:sub+vat}}
-function paneBOM(){const b=bom(),st=P.set;
- return `<div class="toolbar"><button class="btn sm" data-a="csv">העתקת CSV</button>${framed?'':'<button class="btn sm" data-a="csvdl">הורדת CSV</button><button class="btn sm" data-a="print">הדפסת הצעת מחיר</button>'}<span class="sp"></span>
- <label class="note">שם העסק <input data-q="company" value="${esc(st.company)}" style="border:1px solid var(--line);border-radius:6px;padding:4px 6px;background:var(--sf2)"></label>
- <label class="note">לקוח <input data-q="customer" value="${esc(st.customer)}" style="border:1px solid var(--line);border-radius:6px;padding:4px 6px;background:var(--sf2)"></label></div>
- <div class="scroll noprint"><table class="t stack"><thead><tr><th class="n">כמות</th><th>יצרן</th><th>סדרה</th><th>תיאור</th><th class="n">מחיר יח׳</th><th class="n">סה"כ</th></tr></thead><tbody>
- ${b.lines.map(l=>`<tr><td class="n">${l.q}</td><td>${esc(l.mfr)}</td><td>${esc(l.ser)}</td><td>${esc(l.d)}</td><td class="n">${nis(l.p)}</td><td class="n">${nis(l.p*l.q)}</td></tr>`).join('')}
- </tbody></table></div><p class="note noprint">מחירי דוגמה בלבד. מק"טים ומחירים אמיתיים מגיעים מיבוא מחירוני ספקים (BMEcat / Excel) בשלב הבא.</p>
- <h3 class="noprint" style="margin:18px 0 8px">הצעת מחיר</h3>${quoteHTML()}`}
-function quoteHTML(){const b=bom(),st=P.set;const d=new Date();const ds=d.getDate()+'.'+(d.getMonth()+1)+'.'+d.getFullYear();
- return `<div class="quote" id="qdoc"><h2>הצעת מחיר – ${esc(P.name)}</h2><div style="color:#555">${esc(st.company||'שם העסק')} · ללקוח: ${esc(st.customer||'—')} · ${ds}</div>
- <p style="margin:12px 0 0">אספקה והרכבה של ${st.type=='apartment'?'לוח חשמל דירתי':'לוח חשמל'} ${st.supply=='3P'?'תלת-פאזי 3×':'חד-פאזי 1×'}${st.conn}A, ${Object.keys(A.circ).length} מעגלים, מעטפת ${st.rows}×${st.perRow} מודולים עם ${Math.max(0,A.free)} מודולים שמורים להרחבה.</p>
- <table><thead><tr><th class="n">כמות</th><th>פריט</th><th class="n">סה"כ</th></tr></thead><tbody>
- ${b.lines.map(l=>`<tr><td class="n">${l.q}</td><td>${esc(l.d)} · ${esc(l.mfr)}</td><td class="n">${nis(l.p*l.q*(1+st.markup/100))}</td></tr>`).join('')}
- <tr><td class="n">${A.usedSum}</td><td>עבודת הרכבה וחיווט (מודולים)</td><td class="n">${nis(b.labor)}</td></tr>
- <tr class="tot"><td></td><td>סה"כ לפני מע"מ</td><td class="n">${nis(b.sub)}</td></tr>
- <tr><td></td><td>מע"מ ${st.vat}%</td><td class="n">${nis(b.vat)}</td></tr>
- <tr class="tot"><td></td><td>סה"כ לתשלום</td><td class="n">${nis(b.total)}</td></tr></tbody></table>
- <p style="font-size:12px;color:#666;margin-top:14px">ההצעה בתוקף ל-30 יום. התכנון כפוף לבדיקה ולאישור של חשמלאי מוסמך. מחירים לדוגמה.</p></div>`}
-function bomCSV(){const b=bom();const q=v=>'"'+String(v).replace(/"/g,'""')+'"';
- return '﻿'+[['כמות','יצרן','סדרה','תיאור','מחיר יחידה','סה"כ'].map(q).join(','),...b.lines.map(l=>[l.q,l.mfr,l.ser,l.d,l.p,l.p*l.q].map(q).join(','))].join('\n')}
+/* ================= photos ================= */
+async function addFiles(files){const list=[...files].filter(f=>/^image\//.test(f.type));if(!list.length)return;let n=0;
+ for(const f of list){try{const url=URL.createObjectURL(f);const img=new Image();img.src=url;await img.decode();const sc=Math.min(1,1600/Math.max(img.naturalWidth,img.naturalHeight));
+  const c=document.createElement('canvas');c.width=Math.round(img.naturalWidth*sc);c.height=Math.round(img.naturalHeight*sc);c.getContext('2d').drawImage(img,0,0,c.width,c.height);URL.revokeObjectURL(url);
+  P.photos.push({id:nid(),data:c.toDataURL('image/jpeg',.82),w:c.width,h:c.height});n++}catch(e){toast('תמונה אחת לא נטענה')}}
+ save();render();if(n)toast(n==1?'התמונה נוספה':n+' תמונות נוספו')}
 
-/* ============ settings ============ */
-function paneSet(){const st=P.set;const F=(lab,k,inner)=>`<div class="fld"><label>${lab}</label>${inner}</div>`;
- const S=(k,list,lab,num)=>`<select data-s="${k}"${num?' data-num':''}>${opt(list,st[k],lab)}</select>`;
- const N=(k,step=1,min=0)=>`<input type="number" data-s="${k}" value="${st[k]}" step="${step}" min="${min}">`;
- return `<div class="sets">
- <h4>הזנה ושיטת הארקה</h4>
- ${F('סוג לוח','type',S('type',['apartment','commercial'],x=>x=='apartment'?'דירתי / ביתי':'מסחרי / משני'))}
- ${F('הזנה','supply',S('supply',['1P','3P'],x=>x=='3P'?'תלת-פאזית 400V':'חד-פאזית 230V'))}
- ${F('גודל חיבור (A)','conn',S('conn',[25,40,63,80,100,160,250],x=>x+' A',1))}
- ${F('שיטת הארקה','earthing',S('earthing',['TN-C-S','TN-S','TT']))}
- ${F('זרם קצר בכניסה (kA)','ik',N('ik',.5,1))}
- ${F('עכבת לולאה חיצונית Ze (Ω)','ze',N('ze',.05,0))}
- <h4>כבלים וביקוש</h4>
- ${F('טמפרטורת סביבה','amb',S('amb',Object.keys(KT).map(Number),x=>x+'°C',1))}
- ${F('מעגלים בקבוצה','group',N('group',1,1))}
- ${F('מקדם ביקוש','div',N('div',.05,.1))}
- ${F('סף חוסר איזון (%)','imbal',N('imbal',1,1))}
- <h4>מעטפת</h4>
- ${F('חומר','mat',S('mat',['plastic','metal'],x=>x=='metal'?'מתכת':'פלסטיק'))}
- ${F('שורות DIN','rows',S('rows',[1,2,3,4,5,6],x=>x,1))}
- ${F('מודולים בשורה','perRow',S('perRow',[12,13,18,24],x=>x,1))}
- ${F('עומק (מ"מ)','depth',S('depth',[90,100,120,150,200,250],x=>x,1))}
- ${F('רזרבה (%)','reserve',N('reserve',5,0))}
- ${F('עליית טמפ׳ מותרת (K)','dT',N('dT',1,5))}
- <h4>תמחור</h4>
- ${F('רווח על חומרים (%)','markup',N('markup',1,0))}
- ${F('עבודה למודול (₪)','laborMod',N('laborMod',1,0))}
- ${F('מע"מ (%)','vat',N('vat',1,0))}
- </div><p class="note">ערכי ברירת המחדל הם הנחות עבודה לדוגמה. את זרם הקצר ואת Ze מקבלים מחברת החשמל או ממדידה.</p>`}
+/* ================= steps ================= */
+const STEPS=['צילום','בדיקה ותיקון','מעגלים','דוח PDF'];
+function canGo(s){if(s<=1)return true;if(!all().length)return false;if(s>=3&&pending().length)return false;return true}
+function renderSteps(){$('#steps').innerHTML=STEPS.map((l,i)=>{const s=i+1;return `<button data-step="${s}"${P.step==s?' aria-current="step"':''} class="${P.step>s?'done':''}"${canGo(s)?'':' disabled'}><b>${s}</b>${l}</button>`}).join('')}
+$('#steps').addEventListener('click',e=>{const b=e.target.closest('[data-step]');if(b&&!b.disabled)go(+b.dataset.step)});
+function go(s){if(!canGo(s))return;P.step=s;save();render();scrollTo(0,0)}
+function render(){if(P.step>1&&!canGo(P.step))P.step=all().length?2:1;renderSteps();const m=$('#main');
+ m.innerHTML=P.step==1?step1():P.step==2?step2():P.step==3?step3():step4();
+ if(P.step==2)bindFront();
+ renderFoot()}
+function renderFoot(){const f=$('#foot');const pend=pending().length;let h='';
+ if(P.step==1){const can=all().length>0;h=`<span class="msg">${can?all().length+' רכיבים בלוח':'צלמו את הלוח ולחצו "זיהוי רכיבים"'}</span><button class="btn pri" data-go="2"${can?'':' disabled'}>לבדיקה ←</button>`}
+ if(P.step==2)h=`<button class="btn" data-go="1">→ צילום</button><span class="msg">${pend?pend+' רכיבים ממתינים לאישור':'כל הרכיבים אושרו'}</span><button class="btn pri" data-go="3"${pend?' disabled':''}>למעגלים ←</button>`;
+ if(P.step==3)h=`<button class="btn" data-go="2">→ בדיקה</button><span class="msg">${chain().n} מעגלים</span><button class="btn pri" data-go="4">לדוח ←</button>`;
+ if(P.step==4)h=`<button class="btn" data-go="3">→ מעגלים</button><span class="msg"></span><button class="btn pri" data-a="pdf">הורדת PDF</button>`;
+ f.innerHTML=h}
+$('#foot').addEventListener('click',e=>{const g=e.target.closest('[data-go]');if(g&&!g.disabled)go(+g.dataset.go);if(e.target.closest('[data-a=pdf]'))makePDF(e.target.closest('button'))});
 
-/* ============ generators ============ */
-function circ(load,kw,name,o={}){return {load,kw,name,len:o.len||18,method:o.method||'B2',cs:'auto',rcd:'auto',phase:'L1'}}
-function addMcb(list,In,curve,c,poles=1){list.push({kind:'mcb',o:{poles,In,curve,c}})}
-function buildApartment(w){const tri=w.supply=='3P';P={v:1,name:w.name||'לוח דירתי',mfr:w.mfr,set:{...DEFSET,type:'apartment',supply:w.supply,conn:w.conn,div:.6},rows:[[]]};
- const it=(k,o)=>mkItem(k,o,w.mfr);const out=[];
- const head=[it('main',{poles:tri?4:2,In:w.conn}),it('spd',{poles:tri?4:2})];if(tri)head.push(it('lamp',{}));
- const lights=Math.ceil(w.rooms/2)+1;for(let i=0;i<lights;i++)addMcb(out,10,'B',circ('light',.6,'תאורה '+(i+1),{len:16}));
- const rn=['סלון','חדר שינה','חדר ילדים','חדר עבודה','חדר ילדים 2','חדר אורחים','ממ"ד'];
- for(let i=0;i<w.rooms;i++)addMcb(out,16,'C',circ('socket',1.5,'שקעים '+(rn[i]||'חדר '+(i+1)),{len:20}));
- addMcb(out,16,'C',circ('kitchen',2,'שקעי מטבח 1',{len:12}));addMcb(out,16,'C',circ('kitchen',2,'שקעי מטבח 2',{len:12}));
- for(let i=0;i<w.baths;i++)addMcb(out,16,'C',circ('wet',1.5,'חדר רחצה '+(i+1),{len:14}));
- for(let i=0;i<w.acs;i++){const kw=+w.acKw;addMcb(out,kw>2.6?20:16,'C',circ('ac',kw,'מזגן '+(i+1),{len:16}))}
- if(w.heater)addMcb(out,16,'C',circ('heater',2.5,'דוד חשמל',{len:10}));
- if(w.cook=='ind3'&&tri)addMcb(out,16,'C',circ('cook',7.2,'כיריים אינדוקציה',{len:8}),3);
- else if(w.cook!='gas')addMcb(out,32,'C',circ('cook',6.5,'כיריים אינדוקציה',{len:8}));
- if(w.oven)addMcb(out,16,'C',circ('cook',3,'תנור',{len:8}));
- if(w.washer)addMcb(out,16,'C',circ('appl',2.2,'מכונת כביסה',{len:12}));
- if(w.dryer)addMcb(out,16,'C',circ('appl',2.5,'מייבש כביסה',{len:12}));
- if(w.dish)addMcb(out,16,'C',circ('appl',2,'מדיח כלים',{len:10}));
- // RCD groups (4P 40A type A on 3-phase, 2P on single phase), at most 6 circuits each
- const items=[...head];const groupSize=tri?6:5;let g=[];
- const flush=()=>{if(!g.length)return;items.push(it('rcd',{poles:tri?4:2,In:40,sens:30,type:'A'}),...g);g=[]};
- for(const o of out){g.push(it(o.kind,o.o));if(g.length>=groupSize)flush()}flush();
- if(w.ev=='1p')items.push(it('rcbo',{poles:2,In:32,curve:'C',sens:30,type:'A',c:circ('ev',7.4,'עמדת טעינה',{len:25})}));
- if(w.ev=='3p'&&tri){items.push(it('rcd',{poles:4,In:40,sens:30,type:'B'}));items.push(it('mcb',{poles:3,In:16,curve:'C',c:circ('ev',11,'עמדת טעינה',{len:25})}))}
- if(w.heater){items.push(it('timer',{}),it('ctr',{poles:2,In:25}))}
- P.rows=[items];fitEnclosure();P.set.rows=Math.max(P.set.rows,2);syncRows();
- for(let i=0;i<Math.min(2,Math.floor(P.set.perRow/6));i++)P.rows[0].push(it('blank',{}));
- autoBalance();arrangeFit()}
-function buildCommercial(){P={v:1,name:'לוח משרדים – קומה 2',mfr:P?.mfr||'schneider',set:{...DEFSET,type:'commercial',supply:'3P',conn:100,div:.7,mat:'metal',depth:150,ik:10,group:3,markup:22},rows:[[]]};
- const it=(k,o)=>mkItem(k,k=='mcb'?{icn:10,...o}:o);const items=[it('main',{poles:4,In:100}),it('meter',{poles:4}),it('lamp',{}),it('spd',{poles:4})];
- const grp=(defs)=>{items.push(it('rcd',{poles:4,In:63,sens:30,type:'A'}));defs.forEach(d=>items.push(it('mcb',d)))};
- grp([1,2,3,4].map(i=>({poles:1,In:16,curve:'C',c:circ('socket',1.8,'שקעים חלל פתוח '+i,{len:30})})).concat([{poles:1,In:16,curve:'C',c:circ('kitchen',2.5,'מטבחון',{len:25})},{poles:1,In:20,curve:'C',c:circ('other',2.8,'חדר שרתים',{len:15})}]));
- grp([1,2,3,4,5,6].map(i=>({poles:1,In:10,curve:'B',c:circ('light',.9,'תאורה אזור '+i,{len:35})})));
- items.push(it('rcd',{poles:4,In:63,sens:300,type:'A'}));
- items.push(it('mcb',{poles:3,In:25,curve:'C',c:circ('ac',9,'מזגן VRF 1',{len:25,method:'C'})}),it('mcb',{poles:3,In:25,curve:'C',c:circ('ac',9,'מזגן VRF 2',{len:30,method:'C'})}));
- items.push(it('mcb',{poles:3,In:16,curve:'D',c:circ('motor',4,'משאבת סחרור',{len:20,method:'C'})}));
- items.push(it('timer',{}),it('ctr',{poles:4,In:25}),it('ctr',{poles:4,In:25}));
- P.rows=[items];P.set.perRow=24;P.set.rows=4;syncRows();autoBalance();arrangeFit();
- for(let i=0;i<4;i++)P.rows[3].push(it('blank',{}))}
+/* ---------- step 1 ---------- */
+function field(lab,k,ph=''){return `<div class="fld"><label for="f_${k}">${lab}</label><input id="f_${k}" data-p="${k}" value="${esc(P[k])}" placeholder="${esc(ph)}"></div>`}
+function step1(){const hasP=P.photos.length;let rec='';
+ if(recogState?.run)rec=`<div class="status run"><span class="spin"></span><span id="recProg">מזהה רכיבים בתמונות… זה לוקח בדרך כלל עד דקה.</span> <button class="btn sm" data-a="stop">עצירה</button></div>`;
+ else if(recogState?.err)rec=`<div class="status err">${esc(recogState.err)}</div>`;
+ const avail=!capsReady?'<p class="mut">בודק זמינות זיהוי אוטומטי…</p>':(sampleFn&&imgOK)?'':`<div class="status warn">זיהוי אוטומטי מהתמונה פועל כשהמערכת פתוחה בתוך Claude. כאן אפשר לבנות את הלוח ידנית מול התמונה.</div>`;
+ return `<div class="grid2">
+ <section class="card"><h2>צילום הלוח</h2><p class="lead">מצלמים את חזית הלוח, המערכת מזהה את הרכיבים, ואחרי בדיקה שלכם מפיקה תכנית חד-קווית וחזית לוח ב-PDF.</p>
+ <div class="shoot"><label class="main">צילום במצלמה<small>צילום ישר של כל הלוח</small><input type="file" accept="image/*" capture="environment" data-file></label>
+ <label>בחירה מהגלריה<small>אפשר כמה תמונות, למשל שורה בכל תמונה</small><input type="file" accept="image/*" multiple data-file></label></div>
+ ${hasP?`<div class="thumbs">${P.photos.map((p,i)=>`<div class="thumb"><img src="${p.data}" alt="תמונה ${i+1}"><button data-delph="${p.id}" aria-label="מחיקת תמונה ${i+1}">×</button></div>`).join('')}</div>`:''}
+ <ul class="tips"><li>מצלמים מול הלוח ולא בזווית, כך שכל השורות נכנסות והכיתוב נקרא.</li><li>תאורה טובה בלי השתקפות על הכיתוב. בלוח גדול – תמונה לכל שורה.</li><li>הכיסוי הפנימי סגור. צילום עם כיסוי פתוח רק על ידי חשמלאי מוסמך, והוא לא נדרש לדוח.</li></ul>
+ <label class="chk"><input type="checkbox" data-p="cover"${P.cover?' checked':''}><span>הצילום בוצע כשהכיסוי הפנימי סגור (חזית בלבד)</span></label>
+ ${avail}${rec}
+ <div class="row" style="margin-top:8px">${sampleFn&&imgOK?`<button class="btn pri" data-a="recog"${hasP&&P.cover&&!recogState?.run?'':' disabled'}>זיהוי רכיבים${P.photos.length>maxImgs?' ('+maxImgs+' תמונות ראשונות)':''}</button>`:''}
+ <button class="btn" data-a="manual">בנייה ידנית</button><button class="btn" data-a="demo">לוח לדוגמה</button></div>
+ ${hasP&&!P.cover&&sampleFn&&imgOK?'<p class="mut">כדי להפעיל זיהוי, אשרו שהכיסוי הפנימי סגור.</p>':''}
+ </section>
+ <section class="card"><h3>פרטי הלוח</h3>
+ ${field('כתובת','addr','רחוב, מספר, עיר')}${field('מיקום הלוח','location','למשל: לוח דירתי, מסדרון')}${field('לקוח','customer')}
+ ${field('חשמלאי','tech','שם מלא')}${field('מספר רישיון','license')}${field('תאריך','date')}
+ <div class="fld"><label for="f_supply">הזנה</label><select id="f_supply" data-p="supply">${opt(['3P','1P','?'],P.supply,x=>x=='3P'?'תלת-פאזית':x=='1P'?'חד-פאזית':'לא ידוע')}</select></div>
+ <div class="fld"><label for="f_notes">הערות</label><textarea id="f_notes" data-p="notes" placeholder="למשל: הלוח ישן, ללא שילוט מעגלים">${esc(P.notes)}</textarea></div>
+ <p class="mut">התיעוד נשמר במכשיר הזה בלבד.</p></section></div>`}
 
-/* ============ dialogs ============ */
+/* ---------- step 2 ---------- */
+function step2(){const it=sel&&byId(sel),pend=pending();const ph=P.photos[selPhoto]||P.photos[0];
+ return `<div class="grid2">
+ <section class="card"><h2>בדיקה ותיקון</h2><p class="lead">השוו את הלוח המשוחזר לתמונה. רכיב מסומן בצהוב הוא רכיב שהזיהוי לא בטוח בו: לחצו עליו, תקנו אם צריך ואשרו.</p>
+ <div class="pend${pend.length?'':' ok'}">${pend.length?`<span><b>${pend.length}</b> רכיבים ממתינים לאישור</span><span style="flex:1"></span><button class="btn sm" data-a="nextpend">לרכיב הבא</button>`:'כל הרכיבים אושרו. אפשר להמשיך למעגלים.'}</div>
+ <div class="svgwrap"><svg id="front" role="img" aria-label="חזית הלוח המשוחזרת"></svg></div>
+ <div class="pal" aria-label="הוספת רכיב">${KIND_ORDER.map(k=>`<button class="btn sm" data-add="${k}">+ ${esc(KINDS[k].he)}</button>`).join('')}</div>
+ <div class="row"><button class="btn sm" data-a="addrow">+ שורה</button><button class="btn sm" data-a="delrow">הסרת שורה ריקה</button><button class="btn sm" data-a="undo"${hist.length?'':' disabled'}>ביטול פעולה</button></div>
+ <p class="mut">רכיב חדש נכנס אחרי הרכיב שנבחר, או בסוף השורה שנבחרה. גוררים רכיב כדי להזיז אותו.</p>
+ </section>
+ <section>${ph?`<div class="card" style="margin-bottom:12px"><div class="photo"><img src="${ph.data}" alt="צילום הלוח"></div>${P.photos.length>1?`<div class="thumbs" style="margin-top:8px">${P.photos.map((p,i)=>`<button class="thumb${i==selPhoto?' on':''}" data-ph="${i}" style="padding:0;cursor:pointer" aria-label="תמונה ${i+1}"><img src="${p.data}" alt=""></button>`).join('')}</div>`:''}</div>`:''}
+ <div class="card insp">${it?inspector(it):`<h3>${all().length} רכיבים ב-${P.rows.length} שורות</h3><p class="mut">בחרו רכיב בלוח כדי לראות ולתקן את הפרטים שלו.</p>${P.recog?.demo?'<p class="mut">זהו לוח לדוגמה, בלי צילום.</p>':''}`}</div></section></div>`}
+function inspector(it){const k=KINDS[it.kind];const sf=(lab,f,list,fmt=x=>x,num)=>`<div class="fld"><label>${lab}</label><select data-f="${f}"${num?' data-num':''}><option value="">לא ידוע</option>${opt(list,it[f],fmt)}</select></div>`;
+ let h=`<h3>${esc(desc(it))}</h3><div class="row" style="margin-bottom:6px">${it.manual?'<span class="conf man">הוזן ידנית</span>':it.conf!=null?`<span class="conf ${it.conf>=.75?'hi':'lo'}">ביטחון זיהוי ${Math.round(it.conf*100)}%</span>`:''}${it.ok?'<span class="conf hi">אושר</span>':''}</div>`;
+ if(it.note)h+=`<div class="status warn" style="margin:6px 0">${esc(it.note)}</div>`;
+ h+=`<div class="fld"><label>סוג רכיב</label><select data-f="kind">${opt(KIND_ORDER,it.kind,x=>KINDS[x].he)}</select></div>`;
+ if(k.poles)h+=sf('קטבים','poles',k.poles,x=>x+'P',1);
+ if(k.In)h+=sf('זרם נקוב','In',[...new Set([...k.In,...(it.In?[it.In]:[])])].sort((a,b)=>a-b),x=>x+' A',1);
+ if(k.curves)h+=sf('עקומה','curve',k.curves);
+ if(k.sens)h+=sf('רגישות','sens',[...new Set([...k.sens,...(it.sens?[it.sens]:[])])].sort((a,b)=>a-b),x=>x+' mA',1);
+ if(k.types)h+=sf('סוג פחת','rtype',k.types);
+ h+=`<div class="fld"><label>רוחב (מודולים)</label><input type="number" min="1" max="16" data-f="m" data-num value="${mods(it)}"></div>`;
+ h+=`<div class="fld"><label>כיתוב על הרכיב</label><input data-f="marking" value="${esc(it.marking)}"></div>`;
+ if(it.brand)h+=`<p class="mut">יצרן לפי הכיתוב: ${esc(it.brand)}</p>`;
+ h+=`<div class="row" style="margin-top:10px">${it.ok?'':'<button class="btn pri" data-a="ok">אישור הרכיב</button>'}<button class="btn sm" data-a="mv-1">→ ימינה</button><button class="btn sm" data-a="mv1">שמאלה ←</button><button class="btn sm" data-a="dup">שכפול</button><button class="btn sm" data-a="del" style="color:var(--err)">מחיקה</button></div>`;
+ return h}
+function bindFront(){const svg=$('#front');if(!svg)return;const f=frontSVG(false);svg.setAttribute('viewBox',`0 0 ${f.W} ${f.H}`);svg.innerHTML=f.s+`<line id="ins" stroke="#e8601c" stroke-width="2.2" visibility="hidden"/>`;
+ let d=null;const pt=e=>{const p=svg.createSVGPoint();p.x=e.clientX;p.y=e.clientY;return p.matrixTransform(svg.getScreenCTM().inverse())};
+ const target=(e,skip)=>{const p=pt(e);const r=Math.max(0,Math.min(P.rows.length-1,Math.floor((p.y-TOP)/RH)));const row=P.rows[r];let x=MX,idx=row.length,cx=null;
+  for(let i=0;i<row.length;i++){const w=mods(row[i])*18;if(row[i].id!==skip&&p.x<x+w/2){idx=i;cx=x;break}x+=w}return {r,idx,x:cx??x,y:TOP+r*RH}};
+ const ins=t=>{const l=$('#ins');if(!t){l.setAttribute('visibility','hidden');return}l.setAttribute('x1',t.x);l.setAttribute('x2',t.x);l.setAttribute('y1',t.y+4);l.setAttribute('y2',t.y+RH-8);l.setAttribute('visibility','visible')};
+ svg.onpointerdown=e=>{const g=e.target.closest('.dev');if(!g){const rh=e.target.closest('.rowhit');if(rh){sel=null;selRow=+rh.dataset.row;render()}return}d={id:g.dataset.id,g,x:e.clientX,y:e.clientY,p0:pt(e),moved:false};try{svg.setPointerCapture(e.pointerId)}catch(err){}};
+ svg.onpointermove=e=>{if(!d)return;if(!d.moved&&Math.hypot(e.clientX-d.x,e.clientY-d.y)<6)return;d.moved=true;const p=pt(e);d.g.setAttribute('transform',`translate(${p.x-d.p0.x} ${p.y-d.p0.y})`);d.g.style.opacity=.7;d.t=target(e,d.id);ins(d.t)};
+ svg.onpointerup=()=>{if(!d)return;const dd=d;d=null;if(!dd.moved){sel=dd.id;selRow=locate(sel)?.[0]??0;render();if(innerWidth<900)$('.insp')?.scrollIntoView({behavior:'smooth',block:'start'});return}
+  const t=dd.t;commit(()=>{const it=byId(dd.id);const [rr,xx]=locate(dd.id);P.rows[rr].splice(xx,1);let idx=t.idx;if(rr==t.r&&xx<idx)idx--;P.rows[t.r].splice(idx,0,it)})};
+ svg.onpointercancel=()=>{d=null;render()}}
+
+/* ---------- step 3 ---------- */
+function step3(){const ch=chain(),items=all().filter(isCirc),rcds=all().filter(i=>i.kind=='rcd');
+ const rn=r=>{const L=locate(r.id);return 'פחת '+(r.In||'?')+'A '+(r.sens||'?')+'mA · שורה '+(L[0]+1)};
+ const sld=sldSVG();
+ return `<section class="card"><h2>מעגלים ושרשרת ההגנות</h2><p class="lead">המערכת הסיקה איזה פחת מגן על כל מאמ"ת לפי מיקומו בשורה. מה שלא נראה בתמונה – שם המעגל, פאזה וחתך – ממלאים אם ידוע, אחרת נשאר "לא ידוע" ומסומן בדוח.</p>
+ <div class="fld" style="max-width:520px"><label for="f_feed">כבל הזנה</label><input id="f_feed" data-p="feed" value="${esc(P.feed)}" placeholder="למשל 5×10 ממ&quot;ר (ריק = לא ידוע)"></div>
+ ${items.length?`<div class="scroll"><table class="t stack"><thead><tr><th>#</th><th>רכיב</th><th>שם המעגל</th><th>מוגן ע"י</th><th>פאזה</th><th>חתך (ממ"ר)</th></tr></thead><tbody>
+ ${items.map(it=>{const c=it.c,u=upRcd(it);return `<tr data-id="${it.id}"><td><b>${ch.num[it.id]}</b></td><td style="white-space:nowrap">${esc(desc(it))}</td>
+ <td><input data-c="name" value="${esc(c.name)}" placeholder="לא ידוע" aria-label="שם המעגל"></td>
+ <td>${it.kind=='rcbo'?'פחת מובנה':`<select data-c="rcd" aria-label="מוגן על ידי"><option value="auto"${c.rcd=='auto'?' selected':''}>לפי מיקום${c.rcd=='auto'?(u?' – '+esc(rn(u)):' – ללא פחת'):''}</option><option value="none"${c.rcd=='none'?' selected':''}>ללא פחת</option>${rcds.map(r=>`<option value="${r.id}"${c.rcd==r.id?' selected':''}>${esc(rn(r))}</option>`).join('')}</select>`}</td>
+ <td><select data-c="phase" aria-label="פאזה">${opt(['?','L1','L2','L3'],c.phase,x=>x=='?'?'לא ידוע':x)}</select></td>
+ <td><select data-c="cable" aria-label="חתך">${opt(CABLES,c.cable,x=>x=='?'?'לא ידוע':x)}</select></td></tr>`}).join('')}</tbody></table></div>`:'<p class="empty">לא זוהו מאמ"תים בלוח.</p>'}
+ </section>
+ <section class="card" style="margin-top:14px"><h3>תכנית חד-קווית</h3><div class="scroll" style="background:#fff;border-radius:8px;border:1px solid var(--line)"><svg id="sld" viewBox="0 0 ${sld.W} ${sld.H}" width="${sld.W}" height="${sld.H}">${sld.s}</svg></div></section>`}
+
+/* ---------- step 4 ---------- */
+function step4(){const ob=observations(),pages=buildPages();
+ return `<section class="card"><h2>דוח תיעוד מצב קיים</h2><p class="lead">הדוח כולל חזית לוח משוחזרת, תכנית חד-קווית, רשימת רכיבים ומעגלים, הערות, והתמונות המקוריות כנספח. כל עמוד מסומן "תיעוד מצב קיים – טעון אימות בשטח".</p>
+ <h3>הערות לדוח</h3>${ob.length?`<ul class="notes">${ob.map(([t,m])=>`<li class="${t}">${esc(m)}</li>`).join('')}</ul>`:'<p class="empty">אין הערות.</p>'}
+ <div class="row" style="margin:10px 0"><button class="btn pri" data-a="pdf">הורדת PDF</button><button class="btn" data-a="json">שמירת קובץ התיעוד</button><span class="mut" id="pdfMsg"></span></div>
+ <h3 style="margin-top:14px">תצוגה מקדימה – ${pages.length} עמודים</h3>
+ <div class="pages">${pages.map((p,i)=>`<figure>${p.svg||`<img src="${p.img}" alt="">`}<figcaption>עמוד ${i+1} – ${esc(p.title)}</figcaption></figure>`).join('')}</div></section>`}
+
+/* ================= PDF pages ================= */
+const PW=1123,PH=794;
+function frame(title,body,n,N){const who=[P.tech&&'חשמלאי: '+P.tech,P.license&&'רישיון '+P.license].filter(Boolean).join(' · ');
+ return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${PW} ${PH}" width="${PW}" height="${PH}" font-family="Arial,Heebo,sans-serif"><rect width="${PW}" height="${PH}" fill="#fff"/>
+ <g direction="rtl"><text x="${PW-40}" y="46" font-size="22" font-weight="700" fill="#111">${esc(title)}</text>
+ <text x="${PW-40}" y="70" font-size="13" fill="#444">${esc([P.addr,P.location,P.customer&&'לקוח: '+P.customer].filter(Boolean).join(' · ')||'כתובת לא הוזנה')}</text>
+ <text x="${PW-40}" y="88" font-size="12" fill="#666">${esc([P.date,who].filter(Boolean).join(' · '))}</text></g>
+ <g transform="translate(40 28)"><rect width="250" height="46" rx="4" fill="none" stroke="#c0261c" stroke-width="2"/><text x="125" y="20" font-size="14" font-weight="700" fill="#c0261c" text-anchor="middle" direction="rtl">תיעוד מצב קיים</text><text x="125" y="37" font-size="12" fill="#c0261c" text-anchor="middle" direction="rtl">טעון אימות בשטח</text></g>
+ <line x1="40" y1="100" x2="${PW-40}" y2="100" stroke="#ccc"/>${body}
+ <line x1="40" y1="${PH-40}" x2="${PW-40}" y2="${PH-40}" stroke="#ccc"/>
+ <text x="${PW-40}" y="${PH-22}" font-size="10.5" fill="#666" direction="rtl">שחזור ממבט חזיתי: החיווט מאחורי הכיסוי וחתכי הכבלים לא נבדקו. המסמך אינו מחליף בדיקה של חשמלאי בודק.</text>
+ <text x="40" y="${PH-22}" font-size="10.5" fill="#666">${n} / ${N}</text></svg>`}
+function fit(inner,w,h,x,y,bw,bh){const sc=Math.min(bw/w,bh/h);const dw=w*sc,dh=h*sc;return `<svg x="${x+(bw-dw)/2}" y="${y}" width="${dw}" height="${dh}" viewBox="0 0 ${w} ${h}">${inner}</svg>`}
+function tableSVG(cols,rows,y0){let s='',y=y0,x;const R=PW-40;
+ s+=`<rect x="40" y="${y-16}" width="${PW-80}" height="24" fill="#f1f0ec"/>`;x=R;
+ cols.forEach(c=>{s+=`<text x="${x-6}" y="${y}" font-size="12" font-weight="700" fill="#333" direction="rtl">${esc(c[0])}</text>`;x-=c[1]});y+=26;
+ rows.forEach((r,i)=>{x=R;if(i%2)s+=`<rect x="40" y="${y-16}" width="${PW-80}" height="22" fill="#fafaf8"/>`;
+  r.forEach((v,j)=>{const t=String(v??'');s+=`<text x="${x-6}" y="${y}" font-size="12" fill="${t=='לא ידוע'?'#999':'#222'}" direction="rtl">${esc(t.slice(0,Math.floor(cols[j][1]/6.5)))}</text>`;x-=cols[j][1]});y+=22});
+ return s}
+function buildPages(){const pages=[],ch=chain(),items=all(),ob=observations();
+ const f=frontSVG(true),sld=sldSVG();
+ const info=`<text x="${PW-40}" y="130" font-size="13" fill="#333" direction="rtl">הזנה: ${esc(P.supply=='3P'?'תלת-פאזית':P.supply=='1P'?'חד-פאזית':'לא ידוע')} · כבל הזנה: ${esc(P.feed||'לא ידוע')} · ${items.length} רכיבים ב-${P.rows.length} שורות · ${ch.n} מעגלים</text>`;
+ pages.push({title:'חזית לוח משוחזרת',body:info+fit(f.s,f.W,f.H,40,150,PW-80,PH-210)});
+ pages.push({title:'תכנית חד-קווית',body:fit(`<rect width="${sld.W}" height="${sld.H}" fill="#fff"/>`+sld.s,sld.W,sld.H,40,115,PW-80,PH-175)});
+ const rows=items.map(it=>{const L=locate(it.id),c=it.c,u=isCirc(it)?upRcd(it):null;
+  return [ch.num[it.id]||'',(L[0]+1)+'.'+(L[1]+1),desc(it),c?(c.name||'לא ידוע'):'',isCirc(it)?(it.kind=='rcbo'?'מובנה':u?('פחת '+(u.In||'?')+'A '+(u.sens||'?')+'mA'):'ללא פחת'):'',c?(PHX[c.phase]?c.phase:it.poles>=3?'3φ':'לא ידוע'):'',c?(c.cable=='?'?'לא ידוע':c.cable):'',it.manual?'ידני':it.conf!=null?Math.round(it.conf*100)+'%':'']});
+ const cols=[['מעגל',55],['מיקום',60],['רכיב',230],['שם המעגל',200],['מוגן ע"י',150],['פאזה',70],['חתך ממ"ר',80],['מקור',100]];
+ const per=24;for(let i=0;i<Math.max(1,rows.length);i+=per)pages.push({title:'רשימת רכיבים ומעגלים',body:`<text x="${PW-40}" y="128" font-size="12" fill="#666" direction="rtl">מיקום = שורה.מספר רכיב משמאל. מקור = ביטחון הזיהוי מהצילום, או "ידני" לרכיב שהוזן או תוקן ביד.</text>`+tableSVG(cols,rows.slice(i,i+per),165)});
+ let y=160,obs='';ob.forEach(([t,m])=>{const lines=[];let cur='';m.split(' ').forEach(w=>{if((cur+' '+w).length>140){lines.push(cur);cur=w}else cur=cur?cur+' '+w:w});lines.push(cur);
+  obs+=`<rect x="${PW-46}" y="${y-14}" width="5" height="${lines.length*20}" fill="${t=='e'?'#c0261c':t=='w'?'#e3a008':'#6b8fbf'}"/>`;lines.forEach(l=>{obs+=`<text x="${PW-56}" y="${y}" font-size="14" fill="#222" direction="rtl">${esc(l)}</text>`;y+=20});y+=10});
+ if(P.notes){y+=10;obs+=`<text x="${PW-40}" y="${y}" font-size="14" font-weight="700" direction="rtl">הערות החשמלאי</text>`;y+=24;String(P.notes).split(/\n/).slice(0,12).forEach(l=>{obs+=`<text x="${PW-40}" y="${y}" font-size="13.5" direction="rtl">${esc(l.slice(0,150))}</text>`;y+=20})}
+ pages.push({title:'הערות',body:`<text x="${PW-40}" y="128" font-size="12" fill="#666" direction="rtl">הערות שנוצרו מהשחזור. אינן קביעת תקינות – לבדיקה בשטח.</text>`+(obs||`<text x="${PW-40}" y="160" font-size="14" direction="rtl">אין הערות.</text>`)});
+ P.photos.forEach((p,i)=>pages.push({title:'נספח – צילום מקורי '+(i+1),photo:p}));
+ const N=pages.length;
+ return pages.map((p,i)=>p.photo?{title:p.title,photo:p.photo,img:p.photo.data,n:i+1,N}:{title:p.title,svg:frame(p.title,p.body,i+1,N),n:i+1,N})}
+async function svgImg(svg){const img=new Image();img.src='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(svg);await img.decode();return img}
+async function rasterPage(p){const c=document.createElement('canvas');c.width=PW*2;c.height=PH*2;const g=c.getContext('2d');g.fillStyle='#fff';g.fillRect(0,0,c.width,c.height);
+ g.drawImage(await svgImg(p.svg||frame(p.title,'',p.n,p.N)),0,0,c.width,c.height);
+ if(p.photo){const ph=new Image();ph.src=p.photo.data;await ph.decode();const bw=(PW-80)*2,bh=(PH-160)*2,sc=Math.min(bw/ph.naturalWidth,bh/ph.naturalHeight);const dw=ph.naturalWidth*sc,dh=ph.naturalHeight*sc;g.drawImage(ph,(c.width-dw)/2,230,dw,dh)}
+ return c.toDataURL('image/jpeg',.9)}
+function loadJsPDF(){return new Promise((res,rej)=>{if(window.jspdf)return res();const s=document.createElement('script');s.src='https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js';s.onload=res;s.onerror=()=>rej(new Error('lib'));document.head.appendChild(s)})}
+function fname(ext){return ('תיעוד לוח '+(P.addr||P.location||'')+' '+P.date).replace(/[\\/:*?"<>|]+/g,'-').replace(/\s+/g,' ').trim()+'.'+ext}
+async function saveFile(name,blob){if(dl){try{await dl.save({filename:name,data:blob});toast('הקובץ נשמר');return}catch(e){if(e?.code=='declined')return;if(e?.code=='host_unavailable'){toast('האפליקציה הזו לא שומרת קבצים. פתחו בדפדפן או במחשב.');return}if(!['unavailable','not_granted','capability_disabled','capability_removed'].includes(e?.code)){toast('השמירה נכשלה');return}}}
+ if(window.claude){toast('שמירת קבצים אינה זמינה בתצוגה הזו');return}
+ const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},800)}
+let pdfBusy=false;
+async function makePDF(btn){if(pdfBusy)return;pdfBusy=true;const set=t=>{const m=$('#pdfMsg');if(m)m.textContent=t;else if(t)toast(t)};btn&&(btn.disabled=true);
+ try{set('טוען רכיב PDF…');await loadJsPDF();const pages=buildPages();const {jsPDF}=window.jspdf;const doc=new jsPDF({orientation:'landscape',unit:'mm',format:'a4',compress:true});
+  for(let i=0;i<pages.length;i++){set('מכין עמוד '+(i+1)+' מתוך '+pages.length+'…');if(i)doc.addPage();doc.addImage(await rasterPage(pages[i]),'JPEG',0,0,297,210)}
+  set('');await saveFile(fname('pdf'),doc.output('blob'))}
+ catch(e){set('');toast(e?.message=='lib'?'רכיב ה-PDF לא נטען. בדקו חיבור לאינטרנט.':'יצירת ה-PDF נכשלה')}
+ finally{pdfBusy=false;btn&&(btn.disabled=false)}}
+
+/* ================= demo ================= */
+function demo(){const L=o=>{const it=mk(o.kind,{manual:false,conf:.95,...o});it.ok=it.conf>=.75&&(it.In!=null||!['main','mcb','rcbo','rcd'].includes(it.kind));return it};
+ const m=(In,curve,conf=.95,x={})=>L({kind:'mcb',poles:1,In,curve,m:1,marking:(curve||'')+(In||''),conf,...x});
+ P.rows=[[L({kind:'main',poles:4,In:40,m:4,marking:'40A'}),L({kind:'spd',poles:4,m:4,conf:.88,marking:'Uc 275V'}),L({kind:'lamp',m:1,conf:.8}),L({kind:'timer',m:1,conf:.6,note:'ייתכן שזה קוצב זמן ולא שעון שבת'}),L({kind:'ctr',poles:2,In:25,m:1,conf:.82,marking:'25A'})],
+  [L({kind:'rcd',poles:4,In:40,sens:30,rtype:'A',m:4,marking:'40A 30mA'}),m(10,'B'),m(10,'B'),m(16,'C'),m(16,'C'),m(16,'C',.55,{note:'הכיתוב שחוק, ייתכן C20'}),m(16,'C'),m(20,'C')],
+  [L({kind:'rcd',poles:2,In:40,sens:30,rtype:'AC',m:2,conf:.7,note:'סוג הפחת לא ברור בתמונה'}),m(16,'C'),m(16,'C'),L({kind:'mcb',poles:3,In:16,curve:'C',m:3,marking:'C16'}),m(null,null,.4,{note:'הכיתוב לא קריא בגלל השתקפות'}),L({kind:'blank',m:1}),L({kind:'blank',m:1})]];
+ P.supply='3P';P.recog={at:Date.now(),notes:'',count:all().length,demo:true};
+ if(!P.addr)P.addr='דוגמה – רחוב הזית 12, חיפה';if(!P.location)P.location='לוח דירתי, מסדרון';P.step=2;sel=null}
+
+/* ================= events ================= */
+$('#main').addEventListener('change',e=>{const t=e.target;
+ if(t.dataset.file!==undefined){addFiles(t.files);t.value='';return}
+ if(t.dataset.p){P[t.dataset.p]=t.type=='checkbox'?t.checked:t.value;save();if(t.type=='checkbox'||t.tagName=='SELECT'||t.dataset.p=='feed')render();return}
+ if(t.dataset.f){const it=byId(sel);if(!it)return;commit(()=>{let v=t.value;if('num' in t.dataset)v=v===''?null:+v;if(v==='')v=null;it[t.dataset.f]=v;
+  if(t.dataset.f=='kind'){const k=KINDS[v];if(k.poles&&!k.poles.includes(it.poles))it.poles=k.poles[0];if(!k.poles)it.poles=null;if(!k.In)it.In=null;if(!k.curves)it.curve=null;if(!k.sens){it.sens=null;it.rtype=null}it.m=null;if(isCirc(it)&&!it.c)it.c={name:'',phase:'?',cable:'?',rcd:'auto'}}
+  it.manual=true;it.ok=true});return}
+ const tr=t.closest('tr[data-id]');if(tr&&t.dataset.c){byId(tr.dataset.id).c[t.dataset.c]=t.value;save();render()}});
+$('#main').addEventListener('input',e=>{const t=e.target;if(t.dataset.p&&t.type!='checkbox'&&t.tagName!='SELECT'){P[t.dataset.p]=t.value;save()}
+ const tr=t.closest('tr[data-id]');if(tr&&t.dataset.c=='name'){byId(tr.dataset.id).c.name=t.value;save();const el=$('#sld');if(el)el.innerHTML=sldSVG().s}});
+$('#main').addEventListener('click',e=>{const t=e.target;
+ const dp=t.closest('[data-delph]');if(dp){P.photos=P.photos.filter(p=>p.id!=dp.dataset.delph);selPhoto=0;save();render();return}
+ const ph=t.closest('[data-ph]');if(ph){selPhoto=+ph.dataset.ph;render();return}
+ const ad=t.closest('[data-add]');if(ad){commit(()=>{const it=mk(ad.dataset.add);const L=sel&&locate(sel);if(L)P.rows[L[0]].splice(L[1]+1,0,it);else P.rows[Math.min(selRow,P.rows.length-1)].push(it);sel=it.id});return}
+ const a=t.closest('[data-a]')?.dataset.a;if(!a)return;const it=sel&&byId(sel);
+ if(a=='recog')recognize();
+ if(a=='stop'){recogCtl?.abort();recogState=null;render()}
+ if(a=='manual'){if(!all().length)P.rows=[[mk('main',{poles:P.supply=='1P'?2:4})],[]];P.step=2;sel=null;save();render()}
+ if(a=='demo'){commit(demo);toast('נטען לוח לדוגמה. '+pending().length+' רכיבים ממתינים לבדיקה.')}
+ if(a=='ok'&&it){commit(()=>{it.ok=true});const nx=pending()[0];if(nx){sel=nx.id;selRow=locate(sel)[0];render()}}
+ if(a=='nextpend'){const nx=pending()[0];if(nx){sel=nx.id;selRow=locate(sel)[0];render();$('.insp')?.scrollIntoView({behavior:'smooth',block:'nearest'})}}
+ if(a=='del'&&it)commit(()=>{const [r,x]=locate(it.id);P.rows[r].splice(x,1);sel=null});
+ if(a=='dup'&&it)commit(()=>{const [r,x]=locate(it.id);const cp=JSON.parse(JSON.stringify(it));cp.id=nid();cp.manual=true;cp.ok=true;if(cp.c)cp.c={name:'',phase:'?',cable:'?',rcd:'auto'};P.rows[r].splice(x+1,0,cp);sel=cp.id});
+ if((a=='mv1'||a=='mv-1')&&it)commit(()=>{const [r,x]=locate(it.id);const d=a=='mv1'?1:-1,row=P.rows[r];if(x+d<0||x+d>=row.length)return;row.splice(x,1);row.splice(x+d,0,it)});
+ if(a=='addrow')commit(()=>{P.rows.push([]);selRow=P.rows.length-1;sel=null});
+ if(a=='delrow')commit(()=>{const i=P.rows.findIndex(r=>!r.length);if(i>=0&&P.rows.length>1)P.rows.splice(i,1);else toast('אין שורה ריקה להסרה')});
+ if(a=='undo')undo();
+ if(a=='pdf')makePDF(t.closest('button'));
+ if(a=='json')saveFile(fname('json'),new Blob([JSON.stringify(P)],{type:'application/json'}))});
+document.addEventListener('keydown',e=>{if(P.step!=2||!sel)return;const tg=e.target.tagName;if(tg=='INPUT'||tg=='SELECT'||tg=='TEXTAREA')return;
+ if(e.key=='Delete'||e.key=='Backspace'){e.preventDefault();commit(()=>{const L=locate(sel);if(L)P.rows[L[0]].splice(L[1],1);sel=null})}
+ if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()=='z'){e.preventDefault();undo()}});
+
+/* ---------- saved list / new ---------- */
 const dlg=$('#dlg'),df=$('#dlgForm');
-function openDlg(html,onOk){df.innerHTML=html;dlg.showModal();df.onsubmit=e=>{const btn=e.submitter;if(btn&&btn.value=='ok'){e.preventDefault();if(onOk(new FormData(df))!==false)dlg.close()}}}
-$('#bWizard').onclick=()=>openDlg(`<h3>אשף לוח דירתי</h3><p class="note" style="margin-top:-4px">המערכת תבנה לוח עם מפסק ראשי, מגן ברקים, פחתים 30mA ומאמ"תים לכל מעגל, תאזן פאזות ותבחר חתכי כבלים.</p>
- <div class="wz">
- <div class="fld"><label>שם הפרויקט</label><input name="name" value="דירת 4 חדרים"></div>
- <div class="fld"><label>יצרן</label><select name="mfr">${opt(['schneider','abb','hager','generic'],P.mfr,m=>MFRS[m].name)}</select></div>
- <div class="fld"><label>הזנה</label><select name="supply"><option value="3P">תלת-פאזית</option><option value="1P">חד-פאזית</option></select></div>
- <div class="fld"><label>גודל חיבור</label><select name="conn"><option value="25">25A</option><option value="40" selected>40A</option><option value="63">63A</option></select></div>
- <div class="fld"><label>חדרים</label><input name="rooms" type="number" min="1" max="8" value="4"></div>
- <div class="fld"><label>חדרי רחצה</label><input name="baths" type="number" min="0" max="4" value="2"></div>
- <div class="fld"><label>מזגנים</label><input name="acs" type="number" min="0" max="8" value="3"></div>
- <div class="fld"><label>הספק מזגן (kW)</label><select name="acKw"><option>1.5</option><option selected>2.2</option><option>3.5</option></select></div>
- <div class="fld"><label>כיריים</label><select name="cook"><option value="ind3">אינדוקציה תלת-פאזית</option><option value="ind1">אינדוקציה חד-פאזית</option><option value="gas">גז</option></select></div>
- <div class="fld"><label>עמדת טעינה</label><select name="ev"><option value="">אין</option><option value="1p">7.4kW חד-פאזית</option><option value="3p">11kW תלת-פאזית</option></select></div>
- </div>
- <div style="display:flex;flex-wrap:wrap;gap:6px 16px;margin-top:8px">${[['heater','דוד חשמל'],['oven','תנור'],['washer','מכונת כביסה'],['dryer','מייבש'],['dish','מדיח כלים']].map(([k,l])=>`<label><input type="checkbox" name="${k}" checked> ${l}</label>`).join('')}</div>
- <div class="dlg-act"><button class="btn pri" value="ok">צור לוח</button><button class="btn" value="cancel">ביטול</button></div>`,fd=>{
-  const w={name:fd.get('name'),mfr:fd.get('mfr'),supply:fd.get('supply'),conn:+fd.get('conn'),rooms:Math.max(1,+fd.get('rooms')||1),baths:+fd.get('baths')||0,acs:+fd.get('acs')||0,acKw:fd.get('acKw'),cook:fd.get('cook'),ev:fd.get('ev'),heater:!!fd.get('heater'),oven:!!fd.get('oven'),washer:!!fd.get('washer'),dryer:!!fd.get('dryer'),dish:!!fd.get('dish')};
-  commit(()=>buildApartment(w));sel=null;render();toast('נבנה לוח עם '+Object.keys(A.circ).length+' מעגלים')});
-$('#bTpl').onclick=()=>{commit(buildCommercial);sel=null;render();toast('נטען לוח מסחרי לדוגמה')};
-$('#bImport').onclick=()=>openDlg(`<h3>ייבוא טבלת עומסים</h3><p class="note" style="margin-top:-4px">מדביקים מאקסל עמודות: שם, הספק kW, פאזות (1 או 3), סוג עומס, אורך כבל במטרים. שורת כותרת מזוהה ומדולגת. המערכת בוחרת מאמ"ת, מוסיפה פחתים לפי צורך ומסדרת בלוח.</p>
- <textarea name="t" dir="ltr">שם	kW	פאזות	סוג	אורך
-תאורה מחסן	1.2	1	תאורה	40
-שקעים משרד	2	1	שקעים	25
-מכונת קירור	5.5	3	מנוע	18
-מזגן אולם	7	3	מזגן	22
-דלת חשמלית	0.75	1	מנוע	15</textarea>
- <label style="display:block;margin-top:8px"><input type="checkbox" name="replace"> להחליף את המעגלים הקיימים</label>
- <div class="dlg-act"><button class="btn pri" value="ok">ייבוא</button><button class="btn" value="cancel">ביטול</button></div>`,fd=>{
-  const rows=String(fd.get('t')).split(/\r?\n/).map(l=>l.split(/\t|,|;/).map(x=>x.trim())).filter(r=>r.length>=2&&r[0]);
-  const lmap=Object.fromEntries(Object.entries(LOADS).map(([k,v])=>[v.he,k]));const syn={'תאורה':'light','שקעים':'socket','מנוע':'motor','מזגן':'ac','דוד':'heater','טעינה':'ev','ממיר':'drive','מטבח':'kitchen'};
-  const recs=rows.filter(r=>!isNaN(parseFloat(r[1]))).map(r=>{let load='other';const t=(r[3]||'');if(lmap[t])load=lmap[t];else for(const s in syn)if(t.includes(s)||r[0].includes(s)){load=syn[s];break}
-   return {name:r[0],kw:parseFloat(r[1]),ph:String(r[2]).trim()=='3'?3:1,load,len:parseFloat(r[4])||20}});
-  if(!recs.length){toast('לא נמצאו שורות עם הספק');return false}
-  commit(()=>{if(fd.get('replace'))P.rows=P.rows.map(rw=>rw.filter(i=>!(i.kind=='mcb'||i.kind=='rcbo'||(i.kind=='rcd'))));
-   if(!incomer())P.rows[0].unshift(mkItem('main',{poles:P.set.supply=='3P'?4:2,In:P.set.conn}));
-   const news=[];let rc=null,cnt=0;
-   for(const r of recs){const needR=LOADS[r.load].rcd30||P.set.earthing=='TT';
-    const m=mkItem('mcb',{poles:r.ph==3&&P.set.supply=='3P'?3:1,In:16,curve:r.load=='motor'?'D':r.load=='light'?'B':'C',c:{name:r.name,load:r.load,kw:r.kw,len:r.len,method:'B2',cs:'auto',rcd:'auto',phase:'L1'}});
-    m.In=recommendIn(m);
-    if(needR){if(!rc||cnt>=6){rc=mkItem('rcd',{poles:P.set.supply=='3P'?4:2,In:40,sens:30,type:'A'});news.push(rc);cnt=0}m.c.rcd=rc.id;cnt++}else m.c.rcd='none';
-    news.push(m)}
-   P.rows[P.rows.length-1].push(...news);fitEnclosure();autoBalance();arrangeFit()});toast('יובאו '+recs.length+' מעגלים')});
-$('#bFile').onclick=()=>openDlg(`<h3>קובץ</h3><p class="note" style="margin-top:-4px">הפרויקט נשמר אוטומטית בדפדפן הזה. להעברה למחשב אחר או לשמירה קבועה – מעתיקים את קובץ הפרויקט (JSON).</p>
- <div class="dlg-act"><button class="btn" type="button" id="fNew">פרויקט חדש וריק</button><button class="btn" type="button" id="fCopy">העתקת JSON</button>${framed?'':'<button class="btn" type="button" id="fDl">הורדת JSON</button>'}</div>
- <h3 style="margin-top:16px;font-size:15px">טעינת פרויקט</h3><input type="file" id="fIn" accept=".json,application/json"><p class="note">או הדביקו JSON:</p><textarea name="j" placeholder="{ ... }"></textarea>
- <div class="dlg-act"><button class="btn pri" value="ok">טען מהטקסט</button><button class="btn" value="cancel">סגירה</button></div>`,fd=>{const j=String(fd.get('j')||'').trim();if(!j)return;return loadJSON(j)});
-document.addEventListener('click',e=>{const id=e.target.id;
- if(id=='fNew'){commit(()=>{const m=P.mfr;P=blankProject();P.mfr=m;P.rows[0].push(mkItem('main',{poles:4,In:40}))});sel=null;dlg.close();render()}
- if(id=='fCopy')copyText(JSON.stringify(P,null,1),'קובץ הפרויקט הועתק');
- if(id=='fDl')download((P.name||'project')+'.panel.json',JSON.stringify(P,null,1),'application/json')});
-document.addEventListener('change',e=>{if(e.target.id=='fIn'){const f=e.target.files[0];if(!f)return;f.text().then(t=>{if(loadJSON(t)!==false)dlg.close()})}});
-function loadJSON(t){try{const p=JSON.parse(t);if(!p.rows||!p.set)throw 0;commit(()=>{P=p;P.set={...DEFSET,...p.set};all().forEach(checkEquiv)});sel=null;render();toast('הפרויקט נטען');return true}catch(e){toast('הקובץ אינו פרויקט תקין');return false}}
-function copyText(t,msg){const done=()=>toast(msg);try{navigator.clipboard.writeText(t).then(done,()=>fallback())}catch(e){fallback()}
- function fallback(){const ta=document.createElement('textarea');ta.value=t;document.body.appendChild(ta);ta.select();try{document.execCommand('copy');done()}catch(e){toast('ההעתקה נחסמה')}ta.remove()}}
-function download(name,data,type){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([data],{type}));a.download=name.replace(/[\\/:*?"<>|]/g,'_');document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},500)}
+function newDoc(){const tech=P.tech,lic=P.license;P=blank();P.tech=tech;P.license=lic;sel=null;selRow=0;hist.length=0;recogState=null;save();render();if(dlg.open)dlg.close();toast('תיעוד חדש')}
+$('#bNew').onclick=newDoc;
+$('#bList').onclick=async()=>{const list=(await DB.all()).sort((a,b)=>b.updated-a.updated);
+ df.innerHTML=`<h3>תיעודים שמורים במכשיר</h3>${list.length?`<div class="saved">${list.map(p=>`<div class="it"><span class="t">${esc(p.addr||p.location||'ללא כתובת')}<small>${esc(p.date||'')} · ${(p.rows||[]).flat().length} רכיבים · ${(p.photos||[]).length} תמונות${p.id==P.id?' · פתוח עכשיו':''}</small></span><button class="btn sm" type="button" data-open="${esc(p.id)}">פתיחה</button><button class="btn sm" type="button" data-del="${esc(p.id)}">מחיקה</button></div>`).join('')}</div>`:'<p class="empty">אין עדיין תיעודים שמורים.</p>'}
+ <h3 style="margin-top:16px;font-size:15px">טעינת קובץ תיעוד</h3><input type="file" accept=".json,application/json" id="fIn">
+ <div class="row" style="margin-top:14px"><button class="btn pri" type="button" id="dNew">תיעוד חדש</button><button class="btn" value="close">סגירה</button></div>`;
+ dlg.showModal();
+ df.onclick=async e=>{const o=e.target.closest('[data-open]'),d=e.target.closest('[data-del]');
+  if(e.target.id=='dNew')newDoc();
+  if(o){const p=list.find(x=>x.id==o.dataset.open);if(p){P={...blank(),...p};sel=null;hist.length=0;recogState=null;try{localStorage.setItem('panelDocs.last',P.id)}catch(err){}render();dlg.close()}}
+  if(d){await DB.del(d.dataset.del);if(d.dataset.del==P.id){P=blank();render()}dlg.close();$('#bList').click()}};
+ df.onchange=async e=>{if(e.target.id!='fIn')return;const f=e.target.files[0];if(!f)return;try{const p=JSON.parse(await f.text());if(!Array.isArray(p.rows))throw 0;P={...blank(),...p};sel=null;hist.length=0;save();render();dlg.close();toast('התיעוד נטען')}catch(err){toast('הקובץ אינו קובץ תיעוד')}}};
 
-/* ============ header controls ============ */
-$('#mfrSel').innerHTML=opt(Object.keys(MFRS),'schneider',m=>'יצרן: '+MFRS[m].name);
-$('#mfrSel').onchange=e=>commit(()=>{P.mfr=e.target.value});
-$('#bSwap').onclick=()=>{const m=$('#mfrSel').value;let ok=0,miss=0;
- commit(()=>{P.mfr=m;for(const it of all()){const prev=it.mfr;it.mfr=m;checkEquiv(it);if(it.flag){it.mfr=prev;checkEquiv(it);it.flag='אין שקילות ב-'+MFRS[m].name+' – נשאר '+(MFRS[prev]||MFRS.generic).name;miss++}else ok++}});
- toast('הומרו '+ok+' רכיבים ל-'+MFRS[m].name+(miss?' · '+miss+' בלי שקילות מסומנים':''))};
-$('#pname').addEventListener('input',e=>{P.name=e.target.value;save();renderBoard()});
-$('#bUndo').onclick=undo;$('#bRedo').onclick=redoF;
-$('#bArrange').onclick=()=>{commit(arrangeFit);toast('הרכיבים סודרו: ראשי, הגנות, ואחריהם קבוצות פחת')};
-$('#bBalance').onclick=()=>{commit(autoBalance);toast('חוסר האיזון כעת '+fmt(A.imb,0)+'%')};
-$('#bLabels').onclick=()=>{showLabels=!showLabels;$('#bLabels').textContent=showLabels?'הסתר כיתוב':'הצג כיתוב';renderBoard()};
-document.addEventListener('keydown',e=>{const tag=e.target.tagName;if(tag=='INPUT'||tag=='TEXTAREA'||tag=='SELECT')return;
- if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()=='z'){e.preventDefault();e.shiftKey?redoF():undo()}
- else if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()=='y'){e.preventDefault();redoF()}
- else if((e.key=='Delete'||e.key=='Backspace')&&sel){e.preventDefault();commit(()=>{const L=locate(sel);if(L)P.rows[L[0]].splice(L[1],1);sel=null})}
- else if(e.key=='Escape'){sel=null;render()}});
-
-/* ============ render ============ */
-function render(){syncRows();A=analyse();$('#pname').value=P.name;$('#mfrSel').value=P.mfr;
- $('#bUndo').disabled=!hist.length;$('#bRedo').disabled=!redo.length;$('#bLabels').textContent=showLabels?'הסתר כיתוב':'הצג כיתוב';
- renderBoard();renderInsp();renderStatus();renderTabs()}
-
-P=load();
-if(!P){P=blankProject();buildApartment({name:'דירת 4 חדרים – רחוב הזית 12',mfr:'schneider',supply:'3P',conn:40,rooms:4,baths:2,acs:3,acKw:'2.2',cook:'ind3',ev:'',heater:true,oven:true,washer:true,dryer:true,dish:true});save()}
-renderLib();render();
+/* ================= start ================= */
+render();
+(async()=>{await DB.open();let last=null;try{last=localStorage.getItem('panelDocs.last')}catch(e){}
+ if(last){const p=(await DB.all()).find(x=>x.id==last);if(p){P={...blank(),...p};render()}}})();
+(async()=>{try{if(window.claude&&claude.use){sampleFn=await claude.use('sample');if(sampleFn){const lim=await sampleFn.limits().catch(()=>null);imgOK=!!lim?.images;maxImgs=lim?.images?.maxCount||4}
+  dl=await claude.use('downloads')}}catch(e){}capsReady=true;if(P.step==1)render()})();
 }
 </script>
 </body>
