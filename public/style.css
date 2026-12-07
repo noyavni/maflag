@@ -414,7 +414,7 @@ tr.guardian-row td:nth-child(2) { white-space: nowrap; font-weight: 600; color: 
 .view-only-pill.to-main { margin-inline-start: 6px; text-decoration: none; background: #fff; color: var(--olive, #4b5d3a); }
 .sign-link { white-space: nowrap; text-decoration: none; }
 
-/* סע לי מהעיניים: אובדן ציוד */
+/* אובדן ציוד */
 .lost-btn { background: #b71c1c; color: #fff; font-weight: 700; border-color: #b71c1c; }
 .lost-btn:hover { background: #8e1515; }
 .lost-title { color: #b71c1c; }

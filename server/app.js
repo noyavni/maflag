@@ -165,7 +165,7 @@ export function createApp({ db, notifier, secureCookies = false, publicUrl = '',
   api.put('/soldiers/:id', (req, res) => res.json(store.updateSoldier(req.user, id(req), req.body)));
   api.delete('/soldiers/:id', (req, res) => { store.deleteSoldier(req.user, id(req)); res.status(204).end(); });
 
-  // סע לי מהעיניים: סימון ציוד שאבד + הודעה אוטומטית למפקד המחלקה
+  // אובדן ציוד: סימון ציוד שאבד + הודעה אוטומטית למפקד המחלקה
   api.post('/soldiers/:id/lost', async (req, res) => {
     const soldierId = id(req);
     const result = store.reportLoss(req.user, soldierId, req.body.lines, req.body.note);

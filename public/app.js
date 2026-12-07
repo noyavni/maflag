@@ -157,7 +157,7 @@ const ACTION_LABEL = {
   sign: ['חתימה', 'sign'], return: ['זיכוי', 'return'], stock: ['עדכון מלאי', 'stock'],
   soldier_create: ['הוספת חייל', ''], soldier_update: ['עדכון פרטים', ''], soldier_delete: ['מחיקת חייל', 'low'],
   item_create: ['פריט חדש', 'stock'], item_update: ['עריכת פריט', 'stock'], item_delete: ['מחיקת פריט', 'low'],
-  schedule_update: ['יום גיוס/שחרור', 'confirm'], loss: ['סע לי מהעיניים', 'low'], loss_cancel: ['ביטול אובדן', ''],
+  schedule_update: ['יום גיוס/שחרור', 'confirm'], loss: ['אובדן ציוד', 'low'], loss_cancel: ['ביטול אובדן', ''],
   platoon_update: ['עדכון מחלקה', ''], kit_update: ['ציוד לוחם מלא', 'stock'], broadcast: ['הודעה כללית', 'sign'],
   message: ['הודעה', ''], login: ['כניסה', ''], logout: ['יציאה', ''],
   confirm: ['אישור החייל', 'confirm'],
@@ -605,7 +605,7 @@ async function renderHome() {
           ${p.guardian_count ? html`<div class="meta guardian">${raw(WINGS_SVG)} ${p.guardian_count === 1 ? 'מלאך שומר' : `${p.guardian_count} מלאכים שומרים`}</div>` : ''}
           ${p.dedicated_items ? html`<div class="meta">${p.dedicated_items} סוגי ציוד ייעודי</div>` : ''}
           ${p.pending_confirmations ? html`<div class="meta">⏳ ${p.pending_confirmations} ממתינים לאישור</div>` : ''}
-          ${p.lost_soldiers ? html`<div class="lost-chip">🚫 ${p.lost_soldiers === 1 ? 'חייל אחד' : `${p.lost_soldiers} חיילים`} – סע לי מהעיניים</div>` : ''}
+          ${p.lost_soldiers ? html`<div class="lost-chip">🚫 ${p.lost_soldiers === 1 ? 'חייל אחד' : `${p.lost_soldiers} חיילים`} – אובדן ציוד</div>` : ''}
         </a>`)}
     </div>
     ${summary.message_channel === 'simulated' && !window.MAFLAG_DEMO && !window.MAFLAG_SHARED ? html`
@@ -734,7 +734,7 @@ function chooseCommander(p) {
     let done = false;
     const finish = (v) => { if (!done) { done = true; resolve(v); } };
     openModal(html`<h2>מפקד ${p.name}</h2>
-      <p class="sub">המפקד מקבל בוואטסאפ את דיווחי "סע לי מהעיניים" על חיילי המחלקה.</p>
+      <p class="sub">המפקד מקבל בוואטסאפ את דיווחי "אובדן ציוד" על חיילי המחלקה.</p>
       <form id="cmd-form" class="stack">
         <label>מפקד המחלקה<select name="soldier_id">
           <option value="">ללא מפקד</option>
@@ -764,9 +764,9 @@ async function renderPlatoon(platoonId) {
       ? html` · ${raw(WINGS_SVG)} ${p.soldiers.filter(isGuardian).length === 1 ? 'מלאך שומר' : `${p.soldiers.filter(isGuardian).length} מלאכים שומרים`} (לא נספרים)` : ''}. לחץ על חייל כדי להחתים אותו על ציוד או לזכות אותו.</p>
     <p class="commander-line">🎖️ מפקד המחלקה: ${p.commander
       ? html`<b>${fullName(p.commander)}</b>${p.commander.phone ? html` · <span class="mono">${fmtPhone(p.commander.phone)}</span>` : html` · <span class="warn-text">אין טלפון</span>`}${p.commander.by_role ? html` <span class="sub" style="margin:0">(לפי התפקיד)</span>` : ''}`
-      : html`<span class="warn-text">לא הוגדר – דיווחי "סע לי מהעיניים" לא יישלחו</span>`}
+      : html`<span class="warn-text">לא הוגדר – דיווחי "אובדן ציוד" לא יישלחו</span>`}
       <button type="button" class="link-btn edit-only" id="set-commander">${p.commander ? 'שינוי' : 'הגדרת מפקד'}</button></p>
-    ${p.losses.length ? html`<a class="lost-alert" href="#losses" data-jump-losses>🚫 סע לי מהעיניים: ${((n) => (n === 1 ? 'חייל אחד איבד' : `${n} חיילים איבדו`))(new Set(p.losses.map((l) => l.soldier_id)).size)} ציוד (${p.losses.reduce((n, l) => n + l.quantity, 0)} פריטים) – לפירוט ↓</a>` : ''}
+    ${p.losses.length ? html`<a class="lost-alert" href="#losses" data-jump-losses>🚫 אובדן ציוד: ${((n) => (n === 1 ? 'חייל אחד איבד' : `${n} חיילים איבדו`))(new Set(p.losses.map((l) => l.soldier_id)).size)} ציוד (${p.losses.reduce((n, l) => n + l.quantity, 0)} פריטים) – לפירוט ↓</a>` : ''}
     <div class="panel">
       ${p.soldiers.length ? html`
       <table>
@@ -775,7 +775,7 @@ async function renderPlatoon(platoonId) {
         ${p.soldiers.map((s) => html`
           <tr class="clickable${isGuardian(s) ? ' guardian-row' : ''}${s.items_lost ? ' lost-row' : ''}" data-href="#/soldier/${s.id}">
             <td class="num" data-confirm="${s.id}">${s.items_lost ? '🚫' : confirmMark(s)}</td>
-            <td>${isGuardian(s) ? raw(WINGS_SVG) : ''} ${s.first_name}${s.items_lost ? html` <span class="lost-badge">סע לי מהעיניים · ${s.items_lost} אבדו</span>` : ''}</td><td>${s.last_name}</td><td>${roleText(s)}</td>
+            <td>${isGuardian(s) ? raw(WINGS_SVG) : ''} ${s.first_name}${s.items_lost ? html` <span class="lost-badge">אובדן ציוד · ${s.items_lost} אבדו</span>` : ''}</td><td>${s.last_name}</td><td>${roleText(s)}</td>
             <td class="mono">${s.personal_number ?? '—'}</td><td class="mono">${s.id_number ?? '—'}</td>
             <td class="mono">${fmtPhone(s.phone)}</td><td class="num">${s.items_signed}</td>
             <td class="num edit-only">${isGuardian(s) ? '' : html`<a class="btn small sign-link" href="#/soldier/${s.id}">החתמה / זיכוי</a>`}</td>
@@ -784,7 +784,7 @@ async function renderPlatoon(platoonId) {
       </table>` : raw('<div class="empty">אין חיילים במחלקה</div>')}
     </div>
     <div class="panel losses-panel${p.losses.length ? ' has-losses' : ''}" id="losses" style="margin-top:16px">
-      <h2>🚫 אובדן ציוד – סע לי מהעיניים</h2>
+      <h2>🚫 אובדן ציוד</h2>
       ${p.losses.length ? html`
       <table>
         <thead><tr><th>חייל</th><th>פריט</th><th>מספר סידורי</th><th class="num">כמות</th><th>תאריך</th><th>דווח ע"י</th><th>הערה</th><th class="edit-only"></th></tr></thead>
@@ -927,7 +927,7 @@ async function renderSoldier(soldierId) {
         <button class="secondary danger-outline" id="delete-soldier" ${isGuardian(s) ? raw('hidden') : ''} ${s.equipment.length ? raw('disabled title="יש לזכות את כל הציוד לפני מחיקה"') : ''}>מחיקה</button>
       </div>
     </div>
-    ${s.equipment.some((e) => e.lost_at) ? html`<div class="lost-alert">🚫 סע לי מהעיניים · ${s.equipment.filter((e) => e.lost_at).reduce((n, e) => n + e.quantity, 0)} פריטים דווחו כאבודים ונשארים רשומים על החייל</div>` : ''}
+    ${s.equipment.some((e) => e.lost_at) ? html`<div class="lost-alert">🚫 אובדן ציוד · ${s.equipment.filter((e) => e.lost_at).reduce((n, e) => n + e.quantity, 0)} פריטים דווחו כאבודים ונשארים רשומים על החייל</div>` : ''}
     <div class="grid two" style="margin-top:12px">
       <div class="panel">
         <h2>פרטים אישיים</h2>
@@ -992,7 +992,7 @@ async function renderSoldier(soldierId) {
           <button type="submit">זיכוי הפריטים המסומנים</button>
           <button type="button" class="secondary danger-outline" id="return-all">זיכוי כל הציוד</button>
           <button type="button" class="secondary" id="resend">שלח שוב הודעה עם רשימת הציוד</button>
-          <button type="button" class="lost-btn" id="lost-btn" title="סמנו את הפריטים שהחייל איבד">🚫 סע לי מהעיניים</button>
+          <button type="button" class="lost-btn" id="lost-btn" title="סמנו את הפריטים שהחייל איבד">🚫 אובדן ציוד</button>
         </div>
       </form>` : raw('<div class="empty">אין ציוד בחתימת החייל</div>')}
     </div>
@@ -1295,12 +1295,12 @@ async function renderSoldier(soldierId) {
         const e = s.equipment.find((x) => x.assignment_id === Number(b.value));
         return { assignment_id: e.assignment_id, quantity: qInput ? Number(qInput.value) : e.quantity, e };
       });
-      if (!lines.length) return toast('סמנו בטבלה את הפריטים שהחייל איבד, ואז לחצו "סע לי מהעיניים"', true);
+      if (!lines.length) return toast('סמנו בטבלה את הפריטים שהחייל איבד, ואז לחצו "אובדן ציוד"', true);
       let platoon;
       try { platoon = await api(`/platoons/${s.platoon_id}`); } catch (err) { return toast(err.message, true); }
       const c = platoon.commander;
       openModal(html`
-        <h2 class="lost-title">🚫 סע לי מהעיניים</h2>
+        <h2 class="lost-title">🚫 אובדן ציוד</h2>
         <p>הפריטים יסומנו כאבודים: הם יישארו רשומים על <b>${fullName(s)}</b>, לא יהיה אפשר לזכות עליהם,
           והשורה שלו בעמוד ${platoon.name} תסומן באדום.</p>
         <ul class="lost-list">${lines.map((l) => html`<li>${l.e.item_name}${l.e.serial ? html` (צ' <span class="mono">${l.e.serial}</span>)` : ''}${l.quantity > 1 ? ` × ${l.quantity}` : ''}</li>`)}</ul>
@@ -1311,7 +1311,7 @@ async function renderSoldier(soldierId) {
                 ${platoon.soldiers.filter((x) => !isGuardian(x) && x.id !== s.id).map((x) => html`<option value="${x.id}">${fullName(x)}${x.role ? ` · ${x.role}` : ''}${x.phone ? '' : ' (אין טלפון)'}</option>`)}
               </select></label>`}
           <label>מה קרה? (לא חובה)<textarea name="note" rows="2" maxlength="500" placeholder="למשל: אבד בתרגיל לילה"></textarea></label>
-          <div class="actions"><button type="submit" class="lost-btn">🚫 סע לי מהעיניים</button><button type="button" class="secondary" data-close>ביטול</button></div>
+          <div class="actions"><button type="submit" class="lost-btn">🚫 דיווח אובדן ציוד</button><button type="button" class="secondary" data-close>ביטול</button></div>
         </form>`);
       document.getElementById('lost-form').addEventListener('submit', async (ev) => {
         ev.preventDefault();
@@ -1324,7 +1324,7 @@ async function renderSoldier(soldierId) {
           const result = await api(`/soldiers/${soldierId}/lost`, { method: 'POST',
             body: { lines: lines.map(({ assignment_id, quantity }) => ({ assignment_id, quantity })), note: ev.target.note.value } });
           await renderSoldier(soldierId);
-          showMessageResult('🚫 סע לי מהעיניים – הדיווח נשמר', result.message, { commander: result.commander });
+          showMessageResult('🚫 אובדן ציוד – הדיווח נשמר', result.message, { commander: result.commander });
         } catch (err) { toast(err.message, true); btn.disabled = false; }
       });
     });

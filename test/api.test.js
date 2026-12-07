@@ -701,7 +701,7 @@ test('replace import keeps "מלאך שומר" soldiers (they are not in the ros
   assert.ok(all.some((s) => s.first_name === 'מלאך' && s.role === 'מלאך שומר'));
 });
 
-test('"סע לי מהעיניים": lost items stay on the soldier, cannot be returned, show in the platoon, and the commander gets a message', async () => {
+test('"אובדן ציוד": lost items stay on the soldier, cannot be returned, show in the platoon, and the commander gets a message', async () => {
   const platoon = (await admin('/platoons')).data[3];
   const mk = async (first, pn, phone) => (await admin('/soldiers', { method: 'POST', body: { platoon_id: platoon.id, first_name: first, last_name: 'אובדן', personal_number: pn, phone } })).data;
   const soldier = await mk('מאבד', '7000201', '0521000201');
@@ -731,7 +731,7 @@ test('"סע לי מהעיניים": lost items stay on the soldier, cannot be re
   assert.equal(r.status, 201);
   assert.equal(sent.length, 1);
   assert.equal(sent[0].phone, '0521000202');
-  assert.match(sent[0].body, /סע לי מהעיניים/);
+  assert.match(sent[0].body, /אובדן ציוד/);
   assert.match(sent[0].body, /מאבד אובדן/);
   assert.match(sent[0].body, /7000201/);
   assert.match(sent[0].body, new RegExp(`${bulk.name} × 2`));

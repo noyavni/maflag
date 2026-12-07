@@ -638,7 +638,7 @@ export function createStore(db) {
                        JOIN items i ON i.id = a.item_id LEFT JOIN item_units u ON u.id = a.unit_id
                        WHERE a.id = ? AND a.soldier_id = ?`).get(Number(raw.assignment_id), soldierId);
           if (!a) throw new ValidationError('פריט לזיכוי לא נמצא בחתימת החייל', 404);
-          if (a.lost_at) throw new ValidationError(`${a.item_name}: סומן כאבד ("סע לי מהעיניים") ולא ניתן לזכות עליו`, 409);
+          if (a.lost_at) throw new ValidationError(`${a.item_name}: סומן כאבד (אובדן ציוד) ולא ניתן לזכות עליו`, 409);
           const qty = raw.quantity == null ? a.quantity : positiveInt(raw.quantity, a.item_name);
           if (qty > a.quantity) throw new ValidationError(`${a.item_name}: בחתימה רק ${a.quantity} יחידות`, 409);
           if (qty === a.quantity) q('DELETE FROM assignments WHERE id = ?').run(a.id);
@@ -654,7 +654,7 @@ export function createStore(db) {
       });
     },
 
-    // ---------- סע לי מהעיניים: אובדן ציוד ----------
+    // ---------- אובדן ציוד ----------
     /** מסמן ציוד שבחתימת החייל כאבד. lines: [{ assignment_id, quantity? }]. כמות חלקית מפוצלת לשורה נפרדת. */
     reportLoss(actor, soldierId, lines, note) {
       const soldier = requireSoldier(soldierId);
@@ -681,7 +681,7 @@ export function createStore(db) {
           lost.push({ item_name: a.item_name, quantity: qty, serial: a.serial });
         }
         audit(actor, 'loss', { soldier_id: soldierId,
-          details: `סע לי מהעיניים – ${soldierText(soldier)} איבד: ${lost.map(lineText).join(', ')}${text ? ` – ${text}` : ''}` });
+          details: `אובדן ציוד – ${soldierText(soldier)} איבד: ${lost.map(lineText).join(', ')}${text ? ` – ${text}` : ''}` });
         return { lines: lost, note: text };
       });
     },
@@ -982,7 +982,7 @@ export const israelStamp = (d = new Date()) => d.toLocaleString('he-IL', {
   timeZone: 'Asia/Jerusalem', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit',
 });
 
-/** הודעת "סע לי מהעיניים" למפקד המחלקה: פרטי החייל והציוד שאבד. */
+/** הודעת "אובדן ציוד" למפקד המחלקה: פרטי החייל והציוד שאבד. */
 export function buildLossMessage(soldier, platoonName, lines, note, { reporter = null, commander = null, when = null } = {}) {
   const fmt = (r) => `• ${r.item_name}${r.serial ? ` (צ' ${r.serial})` : ''}${r.quantity > 1 ? ` × ${r.quantity}` : ''}`;
   const details = [
@@ -993,7 +993,7 @@ export function buildLossMessage(soldier, platoonName, lines, note, { reporter =
     soldier.phone ? `טלפון: ${String(soldier.phone).replace(/^(\d{3})(\d{7})$/, '$1-$2')}` : null,
   ].filter(Boolean).join('\n');
   return `${GREETING}${commander ? `\n(למפקד ${platoonName}: ${commander.first_name} ${commander.last_name})` : ''}\n\n`
-    + `🚫 סע לי מהעיניים – דיווח אובדן ציוד\n\n${details}\n\nהציוד שאבד:\n${lines.map(fmt).join('\n')}`
+    + `🚫 דיווח אובדן ציוד\n\n${details}\n\nהציוד שאבד:\n${lines.map(fmt).join('\n')}`
     + `${note ? `\n\nהערה: ${note}` : ''}`
     + `\n\nהציוד נשאר רשום על החייל ולא ניתן לזכות עליו.${reporter ? `\nדווח ע"י ${reporter}` : ''}${when ? ` · ${when}` : ''}`
     + `\n\n${senderSignature()}`;

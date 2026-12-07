@@ -193,7 +193,7 @@ function migrate(db) {
   if (!userCols.includes('pending')) db.exec('ALTER TABLE users ADD COLUMN pending INTEGER NOT NULL DEFAULT 0');
   if (!userCols.includes('soldier_id')) db.exec('ALTER TABLE users ADD COLUMN soldier_id INTEGER');
   const asgCols = db.prepare('PRAGMA table_info(assignments)').all().map((c) => c.name);
-  // "סע לי מהעיניים": ציוד שהחייל איבד – נשאר בחתימתו, לא ניתן לזיכוי
+  // "אובדן ציוד": ציוד שהחייל איבד – נשאר בחתימתו, לא ניתן לזיכוי
   if (!asgCols.includes('lost_at')) db.exec('ALTER TABLE assignments ADD COLUMN lost_at TEXT');
   if (!asgCols.includes('lost_by')) db.exec('ALTER TABLE assignments ADD COLUMN lost_by INTEGER');
   if (!asgCols.includes('lost_note')) db.exec('ALTER TABLE assignments ADD COLUMN lost_note TEXT');
