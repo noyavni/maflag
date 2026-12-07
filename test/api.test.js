@@ -755,3 +755,15 @@ test('"סע לי מהעיניים": lost items stay on the soldier, cannot be re
   assert.equal((await operator(`/soldiers/${soldier.id}/return`, { method: 'POST', body: { lines: [{ assignment_id: lostBulk.assignment_id }] } })).status, 201);
   assert.equal((await admin(`/platoons/${platoon.id}`)).data.losses.length, 1);
 });
+
+test('platoon commander: a soldier whose role is "מפקד מחלקה" is the commander when none was chosen', async () => {
+  const platoon = (await admin('/platoons')).data[5];
+  assert.equal((await admin(`/platoons/${platoon.id}`)).data.commander, null);
+  const s = (await admin('/soldiers', { method: 'POST', body: { platoon_id: platoon.id, first_name: 'ממ', last_name: 'בתפקיד', personal_number: '7000301', phone: '0521000301', role: 'מפקד מחלקה' } })).data;
+  const c = (await admin(`/platoons/${platoon.id}`)).data.commander;
+  assert.equal(c.id, s.id);
+  assert.equal(c.by_role, true);
+  const other = (await admin('/soldiers', { method: 'POST', body: { platoon_id: platoon.id, first_name: 'אחר', last_name: 'נבחר', personal_number: '7000302' } })).data;
+  await admin(`/platoons/${platoon.id}/commander`, { method: 'PUT', body: { soldier_id: other.id } });
+  assert.equal((await admin(`/platoons/${platoon.id}`)).data.commander.id, other.id); // בחירה מפורשת גוברת
+});

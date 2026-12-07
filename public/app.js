@@ -763,7 +763,7 @@ async function renderPlatoon(platoonId) {
     <p class="sub">${p.soldiers.filter((s) => !isGuardian(s)).length} חיילים במצבה${p.soldiers.some(isGuardian)
       ? html` · ${raw(WINGS_SVG)} ${p.soldiers.filter(isGuardian).length === 1 ? 'מלאך שומר' : `${p.soldiers.filter(isGuardian).length} מלאכים שומרים`} (לא נספרים)` : ''}. לחץ על חייל כדי להחתים אותו על ציוד או לזכות אותו.</p>
     <p class="commander-line">🎖️ מפקד המחלקה: ${p.commander
-      ? html`<b>${fullName(p.commander)}</b>${p.commander.phone ? html` · <span class="mono">${fmtPhone(p.commander.phone)}</span>` : html` · <span class="warn-text">אין טלפון</span>`}`
+      ? html`<b>${fullName(p.commander)}</b>${p.commander.phone ? html` · <span class="mono">${fmtPhone(p.commander.phone)}</span>` : html` · <span class="warn-text">אין טלפון</span>`}${p.commander.by_role ? html` <span class="sub" style="margin:0">(לפי התפקיד)</span>` : ''}`
       : html`<span class="warn-text">לא הוגדר – דיווחי "סע לי מהעיניים" לא יישלחו</span>`}
       <button type="button" class="link-btn edit-only" id="set-commander">${p.commander ? 'שינוי' : 'הגדרת מפקד'}</button></p>
     ${p.losses.length ? html`<a class="lost-alert" href="#losses" data-jump-losses>🚫 סע לי מהעיניים: ${((n) => (n === 1 ? 'חייל אחד איבד' : `${n} חיילים איבדו`))(new Set(p.losses.map((l) => l.soldier_id)).size)} ציוד (${p.losses.reduce((n, l) => n + l.quantity, 0)} פריטים) – לפירוט ↓</a>` : ''}

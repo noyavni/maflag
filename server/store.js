@@ -168,8 +168,11 @@ export function createStore(db) {
         FROM assignments a JOIN soldiers s ON s.id = a.soldier_id JOIN items i ON i.id = a.item_id
         LEFT JOIN item_units u ON u.id = a.unit_id LEFT JOIN users us ON us.id = a.lost_by
         WHERE s.platoon_id = ? AND a.lost_at IS NOT NULL ORDER BY a.lost_at DESC, a.id`).all(id);
-      const commander = platoon.commander_id
+      // מפקד המחלקה: מי שנבחר במפורש, ואם לא נבחר – חייל במחלקה שתפקידו "מפקד מחלקה" / מ"מ
+      const chosen = platoon.commander_id
         ? q(`SELECT ${SOLDIER_COLS} FROM soldiers s WHERE s.id = ? AND s.platoon_id = ?`).get(platoon.commander_id, platoon.id) ?? null : null;
+      const byRole = chosen ? null : soldiers.find((x) => isCommanderRole(x.role)) ?? null;
+      const commander = chosen ?? (byRole && { ...Object.fromEntries(Object.entries(byRole).filter(([k]) => !['confirm_status', 'confirmed_at', 'items_signed', 'items_lost'].includes(k))), by_role: true });
       return { ...platoon, soldiers, equipment, losses, commander };
     },
 
@@ -967,6 +970,12 @@ function normalizeSerials(value) {
 export const noPhoneMessage = (soldier, body) => ({
   status: 'no_phone', phone: null, body, soldier_id: soldier.id, soldier_name: `${soldier.first_name} ${soldier.last_name}`,
 });
+
+/** תפקיד של מפקד מחלקה: "מפקד מחלקה", "מפקד המחלקה", מ"מ. */
+export const isCommanderRole = (role) => {
+  const r = String(role ?? '').replace(/["'״׳\s]/g, '');
+  return r === 'ממ' || r.startsWith('מפקדמחלקה') || r.startsWith('מפקדהמחלקה');
+};
 
 /** תאריך ושעה בשעון ישראל, לתצוגה בהודעות. */
 export const israelStamp = (d = new Date()) => d.toLocaleString('he-IL', {
