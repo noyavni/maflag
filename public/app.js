@@ -157,7 +157,7 @@ const ACTION_LABEL = {
   sign: ['חתימה', 'sign'], return: ['זיכוי', 'return'], stock: ['עדכון מלאי', 'stock'],
   soldier_create: ['הוספת חייל', ''], soldier_update: ['עדכון פרטים', ''], soldier_delete: ['מחיקת חייל', 'low'],
   item_create: ['פריט חדש', 'stock'], item_update: ['עריכת פריט', 'stock'], item_delete: ['מחיקת פריט', 'low'],
-  schedule_update: ['יום גיוס/שחרור', 'confirm'], loss: ['אובדן ציוד', 'low'], loss_cancel: ['ביטול אובדן', ''],
+  schedule_update: ['יום גיוס/שחרור', 'confirm'], loss: ['אובדן ציוד', 'low'], loss_cancel: ['ביטול אובדן', ''], loss_judged: ['נשפט / לא נשפט', ''], loss_received: ['פריט שאבד התקבל', 'confirm'],
   platoon_update: ['עדכון מחלקה', ''], kit_update: ['ציוד לוחם מלא', 'stock'], broadcast: ['הודעה כללית', 'sign'],
   message: ['הודעה', ''], login: ['כניסה', ''], logout: ['יציאה', ''],
   confirm: ['אישור החייל', 'confirm'],
@@ -771,12 +771,17 @@ function lossesTable(losses, { withSoldier = true, withPlatoon = false } = {}) {
       <td><span class="${LOSS_STATUS[l.status][1]}">${LOSS_STATUS[l.status][0]}</span>${!l.active && l.status !== 'found' ? html` <span class="lost-st past" title="הסימון אופס יום אחרי יום השחרור">תקופה קודמת</span>` : ''}${l.returned_at ? html`<div class="sub" style="margin:2px 0 0">${fmtDate(l.returned_at)}${l.returned_by_name ? ` · ${l.returned_by_name}` : ''}</div>`
         : l.found_at ? html`<div class="sub" style="margin:2px 0 0">${fmtDate(l.found_at)}${l.found_by_name ? ` · ${l.found_by_name}` : ''}</div>` : ''}
         ${l.reminder ? html`<div class="loss-reminder">📞 ${l.reminder}</div>` : ''}</td>
-      <td>${l.status === 'found' ? '—' : html`<span class="ju ${l.judged ? 'yes' : 'no'} ro-only">${l.judged ? '✓ נשפט' : 'לא נשפט'}</span>
-        <button type="button" class="ju-btn ${l.judged ? 'yes' : 'no'} edit-only" data-judge="${l.id}" data-v="${l.judged ? '0' : '1'}" data-held="${l.status === 'held' ? '1' : ''}" data-name="${l.item_name}"
-          title="${l.judged ? 'לחצו לסימון: לא נשפט' : 'לחצו לסימון: נשפט'}">${l.judged ? '✓ נשפט' : 'לא נשפט'}</button>`}</td>
-      <td>${l.status === 'found' ? '—' : l.received ? html`<span class="ju yes">✓ התקבל</span><div class="sub" style="margin:2px 0 0">${fmtDate(l.received_at)}${l.received_by_name ? ` · ${l.received_by_name}` : ''}</div>`
-        : html`<span class="ju no">לא התקבל</span>
-          <button type="button" class="small edit-only" data-received="${l.id}" data-serial="${l.status === 'written_off' ? l.serial ?? '' : ''}" data-name="${l.item_name}" data-qty="${l.quantity}">התקבל</button>`}</td>
+      <td>${l.status === 'found' ? '—' : html`<div class="yn" role="group" aria-label="נשפט">
+          <button type="button" class="${l.judged ? 'on yes' : ''}" ${READ_ONLY || l.judged ? raw('disabled') : ''} aria-pressed="${l.judged}"
+            data-judge="${l.id}" data-v="1" data-held="${l.status === 'held' ? '1' : ''}" data-name="${l.item_name}" title="סימון: החייל נשפט">כן</button>
+          <button type="button" class="${l.judged ? '' : 'on no'}" ${READ_ONLY || !l.judged ? raw('disabled') : ''} aria-pressed="${!l.judged}"
+            data-judge="${l.id}" data-v="0" title="סימון: לא נשפט">לא</button></div>
+        ${l.judged && l.judged_at ? html`<div class="sub yn-date">${fmtDate(l.judged_at)}</div>` : ''}`}</td>
+      <td>${l.status === 'found' ? '—' : html`<div class="yn" role="group" aria-label="התקבל">
+          <button type="button" class="${l.received ? 'on yes' : ''}" ${READ_ONLY || l.received ? raw('disabled') : ''} aria-pressed="${l.received}"
+            data-received="${l.id}" data-serial="${l.status === 'written_off' ? l.serial ?? '' : ''}" data-name="${l.item_name}" data-qty="${l.quantity}" title="סימון: הפריט התקבל – חוזר למלאי">כן</button>
+          <button type="button" class="${l.received ? '' : 'on no'}" disabled aria-pressed="${!l.received}" title="${l.received ? 'פריט שהתקבל כבר חזר למלאי' : 'טרם התקבל'}">לא</button></div>
+        ${l.received ? html`<div class="sub yn-date">${fmtDate(l.received_at)}${l.received_by_name ? ` · ${l.received_by_name}` : ''}</div>` : ''}`}</td>
       <td class="num row-actions"><button type="button" class="small secondary" data-loss-pdf="${l.id}" title="דו&quot;ח PDF על הפריט שאבד">📄 PDF</button>
         ${l.status === 'held' ? html`<button type="button" class="small secondary edit-only" data-found="${l.id}" title="הפריט נמצא – מבטל את סימון האובדן">נמצא</button>` : ''}</td>
     </tr>`)}

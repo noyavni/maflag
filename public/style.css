@@ -456,3 +456,14 @@ tr.loss-found td { opacity: .7; }
 .reminders-panel { border: 2px solid #e6a23c; }
 .reminders-panel h2 { color: #8a4b00; }
 .stock-alert.remind { background: #fff4e0; border-color: #e6a23c; color: #8a4b00; }
+
+/* כן / לא – נשפט, התקבל */
+.yn { display: inline-flex; border: 1px solid #cfd5c8; border-radius: 999px; overflow: hidden; background: #fff; }
+.yn button { min-height: 0; box-shadow: none; border: 0; border-radius: 0; background: transparent; color: #555; padding: 5px 14px; font-size: .88rem; font-weight: 700; cursor: pointer; }
+.yn button + button { border-inline-start: 1px solid #cfd5c8; }
+.yn button:not(:disabled):hover { background: #eef2ea; }
+.yn button:disabled { cursor: default; opacity: 1; }
+.yn button.on.yes { background: #2e6b2e; color: #fff; }
+.yn button.on.no { background: #f6a623; color: #3a2400; }
+.yn-date { margin: 3px 0 0; font-size: .75rem; white-space: nowrap; }
+.losses-table td { vertical-align: middle; }
