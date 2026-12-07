@@ -343,8 +343,10 @@ export function createStore(db) {
         let removed = 0, returnedUnits = 0;
         if (replace) {
           const keep = new Set(valid.map((v) => v.personal_number).filter(Boolean));
-          for (const old of q('SELECT id, personal_number FROM soldiers').all()) {
+          // "מלאך שומר" אינו במצבה ולכן לא מופיע בקובץ – נשאר ברשימת המחלקה
+          for (const old of q('SELECT id, personal_number, role FROM soldiers').all()) {
             if (old.personal_number && keep.has(old.personal_number)) continue;
+            if (old.role === GUARDIAN_ROLE) continue;
             returnedUnits += q('SELECT COALESCE(SUM(quantity), 0) AS n FROM assignments WHERE soldier_id = ?').get(old.id).n;
             q('DELETE FROM assignments WHERE soldier_id = ?').run(old.id);
             q('DELETE FROM messages WHERE soldier_id = ?').run(old.id);

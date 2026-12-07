@@ -688,3 +688,15 @@ test('migration: platoon "האמרים" is renamed to פת"ן on load', () => {
   assert.equal(d2.prepare('SELECT 1 FROM platoons WHERE name = ?').get('האמרים'), undefined);
   d2.close();
 });
+
+test('replace import keeps "מלאך שומר" soldiers (they are not in the roster file)', async () => {
+  const platoon = (await admin('/platoons')).data[0];
+  const g = await admin('/soldiers', { method: 'POST', body: { platoon_id: platoon.id, first_name: 'מלאך', last_name: 'בדיקה', personal_number: '7000099', role: 'מלאך שומר' } });
+  assert.equal(g.status, 201);
+  const r = await admin('/soldiers/import', { method: 'POST', body: { replace: true, rows: [{ line: 2, platoon: platoon.name, first_name: 'חדש', last_name: 'בקובץ', personal_number: '7000098', phone: '0521112233' }] } });
+  assert.equal(r.status, 200);
+  assert.equal((await admin(`/soldiers/${g.data.id}`)).status, 200);
+  const all = (await admin(`/platoons/${platoon.id}`)).data.soldiers;
+  assert.deepEqual(all.filter((s) => s.role !== 'מלאך שומר').map((s) => `${s.first_name} ${s.last_name}`), ['חדש בקובץ']);
+  assert.ok(all.some((s) => s.first_name === 'מלאך' && s.role === 'מלאך שומר'));
+});

@@ -367,7 +367,7 @@ function importDialog(platoons) {
       <label>קובץ אקסל<input type="file" name="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" required></label>
       <fieldset class="stack" style="border:0;padding:0;margin:0">
         <label class="check"><input type="radio" name="mode" value="replace" checked>
-          החלפה: מחיקת כל ${current} החיילים הנוכחיים והכנסת הרשימה מהקובץ</label>
+          החלפה: מחיקת כל ${current} החיילים הנוכחיים והכנסת הרשימה מהקובץ (מלאכים שומרים נשארים)</label>
         <label class="check"><input type="radio" name="mode" value="merge">
           הוספה ועדכון בלבד (חיילים קיימים לפי מספר אישי מתעדכנים, למשל להוספת טלפונים)</label>
       </fieldset>
