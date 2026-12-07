@@ -896,6 +896,48 @@ test('lost items: judged / received, reminders to contact the סמג"ד, and rec
   assert.ok(losses.every((l) => !l.reminder));
   assert.ok((await admin('/audit?category=loss')).data.some((a) => a.action === 'loss_received'));
 
+  // נעילה: אחרי "נשפט" – חזרה ל"לא נשפט" רק עם סיסמת המשתמש המחובר
+  assert.equal((await admin(`/losses/${ls.id}`, { method: 'PUT', body: { judged: false } })).status, 403);
+  assert.equal((await admin(`/losses/${ls.id}`, { method: 'PUT', body: { judged: false, password: 'wrong-pass' } })).status, 403);
+  const unj = await admin(`/losses/${ls.id}`, { method: 'PUT', body: { judged: false, password: 'admin-pass-1' } });
+  assert.equal(unj.status, 200);
+  assert.equal(unj.data.judged, false);
+  await admin(`/losses/${ls.id}`, { method: 'PUT', body: { judged: true } });
+  // שיפוט חוזר לא גורע שוב מהמלאי
+  const sTotal = (await admin(`/items/${ser.id}`)).data.total;
+  await admin(`/losses/${ls.id}`, { method: 'PUT', body: { judged: false, password: 'admin-pass-1' } });
+  await admin(`/losses/${ls.id}`, { method: 'PUT', body: { judged: true } });
+  assert.equal((await admin(`/items/${ser.id}`)).data.total, sTotal);
+
+  // "התקבל" לא נספר פעמיים, וביטול (נעול) מוריד שוב מהמלאי
+  assert.equal((await admin(`/losses/${ls.id}/received`, { method: 'POST', body: { serial: `${serial}-N` } })).status, 409);
+  assert.equal((await admin(`/items/${ser.id}`)).data.total, sTotal);
+  assert.equal((await admin(`/losses/${ls.id}/unreceive`, { method: 'POST', body: {} })).status, 403);
+  assert.equal((await admin(`/losses/${ls.id}/unreceive`, { method: 'POST', body: { password: 'nope-nope' } })).status, 403);
+  const ur = await admin(`/losses/${ls.id}/unreceive`, { method: 'POST', body: { password: 'admin-pass-1' } });
+  assert.equal(ur.status, 200);
+  assert.equal(ur.data.received, false);
+  assert.equal(ur.data.status, 'written_off');
+  assert.equal((await admin(`/items/${ser.id}`)).data.total, sTotal - 1);
+  assert.ok(!(await admin(`/items/${ser.id}/available-serials`)).data.includes(`${serial}-N`));
+  assert.equal((await admin(`/losses/${ls.id}/unreceive`, { method: 'POST', body: { password: 'admin-pass-1' } })).status, 409);
+  // שוב התקבל – נכנס פעם אחת בלבד; מספר סידורי שכבר קיים במלאי נדחה
+  const other = (await admin(`/items/${ser.id}/available-serials`)).data[0];
+  assert.equal((await admin(`/losses/${ls.id}/received`, { method: 'POST', body: { serial: other } })).status, 409);
+  assert.equal((await admin(`/losses/${ls.id}/received`, { method: 'POST', body: { serial: `${serial}-N` } })).status, 200);
+  assert.equal((await admin(`/items/${ser.id}`)).data.total, sTotal);
+  // ביטול קבלה של פריט שכבר הוחתם על חייל – נחסם
+  await admin(`/soldiers/${soldier.id}/sign`, { method: 'POST', body: { lines: [{ item_id: ser.id, serial: `${serial}-N` }] } });
+  assert.equal((await admin(`/losses/${ls.id}/unreceive`, { method: 'POST', body: { password: 'admin-pass-1' } })).status, 409);
+  // פריט כמותי: ביטול קבלה ושוב קבלה – המלאי חוזר בדיוק למקום
+  const bt = (await admin(`/items/${bulk.id}`)).data.total;
+  assert.equal((await admin(`/losses/${lb.id}/unreceive`, { method: 'POST', body: { password: 'admin-pass-1' } })).status, 200);
+  assert.equal((await admin(`/items/${bulk.id}`)).data.total, bt - 2);
+  assert.equal((await admin(`/losses/${lb.id}/received`, { method: 'POST' })).status, 200);
+  assert.equal((await admin(`/losses/${lb.id}/received`, { method: 'POST' })).status, 409);
+  assert.equal((await admin(`/items/${bulk.id}`)).data.total, bt);
+  assert.ok((await admin('/audit?category=loss')).data.some((a) => a.action === 'loss_unreceived'));
+
   // דו"ח PDF: נתוני הפריט, החייל המלאים, המחלקה והמפקד
   const rep = await operator(`/losses/${ls.id}/report`);
   assert.equal(rep.status, 200);

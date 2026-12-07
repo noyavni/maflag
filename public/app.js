@@ -157,7 +157,7 @@ const ACTION_LABEL = {
   sign: ['חתימה', 'sign'], return: ['זיכוי', 'return'], stock: ['עדכון מלאי', 'stock'],
   soldier_create: ['הוספת חייל', ''], soldier_update: ['עדכון פרטים', ''], soldier_delete: ['מחיקת חייל', 'low'],
   item_create: ['פריט חדש', 'stock'], item_update: ['עריכת פריט', 'stock'], item_delete: ['מחיקת פריט', 'low'],
-  schedule_update: ['יום גיוס/שחרור', 'confirm'], loss: ['אובדן ציוד', 'low'], loss_cancel: ['ביטול אובדן', ''], loss_judged: ['נשפט / לא נשפט', ''], loss_received: ['פריט שאבד התקבל', 'confirm'],
+  schedule_update: ['יום גיוס/שחרור', 'confirm'], loss: ['אובדן ציוד', 'low'], loss_cancel: ['ביטול אובדן', ''], loss_judged: ['נשפט / לא נשפט', ''], loss_received: ['פריט שאבד התקבל', 'confirm'], loss_unreceived: ['ביטול קבלה', 'low'],
   platoon_update: ['עדכון מחלקה', ''], kit_update: ['ציוד לוחם מלא', 'stock'], broadcast: ['הודעה כללית', 'sign'],
   message: ['הודעה', ''], login: ['כניסה', ''], logout: ['יציאה', ''],
   confirm: ['אישור החייל', 'confirm'],
@@ -758,6 +758,46 @@ const LOSS_STATUS = {
   found: ['נמצא – הסימון בוטל', 'lost-st found'],
   received: ['התקבל – חזר למלאי', 'lost-st found'],
 };
+/**
+ * מתג ✓ / ✗ (נשפט / התקבל). כשמסומן ✓ המצב נעול 🔒 – לחזרה ל-✗ נדרשת סיסמה.
+ * yes / no: מאפייני הכפתורים (raw). בתצוגה בלבד – הכל נעול.
+ */
+function ynCell(on, { yes, no, label, date }) {
+  return html`<div class="yn${on ? ' locked' : ''}" role="group" aria-label="${label}">
+      <button type="button" class="y${on ? ' on' : ''}" ${READ_ONLY || on ? raw('disabled') : yes} aria-pressed="${!!on}" aria-label="${label}: כן">✓</button>
+      <button type="button" class="n${on ? '' : ' on'}" ${READ_ONLY || !on ? raw('disabled') : no} aria-pressed="${!on}" aria-label="${label}: לא">✗</button>
+    </div>${on ? html`<span class="yn-lock" title="נעול – לשינוי נדרשת סיסמה">🔒</span>` : ''}
+    ${date ? html`<div class="sub yn-date">${date}</div>` : ''}`;
+}
+/** חלון סיסמה לפתיחת מצב נעול. מחזיר את הסיסמה, או null בביטול. */
+function askPassword(text) {
+  return new Promise((resolve) => {
+    openModal(html`<h2>🔒 מצב נעול</h2>
+      <p>${text}</p>
+      <form id="pw-form" class="stack">
+        <label>הסיסמה שלך${currentUser ? ` (${currentUser.display_name})` : ''}
+          <input type="password" id="pw-input" autocomplete="current-password" required></label>
+        <div class="actions"><button type="submit">פתיחה ושינוי</button><button type="button" class="secondary" data-close>ביטול</button></div>
+      </form>`);
+    let done = false;
+    const finish = (v) => { if (!done) { done = true; resolve(v); } };
+    document.getElementById('pw-input').focus();
+    document.getElementById('pw-form').addEventListener('submit', (e) => {
+      e.preventDefault();
+      const v = document.getElementById('pw-input').value;
+      finish(v); modal.close();
+    });
+    modal.addEventListener('close', () => finish(null), { once: true });
+  });
+}
+/** מונע לחיצה כפולה: כל הכפתורים בקבוצה נעולים עד שהפעולה מסתיימת. */
+async function guarded(btn, fn) {
+  const group = [...(btn.closest('.yn, td')?.querySelectorAll('button') ?? [btn])];
+  if (btn.dataset.busy) return;
+  const was = group.map((x) => x.disabled);
+  group.forEach((x) => { x.dataset.busy = '1'; x.disabled = true; });
+  try { return await fn(); } finally { group.forEach((x, i) => { delete x.dataset.busy; x.disabled = was[i]; }); }
+}
 /** טבלת היסטוריית אובדן ציוד (עמוד מחלקה / עמוד חייל). */
 function lossesTable(losses, { withSoldier = true, withPlatoon = false } = {}) {
   return html`<table class="losses-table">
@@ -771,17 +811,14 @@ function lossesTable(losses, { withSoldier = true, withPlatoon = false } = {}) {
       <td><span class="${LOSS_STATUS[l.status][1]}">${LOSS_STATUS[l.status][0]}</span>${!l.active && l.status !== 'found' ? html` <span class="lost-st past" title="הסימון אופס יום אחרי יום השחרור">תקופה קודמת</span>` : ''}${l.returned_at ? html`<div class="sub" style="margin:2px 0 0">${fmtDate(l.returned_at)}${l.returned_by_name ? ` · ${l.returned_by_name}` : ''}</div>`
         : l.found_at ? html`<div class="sub" style="margin:2px 0 0">${fmtDate(l.found_at)}${l.found_by_name ? ` · ${l.found_by_name}` : ''}</div>` : ''}
         ${l.reminder ? html`<div class="loss-reminder">📞 ${l.reminder}</div>` : ''}</td>
-      <td>${l.status === 'found' ? '—' : html`<div class="yn" role="group" aria-label="נשפט">
-          <button type="button" class="${l.judged ? 'on yes' : ''}" ${READ_ONLY || l.judged ? raw('disabled') : ''} aria-pressed="${l.judged}"
-            data-judge="${l.id}" data-v="1" data-held="${l.status === 'held' ? '1' : ''}" data-name="${l.item_name}" title="סימון: החייל נשפט">כן</button>
-          <button type="button" class="${l.judged ? '' : 'on no'}" ${READ_ONLY || !l.judged ? raw('disabled') : ''} aria-pressed="${!l.judged}"
-            data-judge="${l.id}" data-v="0" title="סימון: לא נשפט">לא</button></div>
-        ${l.judged && l.judged_at ? html`<div class="sub yn-date">${fmtDate(l.judged_at)}</div>` : ''}`}</td>
-      <td>${l.status === 'found' ? '—' : html`<div class="yn" role="group" aria-label="התקבל">
-          <button type="button" class="${l.received ? 'on yes' : ''}" ${READ_ONLY || l.received ? raw('disabled') : ''} aria-pressed="${l.received}"
-            data-received="${l.id}" data-serial="${l.status === 'written_off' ? l.serial ?? '' : ''}" data-name="${l.item_name}" data-qty="${l.quantity}" title="סימון: הפריט התקבל – חוזר למלאי">כן</button>
-          <button type="button" class="${l.received ? '' : 'on no'}" disabled aria-pressed="${!l.received}" title="${l.received ? 'פריט שהתקבל כבר חזר למלאי' : 'טרם התקבל'}">לא</button></div>
-        ${l.received ? html`<div class="sub yn-date">${fmtDate(l.received_at)}${l.received_by_name ? ` · ${l.received_by_name}` : ''}</div>` : ''}`}</td>
+      <td>${l.status === 'found' ? '—' : ynCell(l.judged, {
+          yes: raw(`data-judge="${l.id}" data-v="1" data-held="${l.status === 'held' ? '1' : ''}" data-name="${esc(l.item_name)}" title="סימון: החייל נשפט"`),
+          no: raw(`data-judge="${l.id}" data-v="0" title="נעול – לביטול &quot;נשפט&quot; נדרשת הסיסמה שלך"`),
+          label: 'נשפט', date: l.judged_at && fmtDate(l.judged_at) })}</td>
+      <td>${l.status === 'found' ? '—' : ynCell(l.received, {
+          yes: raw(`data-received="${l.id}" data-serial="${l.status === 'written_off' ? esc(l.serial ?? '') : ''}" data-name="${esc(l.item_name)}" data-qty="${l.quantity}" title="סימון: הפריט התקבל – חוזר למלאי"`),
+          no: raw(`data-unreceive="${l.id}" data-name="${esc(l.item_name)}" title="נעול – לביטול &quot;התקבל&quot; נדרשת הסיסמה שלך (הפריט יירד שוב מהמלאי)"`),
+          label: 'התקבל', date: l.received && `${fmtDate(l.received_at)}${l.received_by_name ? ` · ${l.received_by_name}` : ''}` })}</td>
       <td class="num row-actions"><button type="button" class="small secondary" data-loss-pdf="${l.id}" title="דו&quot;ח PDF על הפריט שאבד">📄 PDF</button>
         ${l.status === 'held' ? html`<button type="button" class="small secondary edit-only" data-found="${l.id}" title="הפריט נמצא – מבטל את סימון האובדן">נמצא</button>` : ''}</td>
     </tr>`)}
@@ -792,16 +829,33 @@ function lossesTable(losses, { withSoldier = true, withPlatoon = false } = {}) {
 function bindLossActions(after) {
   view.querySelectorAll('[data-found]').forEach((b) => b.addEventListener('click', () => markFound(b.dataset.found, after)));
   view.querySelectorAll('[data-loss-pdf]').forEach((b) => b.addEventListener('click', () => exportLossReport(b.dataset.lossPdf, b)));
-  view.querySelectorAll('[data-judge]').forEach((b) => b.addEventListener('click', async () => {
-    if (b.dataset.v === '1' && b.dataset.held
-      && !await askConfirm(`החייל נשפט על ${b.dataset.name}? הוא יזוכה אוטומטית על הפריט (הפריט נגרע מהמלאי ולא חוזר למחסן) והסימון האדום ליד שמו יוסר. ההיסטוריה נשמרת.`, 'נשפט – זיכוי')) return;
+  view.querySelectorAll('[data-judge]').forEach((b) => b.addEventListener('click', () => guarded(b, async () => {
+    const judged = b.dataset.v === '1';
+    let password;
+    if (judged) {
+      if (!await askConfirm(b.dataset.held
+        ? `החייל נשפט על ${b.dataset.name}? הוא יזוכה אוטומטית על הפריט (הפריט נגרע מהמלאי ולא חוזר למחסן) והסימון האדום ליד שמו יוסר. אחרי הסימון המצב ננעל.`
+        : `לסמן שהחייל נשפט על ${b.dataset.name}? אחרי הסימון המצב ננעל, ושינוי יחייב סיסמה.`, '✓ נשפט')) return;
+    } else {
+      password = await askPassword('"נשפט" נעול. כדי להחזיר ל"לא נשפט" יש להזין את הסיסמה שלך.');
+      if (password == null) return;
+    }
     try {
-      await api(`/losses/${b.dataset.judge}`, { method: 'PUT', body: { judged: b.dataset.v === '1' } });
-      toast(b.dataset.v === '1' ? (b.dataset.held ? 'נשפט – החייל זוכה על הפריט' : 'סומן: נשפט') : 'סומן: לא נשפט');
+      await api(`/losses/${b.dataset.judge}`, { method: 'PUT', body: { judged, password } });
+      toast(judged ? (b.dataset.held ? 'נשפט – החייל זוכה על הפריט 🔒' : 'סומן: נשפט 🔒') : 'נפתח – סומן: לא נשפט');
       after();
     } catch (err) { toast(err.message, true); }
-  }));
-  view.querySelectorAll('[data-received]').forEach((b) => b.addEventListener('click', () => markReceived(b.dataset, after)));
+  })));
+  view.querySelectorAll('[data-received]').forEach((b) => b.addEventListener('click', () => guarded(b, () => markReceived(b.dataset, after))));
+  view.querySelectorAll('[data-unreceive]').forEach((b) => b.addEventListener('click', () => guarded(b, async () => {
+    const password = await askPassword(`"התקבל" נעול. ביטול הקבלה יוריד שוב את ${b.dataset.name} מהמלאי. כדי להמשיך יש להזין את הסיסמה שלך.`);
+    if (password == null) return;
+    try {
+      await api(`/losses/${b.dataset.unreceive}/unreceive`, { method: 'POST', body: { password } });
+      toast('נפתח – הקבלה בוטלה והפריט ירד מהמלאי');
+      after();
+    } catch (err) { toast(err.message, true); }
+  })));
 }
 function markReceived({ received: id, serial, name, qty }, after) {
   openModal(html`<h2>הפריט התקבל</h2>
@@ -810,14 +864,18 @@ function markReceived({ received: id, serial, name, qty }, after) {
       ${serial ? html`<label>מספר סידורי של הפריט שהתקבל<input name="serial" required value="${serial}" class="mono"></label>` : ''}
       <div class="actions"><button type="submit">התקבל – החזרה למלאי</button><button type="button" class="secondary" data-close>ביטול</button></div>
     </form>`);
-  document.getElementById('recv-form').addEventListener('submit', async (e) => {
+  const form = document.getElementById('recv-form');
+  form.addEventListener('submit', async (e) => {
     e.preventDefault();
+    const submit = form.querySelector('[type=submit]');
+    if (submit.disabled) return; // לחיצה כפולה – לא מחזירים למלאי פעמיים
+    submit.disabled = true;
     try {
-      await api(`/losses/${id}/received`, { method: 'POST', body: serial ? { serial: e.target.serial.value.trim() } : {} });
+      await api(`/losses/${id}/received`, { method: 'POST', body: serial ? { serial: form.serial.value.trim() } : {} });
       modal.close();
-      toast('הפריט התקבל וחזר למלאי');
+      toast('הפריט התקבל וחזר למלאי 🔒');
       after();
-    } catch (err) { toast(err.message, true); }
+    } catch (err) { submit.disabled = false; toast(err.message, true); }
   });
 }
 async function markFound(lossId, after) {

@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import { tx } from './db.js';
+import { verifyPassword } from './auth.js';
 import { ValidationError, validateSoldier, positiveInt } from './validate.js';
 import { gregorianWithDay, hebrewDate, israelLocalToDate } from '../public/calendar.js';
 import { GREETING, senderSignature } from '../public/sender.js';
@@ -29,7 +30,7 @@ export const AUDIT_CATEGORIES = [
   { key: 'return', label: 'זיכויים', actions: ['return'] },
   { key: 'add', label: 'הוספות', actions: ['soldier_create', 'soldier_import', 'item_create', 'user_create', 'user_register', 'user_approve'] },
   { key: 'update', label: 'עדכונים', actions: ['soldier_update', 'item_update', 'user_update', 'password_change', 'schedule_update', 'kit_update', 'platoon_update'] },
-  { key: 'loss', label: 'אובדן ציוד', actions: ['loss', 'loss_cancel', 'loss_judged', 'loss_received'] },
+  { key: 'loss', label: 'אובדן ציוד', actions: ['loss', 'loss_cancel', 'loss_judged', 'loss_received', 'loss_unreceived'] },
   { key: 'stock', label: 'עדכוני מלאי', actions: ['stock'] },
   { key: 'delete', label: 'מחיקות', actions: ['soldier_delete', 'item_delete', 'user_reject'] },
   { key: 'confirm', label: 'אישורי חיילים', actions: ['confirm'] },
@@ -63,6 +64,12 @@ export function createAudit(db) {
 
 export function createStore(db) {
   const q = (sql) => db.prepare(sql);
+  /** פעולה נעולה: מאמתים את הסיסמה של המשתמש המחובר. */
+  const requirePassword = (actor, password) => {
+    const row = actor?.id ? q('SELECT password_hash FROM users WHERE id = ?').get(actor.id) : null;
+    if (!password) throw new ValidationError('המצב נעול – יש להזין את הסיסמה שלך כדי לשנות אותו', 403);
+    if (!row || !verifyPassword(password, row.password_hash)) throw new ValidationError('הסיסמה שגויה', 403);
+  };
   const audit = createAudit(db);
   const utcStamp = (d) => d.toISOString().replace('T', ' ').replace('Z', '');
 
@@ -731,11 +738,13 @@ export function createStore(db) {
     },
 
     /** נשפט / לא נשפט. */
-    setLossJudged(actor, lossId, judged) {
+    setLossJudged(actor, lossId, judged, password) {
       const l = q('SELECT * FROM losses WHERE id = ?').get(Number(lossId));
       if (!l || l.found_at) throw new ValidationError('לא נמצא דיווח אובדן פעיל', 404);
       const v = judged ? 1 : 0;
       if (v === l.judged) return store.getLoss(l.id);
+      // אחרי "נשפט" המצב נעול: פתיחה רק עם הסיסמה של המשתמש המחובר
+      if (!v) requirePassword(actor, password);
       tx(db, () => {
         // נשפט: החייל מזוכה אוטומטית על הפריט (נגרע מהמלאי, לא חוזר למחסן) והסימון האדום יורד
         if (v && l.assignment_id && l.soldier_id) {
@@ -752,6 +761,39 @@ export function createStore(db) {
      * התקבל: פריט חלופי הגיע – חוזר מיד ואוטומטית למלאי.
      * אם הפריט עדיין בחתימת החייל – יורד ממנו ונהיה זמין. אם כבר זוכה ונגרע – נוסף מחדש למלאי.
      */
+    /**
+     * ביטול "התקבל" (נעול – דורש סיסמה): הפריט יורד שוב מהמלאי, כדי שלא ייספר פעמיים.
+     * אפשרי רק כשהפריט עדיין זמין במחסן (לא הוחתם בינתיים על חייל).
+     */
+    unmarkLossReceived(actor, lossId, password) {
+      const l = q('SELECT * FROM losses WHERE id = ?').get(Number(lossId));
+      if (!l || l.found_at) throw new ValidationError('לא נמצא דיווח אובדן פעיל', 404);
+      if (!l.received_at) throw new ValidationError('הפריט לא סומן כהתקבל', 409);
+      requirePassword(actor, password);
+      const item = requireItem(l.item_id);
+      return tx(db, () => {
+        if (item.serialized) {
+          const u = l.received_serial ? q('SELECT * FROM item_units WHERE item_id = ? AND serial = ?').get(item.id, l.received_serial) : null;
+          if (!u) throw new ValidationError(`${item.name} (צ' ${l.received_serial ?? '?'}) כבר לא נמצא במלאי`, 409);
+          if (q('SELECT 1 FROM assignments WHERE unit_id = ?').get(u.id)) {
+            throw new ValidationError(`${item.name} (צ' ${l.received_serial}) כבר הוחתם על חייל – אי אפשר לבטל את הקבלה`, 409);
+          }
+          q('DELETE FROM item_units WHERE id = ?').run(u.id);
+        } else {
+          const avail = store.getItem(item.id).available;
+          if (avail < l.quantity) throw new ValidationError(`במלאי זמינים רק ${avail} ${item.name} – אי אפשר לבטל את הקבלה`, 409);
+          q('UPDATE items SET total_qty = MAX(total_qty - ?, 0) WHERE id = ?').run(l.quantity, item.id);
+        }
+        q(`UPDATE losses SET received_at = NULL, received_by = NULL, received_serial = NULL,
+           returned_at = COALESCE(returned_at, strftime('%Y-%m-%d %H:%M:%f', 'now')), returned_by = COALESCE(returned_by, ?) WHERE id = ?`)
+          .run(actor?.id ?? null, l.id);
+        audit(actor, 'loss_unreceived', { soldier_id: l.soldier_id, item_id: l.item_id,
+          details: `בוטלה קבלה – הפריט ירד שוב מהמלאי: ${item.name}${l.received_serial ? ` (צ' ${l.received_serial})` : ''}${l.quantity > 1 ? ` × ${l.quantity}` : ''} – אובדן של ${l.soldier_name}` });
+        checkStock(actor);
+        return store.getLoss(l.id);
+      });
+    },
+
     markLossReceived(actor, lossId, { serial } = {}) {
       const l = q('SELECT * FROM losses WHERE id = ?').get(Number(lossId));
       if (!l || l.found_at) throw new ValidationError('לא נמצא דיווח אובדן פעיל', 404);
