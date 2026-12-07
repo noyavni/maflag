@@ -411,3 +411,5 @@ tr.guardian-row td:nth-child(2) { white-space: nowrap; font-weight: 600; color: 
 .read-only .edit-only { display: none !important; }
 .view-only-pill { display: inline-block; background: #fff3; color: #fff; border: 1px solid #fff6; border-radius: 999px; padding: 4px 12px; font-weight: 600; white-space: nowrap; }
 .role-chip.view-chip { background: #e8eef7; color: #2c4a73; }
+.view-only-pill.to-main { margin-inline-start: 6px; text-decoration: none; background: #fff; color: var(--olive, #4b5d3a); }
+.sign-link { white-space: nowrap; text-decoration: none; }

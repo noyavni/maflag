@@ -739,7 +739,7 @@ async function renderPlatoon(platoonId) {
     <div class="panel">
       ${p.soldiers.length ? html`
       <table>
-        <thead><tr><th style="width:34px" title="אישור החייל"></th><th>שם פרטי</th><th>שם משפחה</th><th>תפקיד</th><th>מספר אישי</th><th>תעודת זהות</th><th>טלפון</th><th class="num">פריטים בחתימה</th></tr></thead>
+        <thead><tr><th style="width:34px" title="אישור החייל"></th><th>שם פרטי</th><th>שם משפחה</th><th>תפקיד</th><th>מספר אישי</th><th>תעודת זהות</th><th>טלפון</th><th class="num">פריטים בחתימה</th><th class="edit-only"></th></tr></thead>
         <tbody>
         ${p.soldiers.map((s) => html`
           <tr class="clickable${isGuardian(s) ? ' guardian-row' : ''}" data-href="#/soldier/${s.id}">
@@ -747,6 +747,7 @@ async function renderPlatoon(platoonId) {
             <td>${isGuardian(s) ? raw(WINGS_SVG) : ''} ${s.first_name}</td><td>${s.last_name}</td><td>${roleText(s)}</td>
             <td class="mono">${s.personal_number ?? '—'}</td><td class="mono">${s.id_number ?? '—'}</td>
             <td class="mono">${fmtPhone(s.phone)}</td><td class="num">${s.items_signed}</td>
+            <td class="num edit-only">${isGuardian(s) ? '' : html`<a class="btn small sign-link" href="#/soldier/${s.id}">החתמה / זיכוי</a>`}</td>
           </tr>`)}
         </tbody>
       </table>` : raw('<div class="empty">אין חיילים במחלקה</div>')}
@@ -2067,7 +2068,8 @@ function onLogin(user) {
   document.getElementById('nav-users').hidden = user.role !== 'admin';
   if (user.role !== 'admin' && location.hash.startsWith('#/users')) history.replaceState(null, '', '#/');
   if (READ_ONLY) {
-    document.getElementById('user-box').innerHTML = html`<span class="view-only-pill" title="אין אפשרות לשנות נתונים בגרסה זו">👁️ תצוגה בלבד</span>`;
+    document.getElementById('user-box').innerHTML = html`<span class="view-only-pill" title="אין אפשרות לשנות נתונים בגרסה זו">👁️ תצוגה בלבד</span>
+      <a class="view-only-pill to-main" href="./" title="המערכת הראשית: החתמה, זיכוי ועריכה (דורש כניסה)">✏️ למערכת המלאה</a>`;
     router();
     return;
   }
