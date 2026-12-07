@@ -150,7 +150,12 @@ CREATE TABLE IF NOT EXISTS losses (
   returned_at     TEXT,                        -- זוכה: ירד מהחייל ונגרע מהמלאי (לא חזר למחסן)
   returned_by     INTEGER,
   found_at        TEXT,                        -- נמצא לפני הזיכוי: סימון האובדן בוטל
-  found_by        INTEGER
+  found_by        INTEGER,
+  judged          INTEGER NOT NULL DEFAULT 0,  -- החייל נשפט על האובדן
+  judged_at       TEXT,
+  received_at     TEXT,                        -- פריט חלופי התקבל וחזר למלאי
+  received_by     INTEGER,
+  received_serial TEXT
 );
 CREATE INDEX IF NOT EXISTS ix_losses_soldier ON losses(soldier_id);
 CREATE INDEX IF NOT EXISTS ix_losses_platoon ON losses(platoon_id);
@@ -225,6 +230,12 @@ function migrate(db) {
   const platoonCols = db.prepare('PRAGMA table_info(platoons)').all().map((c) => c.name);
   // מפקד המחלקה (חייל מהמחלקה) – מקבל דיווחי אובדן ציוד בוואטסאפ
   if (!platoonCols.includes('commander_id')) db.exec('ALTER TABLE platoons ADD COLUMN commander_id INTEGER');
+  const lossCols = db.prepare('PRAGMA table_info(losses)').all().map((c) => c.name);
+  if (!lossCols.includes('judged')) db.exec('ALTER TABLE losses ADD COLUMN judged INTEGER NOT NULL DEFAULT 0');
+  if (!lossCols.includes('judged_at')) db.exec('ALTER TABLE losses ADD COLUMN judged_at TEXT');
+  if (!lossCols.includes('received_at')) db.exec('ALTER TABLE losses ADD COLUMN received_at TEXT');
+  if (!lossCols.includes('received_by')) db.exec('ALTER TABLE losses ADD COLUMN received_by INTEGER');
+  if (!lossCols.includes('received_serial')) db.exec('ALTER TABLE losses ADD COLUMN received_serial TEXT');
   // ציוד שסומן כאבד לפני שנוספה טבלת ההיסטוריה
   db.exec(`INSERT INTO losses (soldier_id, soldier_name, personal_number, platoon_id, platoon_name, item_id, item_name, serial,
              quantity, note, lost_at, lost_by, assignment_id)
@@ -241,13 +252,19 @@ function migrate(db) {
 }
 
 /** מריץ פונקציה בתוך טרנזקציה: הכל או כלום. */
+const openTx = new WeakSet();
+/** טרנזקציה. קריאה מקוננת (פעולה שקוראת לפעולה אחרת) רצה בתוך הטרנזקציה החיצונית. */
 export function tx(db, fn) {
+  if (openTx.has(db)) return fn();
   db.exec('BEGIN IMMEDIATE');
+  openTx.add(db);
   try {
     const result = fn();
+    openTx.delete(db);
     db.exec('COMMIT');
     return result;
   } catch (err) {
+    openTx.delete(db);
     db.exec('ROLLBACK');
     throw err;
   }

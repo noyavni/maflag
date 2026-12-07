@@ -838,3 +838,72 @@ test('loss marks reset the day after the release date; history stays; a new rele
   assert.equal(marked(), 1);
   assert.deepEqual(st.getSoldier(soldier.id).losses.map((l) => l.active), [true, false]);
 });
+
+test('lost items: judged / received, reminders to contact the סמג"ד, and received returns to stock automatically', async () => {
+  const platoon = (await admin('/platoons')).data[4];
+  const soldier = (await admin('/soldiers', { method: 'POST', body: { platoon_id: platoon.id, first_name: 'שיפוט', last_name: 'בדיקה', personal_number: '7000501' } })).data;
+  const items = (await admin('/items')).data;
+  const bulk = items.find((i) => !i.serialized && !i.platoon_id && i.available >= 3);
+  const ser = items.find((i) => i.serialized && !i.platoon_id && i.available > 0);
+  const serial = (await admin(`/items/${ser.id}/available-serials`)).data[0];
+  await admin(`/soldiers/${soldier.id}/sign`, { method: 'POST', body: { lines: [{ item_id: bulk.id, quantity: 3 }, { item_id: ser.id, serial }] } });
+  const eq = (await admin(`/soldiers/${soldier.id}`)).data.equipment;
+  await admin(`/soldiers/${soldier.id}/lost`, { method: 'POST', body: { lines: eq.map((e) => ({ assignment_id: e.assignment_id, quantity: e.serialized ? 1 : 2 })) } });
+  let losses = (await admin(`/soldiers/${soldier.id}`)).data.losses;
+  const lb = losses.find((l) => l.item_id === bulk.id);
+  const ls = losses.find((l) => l.item_id === ser.id);
+  assert.equal(lb.judged, false);
+  assert.equal(lb.received, false);
+  assert.match(lb.reminder, /סמג"ד.*טרם נשפט/);
+  assert.ok((await operator('/alerts')).data.reminders.some((r) => r.id === lb.id));
+  assert.ok((await operator('/alerts/status')).data.reminders >= 2);
+
+  // נשפט: החייל מזוכה אוטומטית (נגרע מהמלאי) והסימון האדום יורד; עדיין תזכורת כי טרם התקבל
+  const before = (await admin(`/items/${bulk.id}`)).data;
+  const j = await operator(`/losses/${lb.id}`, { method: 'PUT', body: { judged: true } });
+  assert.equal(j.status, 200);
+  assert.equal(j.data.judged, true);
+  assert.equal(j.data.status, 'written_off');
+  assert.equal(j.data.marked, false);
+  assert.match(j.data.reminder, /נשפט, הפריט טרם התקבל/);
+  const sj = (await admin(`/soldiers/${soldier.id}`)).data;
+  assert.deepEqual(sj.equipment.filter((e) => e.item_id === bulk.id).map((e) => [e.quantity, !!e.lost_at]), [[1, false]]);
+  assert.deepEqual(sj.losses.filter((l) => l.marked).map((l) => l.item_id), [ser.id]); // רק הסדרתי שטרם נשפט עדיין מסומן
+  assert.equal((await admin(`/platoons/${platoon.id}`)).data.soldiers.find((x) => x.id === soldier.id).items_lost, 1);
+  assert.equal((await admin(`/items/${bulk.id}`)).data.total, before.total - 2);
+
+  // התקבל אחרי שנשפט וזוכה: חוזר מיד למלאי
+  const r1 = await operator(`/losses/${lb.id}/received`, { method: 'POST' });
+  assert.equal(r1.status, 200);
+  assert.equal(r1.data.status, 'received');
+  assert.equal(r1.data.reminder, null);
+  const after = (await admin(`/items/${bulk.id}`)).data;
+  assert.equal(after.total, before.total);
+  assert.equal(after.available, before.available + 2);
+  assert.equal((await operator(`/losses/${lb.id}/received`, { method: 'POST' })).status, 409);
+
+  // לא נשפט, זוכה ונגרע מהמלאי ואז התקבל: נוסף מחדש למלאי (ועדיין תזכורת כי לא נשפט)
+  const lostSer = (await admin(`/soldiers/${soldier.id}`)).data.equipment.find((e) => e.item_id === ser.id);
+  await operator(`/soldiers/${soldier.id}/return`, { method: 'POST', body: { lines: [{ assignment_id: lostSer.assignment_id }] } });
+  const s1 = (await admin(`/items/${ser.id}`)).data;
+  const r2 = await operator(`/losses/${ls.id}/received`, { method: 'POST', body: { serial: `${serial}-N` } });
+  assert.equal(r2.status, 200);
+  assert.equal((await admin(`/items/${ser.id}`)).data.total, s1.total + 1);
+  assert.ok((await admin(`/items/${ser.id}/available-serials`)).data.includes(`${serial}-N`));
+  assert.match(r2.data.reminder, /טרם נשפט/);
+  await operator(`/losses/${ls.id}`, { method: 'PUT', body: { judged: true } });
+  losses = (await admin(`/soldiers/${soldier.id}`)).data.losses;
+  assert.ok(losses.every((l) => !l.reminder));
+  assert.ok((await admin('/audit?category=loss')).data.some((a) => a.action === 'loss_received'));
+
+  // דו"ח PDF: נתוני הפריט, החייל המלאים, המחלקה והמפקד
+  const rep = await operator(`/losses/${ls.id}/report`);
+  assert.equal(rep.status, 200);
+  assert.equal(rep.data.loss.id, ls.id);
+  assert.equal(rep.data.soldier.exists, true);
+  assert.equal(rep.data.soldier.personal_number, soldier.personal_number);
+  assert.ok(rep.data.platoon.name);
+  assert.ok('commander' in rep.data);
+  assert.equal(rep.data.item.serialized, true);
+  assert.equal((await operator('/losses/999999/report')).status, 404);
+});

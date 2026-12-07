@@ -186,6 +186,9 @@ export function createApp({ db, notifier, secureCookies = false, publicUrl = '',
     }
     res.status(201).json({ ...result, commander: c, message, soldier: store.getSoldier(soldierId) });
   });
+  api.get('/losses/:id/report', (req, res) => res.json(store.lossReport(id(req))));
+  api.put('/losses/:id', (req, res) => res.json(store.setLossJudged(req.user, id(req), req.body.judged)));
+  api.post('/losses/:id/received', (req, res) => res.json(store.markLossReceived(req.user, id(req), req.body ?? {})));
   api.post('/losses/:id/found', (req, res) => res.json(store.cancelLoss(req.user, id(req))));
   api.put('/platoons/:id/commander', (req, res) => res.json(store.setCommander(req.user, id(req), req.body.soldier_id)));
 

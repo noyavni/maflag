@@ -699,9 +699,40 @@ async function exportPlatoonReport(p, btn) {
       user: currentUser?.display_name, logoUrl: 'logo.png', fmtDate, nowText: fmtDate(nowUtc).slice(0, -3), unitTitle: 'ימ"ח מסייעת · פלוגה מסייעת',
     });
     const day = fmtDate(nowUtc).replace(/[, ].*$/, '');
-    const fileName = `דוח ציוד ${p.name.replace(/["'״׳]/g, '')} ${day}.pdf`;
-    // בהורדה – שם באנגלית: יש דפדפנים שמוחקים שם קובץ בעברית (והקובץ יורד בלי סיומת .pdf)
-    const downloadName = `maflag-report-${p.id}-${nowUtc.slice(0, 10)}.pdf`;
+    showPdfModal(blob, `דוח ציוד ${p.name.replace(/["'״׳]/g, '')} ${day}.pdf`, `maflag-report-${p.id}-${nowUtc.slice(0, 10)}.pdf`);
+  } catch (err) {
+    console.error(err);
+    toast(err.message || 'לא ניתן להפיק את הדו"ח', true);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = label;
+  }
+}
+
+/** דו"ח PDF על פריט שאבד. */
+async function exportLossReport(lossId, btn) {
+  const label = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = '...';
+  try {
+    const [{ lossReportPdf }, data] = await Promise.all([import('./report-pdf.js'), api(`/losses/${lossId}/report`)]);
+    const nowUtc = new Date().toISOString().slice(0, 19).replace('T', ' ');
+    const blob = await lossReportPdf(data, {
+      user: currentUser?.display_name, logoUrl: 'logo.png', fmtDate, nowText: fmtDate(nowUtc).slice(0, -3), unitTitle: 'ימ"ח מסייעת · פלוגה מסייעת',
+    });
+    showPdfModal(blob, `דוח אובדן ${data.loss.item_name} ${data.soldier.name}.pdf`.replace(/["'״׳]/g, ''), `maflag-loss-${lossId}.pdf`);
+  } catch (err) {
+    console.error(err);
+    toast(err.message || 'לא ניתן להפיק את הדו"ח', true);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = label;
+  }
+}
+
+/** חלון הדו"ח המוכן: שיתוף / הורדה / פתיחה. downloadName באנגלית – יש דפדפנים שמוחקים שם קובץ בעברית. */
+function showPdfModal(blob, fileName, downloadName) {
+  {
     const file = new File([blob], fileName, { type: 'application/pdf' });
     const url = URL.createObjectURL(blob);
     const canShare = isPhone() && navigator.canShare?.({ files: [file] });
@@ -718,12 +749,6 @@ async function exportPlatoonReport(p, btn) {
       try { await navigator.share({ files: [file], title: fileName }); } catch (err) { if (err?.name !== 'AbortError') toast('השיתוף לא זמין – השתמשו בהורדה', true); }
     });
     modal.addEventListener('close', () => setTimeout(() => URL.revokeObjectURL(url), 60000), { once: true });
-  } catch (err) {
-    console.error(err);
-    toast(err.message || 'לא ניתן להפיק את הדו"ח', true);
-  } finally {
-    btn.disabled = false;
-    btn.textContent = label;
   }
 }
 
@@ -731,11 +756,12 @@ const LOSS_STATUS = {
   held: ['בחתימת החייל', 'lost-st held'],
   written_off: ['זוכה – נגרע מהמלאי', 'lost-st off'],
   found: ['נמצא – הסימון בוטל', 'lost-st found'],
+  received: ['התקבל – חזר למלאי', 'lost-st found'],
 };
 /** טבלת היסטוריית אובדן ציוד (עמוד מחלקה / עמוד חייל). */
 function lossesTable(losses, { withSoldier = true, withPlatoon = false } = {}) {
   return html`<table class="losses-table">
-    <thead><tr>${withSoldier ? html`<th>חייל</th>` : ''}${withPlatoon ? html`<th>מחלקה</th>` : ''}<th>פריט</th><th>מספר סידורי</th><th class="num">כמות</th><th>תאריך האובדן</th><th>דווח ע"י</th><th>הערה</th><th>מצב</th><th class="edit-only"></th></tr></thead>
+    <thead><tr>${withSoldier ? html`<th>חייל</th>` : ''}${withPlatoon ? html`<th>מחלקה</th>` : ''}<th>פריט</th><th>מספר סידורי</th><th class="num">כמות</th><th>תאריך האובדן</th><th>דווח ע"י</th><th>הערה</th><th>מצב</th><th>נשפט</th><th>התקבל</th><th></th></tr></thead>
     <tbody>
     ${losses.map((l) => html`<tr class="${l.active ? '' : 'loss-found'}">
       ${withSoldier ? html`<td>${l.soldier_exists ? html`<a href="#/soldier/${l.soldier_id}"><b>${l.soldier_name}</b></a>` : html`<b>${l.soldier_name}</b> <span class="sub" style="margin:0">(נמחק מהמערכת)</span>`}${l.personal_number ? html` <span class="mono sub" style="margin:0">${l.personal_number}</span>` : ''}</td>` : ''}
@@ -743,11 +769,51 @@ function lossesTable(losses, { withSoldier = true, withPlatoon = false } = {}) {
       <td>${l.item_name}</td><td class="mono">${l.serial ?? '—'}</td><td class="num">${l.quantity}</td>
       <td>${fmtDate(l.lost_at)}</td><td>${l.reported_by ?? '—'}</td><td>${l.note ?? ''}</td>
       <td><span class="${LOSS_STATUS[l.status][1]}">${LOSS_STATUS[l.status][0]}</span>${!l.active && l.status !== 'found' ? html` <span class="lost-st past" title="הסימון אופס יום אחרי יום השחרור">תקופה קודמת</span>` : ''}${l.returned_at ? html`<div class="sub" style="margin:2px 0 0">${fmtDate(l.returned_at)}${l.returned_by_name ? ` · ${l.returned_by_name}` : ''}</div>`
-        : l.found_at ? html`<div class="sub" style="margin:2px 0 0">${fmtDate(l.found_at)}${l.found_by_name ? ` · ${l.found_by_name}` : ''}</div>` : ''}</td>
-      <td class="num edit-only">${l.status === 'held' ? html`<button type="button" class="small secondary" data-found="${l.id}" title="הפריט נמצא – מבטל את סימון האובדן">נמצא</button>` : ''}</td>
+        : l.found_at ? html`<div class="sub" style="margin:2px 0 0">${fmtDate(l.found_at)}${l.found_by_name ? ` · ${l.found_by_name}` : ''}</div>` : ''}
+        ${l.reminder ? html`<div class="loss-reminder">📞 ${l.reminder}</div>` : ''}</td>
+      <td>${l.status === 'found' ? '—' : html`<span class="ju ${l.judged ? 'yes' : 'no'} ro-only">${l.judged ? '✓ נשפט' : 'לא נשפט'}</span>
+        <button type="button" class="ju-btn ${l.judged ? 'yes' : 'no'} edit-only" data-judge="${l.id}" data-v="${l.judged ? '0' : '1'}" data-held="${l.status === 'held' ? '1' : ''}" data-name="${l.item_name}"
+          title="${l.judged ? 'לחצו לסימון: לא נשפט' : 'לחצו לסימון: נשפט'}">${l.judged ? '✓ נשפט' : 'לא נשפט'}</button>`}</td>
+      <td>${l.status === 'found' ? '—' : l.received ? html`<span class="ju yes">✓ התקבל</span><div class="sub" style="margin:2px 0 0">${fmtDate(l.received_at)}${l.received_by_name ? ` · ${l.received_by_name}` : ''}</div>`
+        : html`<span class="ju no">לא התקבל</span>
+          <button type="button" class="small edit-only" data-received="${l.id}" data-serial="${l.status === 'written_off' ? l.serial ?? '' : ''}" data-name="${l.item_name}" data-qty="${l.quantity}">התקבל</button>`}</td>
+      <td class="num row-actions"><button type="button" class="small secondary" data-loss-pdf="${l.id}" title="דו&quot;ח PDF על הפריט שאבד">📄 PDF</button>
+        ${l.status === 'held' ? html`<button type="button" class="small secondary edit-only" data-found="${l.id}" title="הפריט נמצא – מבטל את סימון האובדן">נמצא</button>` : ''}</td>
     </tr>`)}
     </tbody>
   </table>`;
+}
+/** כפתורי הפעולה בטבלאות האובדן: נמצא / נשפט / התקבל. */
+function bindLossActions(after) {
+  view.querySelectorAll('[data-found]').forEach((b) => b.addEventListener('click', () => markFound(b.dataset.found, after)));
+  view.querySelectorAll('[data-loss-pdf]').forEach((b) => b.addEventListener('click', () => exportLossReport(b.dataset.lossPdf, b)));
+  view.querySelectorAll('[data-judge]').forEach((b) => b.addEventListener('click', async () => {
+    if (b.dataset.v === '1' && b.dataset.held
+      && !await askConfirm(`החייל נשפט על ${b.dataset.name}? הוא יזוכה אוטומטית על הפריט (הפריט נגרע מהמלאי ולא חוזר למחסן) והסימון האדום ליד שמו יוסר. ההיסטוריה נשמרת.`, 'נשפט – זיכוי')) return;
+    try {
+      await api(`/losses/${b.dataset.judge}`, { method: 'PUT', body: { judged: b.dataset.v === '1' } });
+      toast(b.dataset.v === '1' ? (b.dataset.held ? 'נשפט – החייל זוכה על הפריט' : 'סומן: נשפט') : 'סומן: לא נשפט');
+      after();
+    } catch (err) { toast(err.message, true); }
+  }));
+  view.querySelectorAll('[data-received]').forEach((b) => b.addEventListener('click', () => markReceived(b.dataset, after)));
+}
+function markReceived({ received: id, serial, name, qty }, after) {
+  openModal(html`<h2>הפריט התקבל</h2>
+    <p>${name}${Number(qty) > 1 ? ` × ${qty}` : ''} יחזור <b>מיד ואוטומטית למלאי</b> ויהיה זמין להחתמה.</p>
+    <form id="recv-form" class="stack">
+      ${serial ? html`<label>מספר סידורי של הפריט שהתקבל<input name="serial" required value="${serial}" class="mono"></label>` : ''}
+      <div class="actions"><button type="submit">התקבל – החזרה למלאי</button><button type="button" class="secondary" data-close>ביטול</button></div>
+    </form>`);
+  document.getElementById('recv-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    try {
+      await api(`/losses/${id}/received`, { method: 'POST', body: serial ? { serial: e.target.serial.value.trim() } : {} });
+      modal.close();
+      toast('הפריט התקבל וחזר למלאי');
+      after();
+    } catch (err) { toast(err.message, true); }
+  });
 }
 async function markFound(lossId, after) {
   if (!(await askConfirm('הפריט נמצא? סימון האובדן יבוטל והפריט יחזור להיות ציוד רגיל בחתימת החייל. הדיווח יישאר בהיסטוריה כ"נמצא".', 'כן, נמצא'))) return;
@@ -796,7 +862,7 @@ async function renderPlatoon(platoonId) {
       ? html`<b>${fullName(p.commander)}</b>${p.commander.phone ? html` · <span class="mono">${fmtPhone(p.commander.phone)}</span>` : html` · <span class="warn-text">אין טלפון</span>`}${p.commander.by_role ? html` <span class="sub" style="margin:0">(לפי התפקיד)</span>` : ''}`
       : html`<span class="warn-text">לא הוגדר – דיווחי "אובדן ציוד" לא יישלחו</span>`}
       <button type="button" class="link-btn edit-only" id="set-commander">${p.commander ? 'שינוי' : 'הגדרת מפקד'}</button></p>
-    ${((active) => active.length ? html`<a class="lost-alert" href="#losses" data-jump-losses>🚫 אובדן ציוד: ${((n) => (n === 1 ? 'חייל אחד איבד' : `${n} חיילים איבדו`))(new Set(active.map((l) => l.soldier_id)).size)} ציוד (${((n) => (n === 1 ? 'פריט אחד' : `${n} פריטים`))(active.reduce((n, l) => n + l.quantity, 0))}) – לפירוט ↓</a>` : '')(p.losses.filter((l) => l.active))}
+    ${((active) => active.length ? html`<a class="lost-alert" href="#losses" data-jump-losses>🚫 אובדן ציוד: ${((n) => (n === 1 ? 'חייל אחד איבד' : `${n} חיילים איבדו`))(new Set(active.map((l) => l.soldier_id)).size)} ציוד (${((n) => (n === 1 ? 'פריט אחד' : `${n} פריטים`))(active.reduce((n, l) => n + l.quantity, 0))}) – לפירוט ↓</a>` : '')(p.losses.filter((l) => l.marked))}
     <div class="panel">
       ${p.soldiers.length ? html`
       <table>
@@ -866,7 +932,7 @@ async function renderPlatoon(platoonId) {
       renderPlatoon(platoonId);
     } catch (err) { toast(err.message, true); }
   });
-  view.querySelectorAll('[data-found]').forEach((b) => b.addEventListener('click', () => markFound(b.dataset.found, () => renderPlatoon(platoonId))));
+  bindLossActions(() => renderPlatoon(platoonId));
   bindRowLinks();
   startPoll(async () => {
     const fresh = await api('/platoons/' + platoonId);
@@ -936,14 +1002,14 @@ async function renderSoldier(soldierId) {
   view.innerHTML = html`
     <div class="crumbs"><a href="#/">מחלקות</a> / <a href="#/platoon/${s.platoon_id}">${s.platoon_name}</a> / ${fullName(s)}</div>
     <div class="actions" style="justify-content:space-between">
-      <h1>${isGuardian(s) ? raw(WINGS_SVG.replace('class="wings"', 'class="wings big"')) : ''}${fullName(s)}${s.losses.some((l) => l.active) ? html` <span class="loss-mark big" title="אובדן ציוד" aria-label="אובדן ציוד">🚫</span>` : ''} <span id="name-mark">${confirmMark(s)}</span></h1>
+      <h1>${isGuardian(s) ? raw(WINGS_SVG.replace('class="wings"', 'class="wings big"')) : ''}${fullName(s)}${s.losses.some((l) => l.marked) ? html` <span class="loss-mark big" title="אובדן ציוד" aria-label="אובדן ציוד">🚫</span>` : ''} <span id="name-mark">${confirmMark(s)}</span></h1>
       <div class="actions edit-only">
         <button class="secondary" id="edit-soldier">עריכת פרטים</button>
         <button class="secondary danger-outline" id="delete-soldier" ${isGuardian(s) ? raw('hidden') : ''} ${s.equipment.length ? raw('disabled title="יש לזכות את כל הציוד לפני מחיקה"') : ''}>מחיקה</button>
       </div>
     </div>
     ${((active) => active.length ? html`<a class="lost-alert" href="#soldier-losses" data-jump-soldier-losses>🚫 אובדן ציוד · ${((n) => (n === 1 ? 'פריט אחד דווח כאבד' : `${n} פריטים דווחו כאבודים`))(active.reduce((n, l) => n + l.quantity, 0))}${
-      active.some((l) => l.status === 'held') ? ` (${active.filter((l) => l.status === 'held').reduce((n, l) => n + l.quantity, 0)} עדיין בחתימה)` : ' – זוכו ונגרעו מהמלאי'} – לפירוט ↓</a>` : '')(s.losses.filter((l) => l.active))}
+      active.some((l) => l.status === 'held') ? ` (${active.filter((l) => l.status === 'held').reduce((n, l) => n + l.quantity, 0)} עדיין בחתימה)` : ' – זוכו ונגרעו מהמלאי'} – לפירוט ↓</a>` : '')(s.losses.filter((l) => l.marked))}
     <div class="grid two" style="margin-top:12px">
       <div class="panel">
         <h2>פרטים אישיים</h2>
@@ -1278,7 +1344,7 @@ async function renderSoldier(soldierId) {
     }
   });
 
-  view.querySelectorAll('[data-found]').forEach((b) => b.addEventListener('click', () => markFound(b.dataset.found, () => renderSoldier(soldierId))));
+  bindLossActions(() => renderSoldier(soldierId));
   view.querySelector('[data-jump-soldier-losses]')?.addEventListener('click', (e) => {
     e.preventDefault();
     document.getElementById('soldier-losses').scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -1989,7 +2055,9 @@ function stockBanners(summary) {
     ${summary.out_of_stock.length ? html`<a class="stock-alert out" href="#/alerts">
       <b>אזל מהמלאי: ${summary.out_of_stock.length} פריטים</b> – ${names(summary.out_of_stock)}</a>` : ''}
     ${summary.low_stock.length ? html`<a class="stock-alert low" href="#/alerts">
-      <b>מלאי עומד להיגמר: ${summary.low_stock.length} פריטים</b> (${LOW_STOCK} יחידות זמינות ומטה) – ${names(summary.low_stock)}</a>` : ''}`;
+      <b>מלאי עומד להיגמר: ${summary.low_stock.length} פריטים</b> (${LOW_STOCK} יחידות זמינות ומטה) – ${names(summary.low_stock)}</a>` : ''}
+    ${summary.loss_reminders ? html`<a class="stock-alert remind" href="#/alerts">
+      <b>📞 ${summary.loss_reminders === 1 ? 'תזכורת אחת' : `${summary.loss_reminders} תזכורות`}: ליצור קשר עם הסמג"ד</b> – פריטים שאבדו (טרם נשפט / טרם התקבל)</a>` : ''}`;
 }
 
 async function renderAlerts() {
@@ -2007,6 +2075,11 @@ async function renderAlerts() {
     <div class="grid two">
       <div class="panel alert-panel out"><h2>אזל מהמלאי (${data.out_of_stock.length})</h2>${table(data.out_of_stock, 'אין פריטים שאזלו')}</div>
       <div class="panel alert-panel low"><h2>עומד להיגמר (${data.low_stock.length})</h2>${table(data.low_stock, 'אין פריטים במלאי נמוך')}</div>
+    </div>
+    <div class="panel reminders-panel" id="alerts-reminders" style="margin-top:16px">
+      <h2>📞 תזכורות – ליצור קשר עם הסמג"ד (${data.reminders.length})</h2>
+      <p class="sub" style="margin-bottom:10px">פריטים שאבדו והחייל טרם נשפט, או שנשפט והפריט טרם התקבל. כשמסמנים "התקבל" הפריט חוזר מיד למלאי.</p>
+      ${data.reminders.length ? lossesTable(data.reminders, { withPlatoon: true }) : raw('<div class="empty">אין תזכורות פתוחות 👍</div>')}
     </div>
     <div class="panel losses-panel${data.lost_items.some((l) => l.active) ? ' has-losses' : ''}" id="alerts-losses" style="margin-top:16px">
       <h2>🚫 פריטים שאבדו (${data.lost_items.reduce((n, l) => n + l.quantity, 0)})</h2>
@@ -2029,7 +2102,7 @@ async function renderAlerts() {
       </ul>` : raw('<div class="empty">עדיין לא היו התראות</div>')}
     </div>`;
   bindRowLinks();
-  view.querySelectorAll('[data-found]').forEach((b) => b.addEventListener('click', () => markFound(b.dataset.found, () => renderAlerts())));
+  bindLossActions(() => renderAlerts());
   if (!READ_ONLY && data.notifications.some((n) => n.unread)) await api('/alerts/seen', { method: 'POST' });
 }
 

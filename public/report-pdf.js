@@ -301,3 +301,124 @@ export async function platoonReportPdf(report, opts) {
   for (const canvas of pages) jpegs.push(await toJpeg(canvas));
   return buildPdf(jpegs);
 }
+
+/**
+ * דו"ח PDF על פריט אחד שאבד: פרטי הפריט, פרטי החייל המלאים, המחלקה והמפקד שלה.
+ * data: מ-/losses/:id/report. opts: { user, logoUrl, fmtDate(utc), nowText, unitTitle }
+ */
+export async function lossReportPdf(data, opts) {
+  try { await Promise.all([document.fonts.load(`24px ${FONT}`), document.fonts.load(`bold 24px ${FONT}`)]); } catch { /* גופן ברירת מחדל */ }
+  const logo = await loadImage(opts.logoUrl);
+  const canvas = document.createElement('canvas');
+  canvas.width = W; canvas.height = H;
+  const ctx = canvas.getContext('2d');
+  ctx.direction = 'rtl';
+  const RED = '#b3261e';
+  const text = (s, x, yy, { size = 22, weight = 'normal', color = C.ink, align = 'right', maxWidth } = {}) => {
+    ctx.font = `${weight} ${size}px ${FONT}`;
+    ctx.fillStyle = color;
+    ctx.textAlign = align;
+    let str = String(s ?? '');
+    if (maxWidth && ctx.measureText(str).width > maxWidth) {
+      while (str.length > 1 && ctx.measureText(str + '…').width > maxWidth) str = str.slice(0, -1);
+      str += '…';
+    }
+    ctx.fillText(str, x, yy);
+  };
+  const rect = (x, yy, w, h, fill, stroke) => {
+    if (fill) { ctx.fillStyle = fill; ctx.fillRect(x, yy, w, h); }
+    if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = 1.5; ctx.strokeRect(x + 0.5, yy + 0.5, w - 1, h - 1); }
+  };
+  rect(0, 0, W, H, '#fff');
+
+  // כותרת
+  if (logo) ctx.drawImage(logo, RIGHT - 130, M - 20, 130, 130);
+  const tx = RIGHT - 154;
+  text(opts.unitTitle, tx, M + 18, { size: 24, color: C.muted });
+  text('🚫 דו"ח אובדן ציוד', tx, M + 66, { size: 44, weight: 'bold', color: RED });
+  text(`הופק ${opts.nowText}${opts.user ? ` ע"י ${opts.user}` : ''}`, tx, M + 104, { size: 20, color: C.muted });
+  ctx.fillStyle = RED; ctx.fillRect(LEFT, 205, CONTENT_W, 4);
+  let y = 245;
+
+  /** קופסת פרטים: כותרת ושורות "תווית: ערך" בשתי עמודות. */
+  const box = (title, rows, { accent = C.olive, bg = C.oliveLight } = {}) => {
+    const list = rows.filter(([, v]) => v !== null && v !== undefined && v !== '');
+    const perCol = Math.ceil(list.length / 2);
+    const h = 70 + perCol * 46 + 10;
+    rect(LEFT, y, CONTENT_W, h, '#fff', C.line);
+    rect(LEFT, y, CONTENT_W, 56, bg);
+    ctx.fillStyle = accent; ctx.fillRect(RIGHT - 8, y, 8, h);
+    text(title, RIGHT - 28, y + 39, { size: 28, weight: 'bold', color: accent });
+    const colW = CONTENT_W / 2;
+    list.forEach(([label, value], k) => {
+      const col = k < perCol ? 0 : 1;
+      const row = k % perCol;
+      const x = RIGHT - 28 - col * colW;
+      const yy = y + 100 + row * 46;
+      text(`${label}:`, x, yy, { size: 21, color: C.muted });
+      text(value, x - 190, yy, { size: 23, weight: 'bold', maxWidth: colW - 230 });
+    });
+    y += h + 28;
+  };
+
+  const l = data.loss;
+  const s = data.soldier;
+  const c = data.commander;
+  const fmtPhone = (p) => (p ? String(p).replace(/^(\d{3})(\d{7})$/, '$1-$2') : '');
+  const STATUS = { held: 'בחתימת החייל', written_off: 'זוכה – נגרע מהמלאי', received: 'התקבל – חזר למלאי', found: 'נמצא – הסימון בוטל' };
+
+  box('פרטי הפריט שאבד', [
+    ['פריט', l.item_name],
+    ['קטגוריה', data.item?.category],
+    ['מספר סידורי', l.serial || (data.item?.serialized ? '—' : 'פריט כמותי')],
+    ['כמות', l.quantity],
+    ['תאריך האובדן', opts.fmtDate(l.lost_at)],
+    ['דווח ע"י', l.reported_by],
+    ['מצב', STATUS[l.status]],
+    ['נשפט', l.judged ? `כן${l.judged_at ? ` (${opts.fmtDate(l.judged_at).replace(/[, ].*$/, '')})` : ''}` : 'לא'],
+    ['התקבל', l.received ? `כן (${opts.fmtDate(l.received_at).replace(/[, ].*$/, '')})` : 'לא'],
+    ['זוכה', l.returned_at ? opts.fmtDate(l.returned_at) : null],
+  ], { accent: RED, bg: '#fde8e8' });
+
+  if (l.note) {
+    rect(LEFT, y, CONTENT_W, 90, '#fffaf0', C.line);
+    text('הערה / מה קרה:', RIGHT - 28, y + 36, { size: 21, color: C.muted });
+    text(l.note, RIGHT - 28, y + 72, { size: 23, maxWidth: CONTENT_W - 56 });
+    y += 118;
+  }
+
+  box('פרטי החייל', [
+    ['שם מלא', s.name],
+    ['מספר אישי', s.personal_number || '—'],
+    ['תעודת זהות', s.id_number || null],
+    ['טלפון', fmtPhone(s.phone) || '—'],
+    ['תפקיד', s.role || '—'],
+    ['מחלקה', s.platoon_name || '—'],
+    ['במערכת', s.exists ? null : 'החייל נמחק מהמערכת (פרטים מיום הדיווח)'],
+  ]);
+
+  box(`המחלקה: ${data.platoon?.name ?? s.platoon_name ?? '—'}`, [
+    ['מפקד המחלקה', c ? `${c.first_name} ${c.last_name}` : 'לא הוגדר'],
+    ['מספר אישי', c?.personal_number || (c ? '—' : null)],
+    ['טלפון', c ? fmtPhone(c.phone) || '—' : null],
+    ['תפקיד', c?.role || null],
+  ]);
+
+  if (l.reminder) {
+    rect(LEFT, y, CONTENT_W, 76, '#fff4e0', '#e6a23c');
+    text(`📞 תזכורת: ${l.reminder}`, RIGHT - 28, y + 48, { size: 25, weight: 'bold', color: C.warn, maxWidth: CONTENT_W - 56 });
+    y += 104;
+  }
+
+  // חתימות
+  y = Math.max(y + 30, H - 300);
+  const mid = RIGHT - CONTENT_W / 2 - 20;
+  text('חתימת החייל: ________________', RIGHT, y, { size: 22 });
+  text('חתימת מפקד המחלקה: ____________', mid, y, { size: 22 });
+  text('חתימת האחראי: _______________', RIGHT, y + 70, { size: 22 });
+  text('תאריך: _________________', mid, y + 70, { size: 22 });
+
+  ctx.fillStyle = C.line; ctx.fillRect(LEFT, H - 70, CONTENT_W, 1);
+  text(`${opts.unitTitle} · דו"ח אובדן ציוד מס' ${l.id}`, RIGHT, H - 40, { size: 18, color: C.muted });
+  return buildPdf([await toJpeg(canvas)]);
+}

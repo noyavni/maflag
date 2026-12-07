@@ -29,7 +29,7 @@ export const AUDIT_CATEGORIES = [
   { key: 'return', label: 'זיכויים', actions: ['return'] },
   { key: 'add', label: 'הוספות', actions: ['soldier_create', 'soldier_import', 'item_create', 'user_create', 'user_register', 'user_approve'] },
   { key: 'update', label: 'עדכונים', actions: ['soldier_update', 'item_update', 'user_update', 'password_change', 'schedule_update', 'kit_update', 'platoon_update'] },
-  { key: 'loss', label: 'אובדן ציוד', actions: ['loss', 'loss_cancel'] },
+  { key: 'loss', label: 'אובדן ציוד', actions: ['loss', 'loss_cancel', 'loss_judged', 'loss_received'] },
   { key: 'stock', label: 'עדכוני מלאי', actions: ['stock'] },
   { key: 'delete', label: 'מחיקות', actions: ['soldier_delete', 'item_delete', 'user_reject'] },
   { key: 'confirm', label: 'אישורי חיילים', actions: ['confirm'] },
@@ -81,7 +81,8 @@ export function createStore(db) {
     return [saved, passed].filter(Boolean).sort().at(-1) ?? null;
   }
   /** תנאי SQL: דיווח אובדן שמסומן כרגע (לא נמצא, ומהתקופה הנוכחית). */
-  const ACTIVE_LOSS = "l.found_at IS NULL AND l.lost_at >= COALESCE(?, '')";
+  // סימון אדום: אובדן שלא נמצא, בתקופה הנוכחית, ושהחייל טרם נשפט עליו (משפט מוחק את הסימון)
+  const ACTIVE_LOSS = "l.found_at IS NULL AND l.judged = 0 AND l.lost_at >= COALESCE(?, '')";
   const journalSql = `
     SELECT l.id, l.action, l.details, l.created_at, l.soldier_id, l.item_id,
            u.display_name AS user_name, u.username, u.role AS user_role,
@@ -729,23 +730,103 @@ export function createStore(db) {
       return { soldier_id: l.soldier_id };
     },
 
+    /** נשפט / לא נשפט. */
+    setLossJudged(actor, lossId, judged) {
+      const l = q('SELECT * FROM losses WHERE id = ?').get(Number(lossId));
+      if (!l || l.found_at) throw new ValidationError('לא נמצא דיווח אובדן פעיל', 404);
+      const v = judged ? 1 : 0;
+      if (v === l.judged) return store.getLoss(l.id);
+      tx(db, () => {
+        // נשפט: החייל מזוכה אוטומטית על הפריט (נגרע מהמלאי, לא חוזר למחסן) והסימון האדום יורד
+        if (v && l.assignment_id && l.soldier_id) {
+          store.returnItems(actor, l.soldier_id, [{ assignment_id: l.assignment_id }], 'זיכוי אוטומטי – החייל נשפט על הפריט שאבד');
+        }
+        q(`UPDATE losses SET judged = ?, judged_at = CASE WHEN ? = 1 THEN strftime('%Y-%m-%d %H:%M:%f', 'now') ELSE NULL END WHERE id = ?`).run(v, v, l.id);
+        audit(actor, 'loss_judged', { soldier_id: l.soldier_id, item_id: l.item_id,
+          details: `${v ? 'נשפט' : 'לא נשפט'}: ${l.soldier_name} – ${lineText(l)}` });
+      });
+      return store.getLoss(l.id);
+    },
+
+    /**
+     * התקבל: פריט חלופי הגיע – חוזר מיד ואוטומטית למלאי.
+     * אם הפריט עדיין בחתימת החייל – יורד ממנו ונהיה זמין. אם כבר זוכה ונגרע – נוסף מחדש למלאי.
+     */
+    markLossReceived(actor, lossId, { serial } = {}) {
+      const l = q('SELECT * FROM losses WHERE id = ?').get(Number(lossId));
+      if (!l || l.found_at) throw new ValidationError('לא נמצא דיווח אובדן פעיל', 404);
+      if (l.received_at) throw new ValidationError('הפריט כבר סומן כהתקבל', 409);
+      const item = requireItem(l.item_id);
+      return tx(db, () => {
+        let back = l.serial;
+        if (l.assignment_id) {
+          // עדיין בחתימת החייל: זיכוי רגיל – היחידה חוזרת להיות זמינה במלאי
+          const a = q('SELECT * FROM assignments WHERE id = ?').get(l.assignment_id);
+          const trx = Number(q("INSERT INTO transactions (type, soldier_id, user_id, note) VALUES ('return', ?, ?, ?)")
+            .run(a.soldier_id, actor?.id ?? null, 'פריט שאבד התקבל – חזר למלאי').lastInsertRowid);
+          q('DELETE FROM assignments WHERE id = ?').run(a.id);
+          q('INSERT INTO transaction_lines (transaction_id, item_id, quantity, serial) VALUES (?, ?, ?, ?)').run(trx, a.item_id, a.quantity, l.serial);
+        } else if (item.serialized) {
+          back = String(serial ?? l.serial ?? '').trim();
+          if (!back) throw new ValidationError('יש לציין את המספר הסידורי של הפריט שהתקבל');
+          store._addStock(actor, item.id, { add_serials: [back], note: `פריט שאבד התקבל (${l.soldier_name})` });
+        } else {
+          store._addStock(actor, item.id, { delta: l.quantity, note: `פריט שאבד התקבל (${l.soldier_name})` });
+        }
+        q(`UPDATE losses SET received_at = strftime('%Y-%m-%d %H:%M:%f', 'now'), received_by = ?, received_serial = ?, assignment_id = NULL
+           WHERE id = ?`).run(actor?.id ?? null, back ?? null, l.id);
+        audit(actor, 'loss_received', { soldier_id: l.soldier_id, item_id: l.item_id,
+          details: `התקבל וחזר למלאי: ${item.name}${back ? ` (צ' ${back})` : ''}${l.quantity > 1 ? ` × ${l.quantity}` : ''} – אובדן של ${l.soldier_name}` });
+        checkStock(actor);
+        return store.getLoss(l.id);
+      });
+    },
+
+    /** נתוני דו"ח PDF על פריט שאבד: הפריט, החייל (פרטים מלאים), המחלקה ומפקדה. */
+    lossReport(id) {
+      const loss = store.getLoss(Number(id));
+      if (!loss) throw new ValidationError('דיווח האובדן לא נמצא', 404);
+      const cur = loss.soldier_id ? q(`SELECT ${SOLDIER_COLS}, p.name AS platoon_name FROM soldiers s JOIN platoons p ON p.id = s.platoon_id WHERE s.id = ?`).get(loss.soldier_id) : null;
+      const platoonId = cur?.platoon_id ?? loss.platoon_id;
+      const platoon = platoonId ? q('SELECT id, name FROM platoons WHERE id = ?').get(platoonId) ?? null : null;
+      const item = loss.item_id ? q('SELECT id, name, category, serialized FROM items WHERE id = ?').get(loss.item_id) : null;
+      return {
+        loss, item: item && { ...item, serialized: !!item.serialized }, platoon,
+        soldier: {
+          exists: !!cur, name: cur ? `${cur.first_name} ${cur.last_name}` : loss.soldier_name,
+          personal_number: cur?.personal_number ?? loss.personal_number, id_number: cur?.id_number ?? null,
+          phone: cur?.phone ?? null, role: cur?.role ?? null, platoon_name: cur?.platoon_name ?? loss.platoon_name,
+        },
+        commander: platoon ? store.getPlatoon(platoon.id).commander : null,
+      };
+    },
+
+    getLoss(id) {
+      return store.listLosses({ lossId: id })[0] ?? null;
+    },
+
     /** היסטוריית אובדן ציוד: לפי חייל או לפי מחלקה. */
-    listLosses({ soldierId, platoonId } = {}) {
+    listLosses({ soldierId, platoonId, lossId } = {}) {
       const reset = lossResetAt();
-      const where = soldierId ? 'l.soldier_id = ?' : platoonId ? '(l.platoon_id = ? OR s.platoon_id = ?)' : '1 = 1';
-      const args = soldierId ? [soldierId] : platoonId ? [platoonId, platoonId] : [];
+      const where = lossId ? 'l.id = ?' : soldierId ? 'l.soldier_id = ?' : platoonId ? '(l.platoon_id = ? OR s.platoon_id = ?)' : '1 = 1';
+      const args = lossId ? [lossId] : soldierId ? [soldierId] : platoonId ? [platoonId, platoonId] : [];
       return q(`
         SELECT l.*, COALESCE(s.first_name || ' ' || s.last_name, l.soldier_name) AS soldier_name,
                COALESCE(s.personal_number, l.personal_number) AS personal_number, s.id IS NOT NULL AS soldier_exists,
                COALESCE(ps.name, pl.name, l.platoon_name) AS platoon_name,
-               ub.display_name AS reported_by, ur.display_name AS returned_by_name, uf.display_name AS found_by_name
+               ub.display_name AS reported_by, ur.display_name AS returned_by_name, uf.display_name AS found_by_name,
+               uq.display_name AS received_by_name
         FROM losses l LEFT JOIN soldiers s ON s.id = l.soldier_id
         LEFT JOIN platoons ps ON ps.id = s.platoon_id LEFT JOIN platoons pl ON pl.id = l.platoon_id
-        LEFT JOIN users ub ON ub.id = l.lost_by LEFT JOIN users ur ON ur.id = l.returned_by LEFT JOIN users uf ON uf.id = l.found_by
+        LEFT JOIN users ub ON ub.id = l.lost_by LEFT JOIN users ur ON ur.id = l.returned_by LEFT JOIN users uf ON uf.id = l.found_by LEFT JOIN users uq ON uq.id = l.received_by
         WHERE ${where} ORDER BY l.lost_at DESC, l.id DESC`).all(...args)
-        .map((l) => ({ ...l, soldier_exists: !!l.soldier_exists, status: l.found_at ? 'found' : l.returned_at ? 'written_off' : 'held',
+        .map((l) => ({ ...l, soldier_exists: !!l.soldier_exists, judged: !!l.judged, received: !!l.received_at,
+          status: l.found_at ? 'found' : l.received_at ? 'received' : l.returned_at ? 'written_off' : 'held',
+          reminder: lossReminder(l),
           // מסומן (אדום) רק בתקופת השירות הנוכחית; אחרי האיפוס – היסטוריה בלבד
-          active: !l.found_at && (!reset || l.lost_at >= reset) }));
+          active: !l.found_at && (!reset || l.lost_at >= reset),
+          // הסימון האדום ליד שם החייל: רק כל עוד לא נשפט
+          marked: !l.found_at && !l.judged && (!reset || l.lost_at >= reset) }));
     },
 
     /** קביעת מפקד המחלקה (חייל מהמחלקה), שמקבל את דיווחי האובדן. */
@@ -813,6 +894,7 @@ export function createStore(db) {
       const count = (l) => levels.find((r) => r.stock_level === l)?.n ?? 0;
       return {
         unread: q('SELECT COUNT(*) AS n FROM notifications WHERE id > ?').get(seen).n,
+        reminders: q('SELECT COUNT(*) AS n FROM losses WHERE found_at IS NULL AND (judged = 0 OR received_at IS NULL)').get().n,
         out: count('out'), low: count('low'), threshold: LOW_STOCK,
       };
     },
@@ -831,6 +913,7 @@ export function createStore(db) {
         low_stock: items.filter((i) => i.stock_level === 'low').sort((a, b) => a.available - b.available),
         // כל הפריטים שאבדו (בלי מה שנמצא), מכל המחלקות
         lost_items: store.listLosses().filter((l) => l.status !== 'found'),
+        reminders: store.listLosses().filter((l) => l.reminder),
         notifications,
       };
     },
@@ -1002,6 +1085,7 @@ export function createStore(db) {
         available_units: items.reduce((s, i) => s + i.available, 0),
         out_of_stock: items.filter((i) => i.stock_level === 'out'),
         low_stock: items.filter((i) => i.stock_level === 'low'),
+        loss_reminders: q('SELECT COUNT(*) AS n FROM losses WHERE found_at IS NULL AND (judged = 0 OR received_at IS NULL)').get().n,
       };
     },
   };
@@ -1030,6 +1114,15 @@ export const isCommanderRole = (role) => {
   const r = String(role ?? '').replace(/["'״׳\s]/g, '');
   return r === 'ממ' || r.startsWith('מפקדמחלקה') || r.startsWith('מפקדהמחלקה');
 };
+
+/** תזכורת על פריט שאבד: ליצור קשר עם הסמג"ד כל עוד החייל לא נשפט, או שנשפט והפריט לא התקבל. */
+export function lossReminder(l) {
+  if (l.found_at) return null;
+  if (!l.judged && !l.received_at) return 'ליצור קשר עם הסמג"ד – החייל טרם נשפט והפריט טרם התקבל';
+  if (!l.judged) return 'ליצור קשר עם הסמג"ד – החייל טרם נשפט';
+  if (!l.received_at) return 'ליצור קשר עם הסמג"ד – נשפט, הפריט טרם התקבל';
+  return null;
+}
 
 /** תאריך ושעה בשעון ישראל, לתצוגה בהודעות. */
 export const israelStamp = (d = new Date()) => d.toLocaleString('he-IL', {
