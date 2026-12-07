@@ -700,3 +700,58 @@ test('replace import keeps "מלאך שומר" soldiers (they are not in the ros
   assert.deepEqual(all.filter((s) => s.role !== 'מלאך שומר').map((s) => `${s.first_name} ${s.last_name}`), ['חדש בקובץ']);
   assert.ok(all.some((s) => s.first_name === 'מלאך' && s.role === 'מלאך שומר'));
 });
+
+test('"סע לי מהעיניים": lost items stay on the soldier, cannot be returned, show in the platoon, and the commander gets a message', async () => {
+  const platoon = (await admin('/platoons')).data[3];
+  const mk = async (first, pn, phone) => (await admin('/soldiers', { method: 'POST', body: { platoon_id: platoon.id, first_name: first, last_name: 'אובדן', personal_number: pn, phone } })).data;
+  const soldier = await mk('מאבד', '7000201', '0521000201');
+  const cmd = await mk('מפקד', '7000202', '0521000202');
+  const items = (await admin('/items')).data;
+  const bulk = items.find((i) => !i.serialized && !i.platoon_id && i.available >= 3);
+  const ser = items.find((i) => i.serialized && !i.platoon_id && i.available > 0);
+  const serial = (await admin(`/items/${ser.id}/available-serials`)).data[0];
+  await admin(`/soldiers/${soldier.id}/sign`, { method: 'POST', body: { lines: [{ item_id: bulk.id, quantity: 3 }, { item_id: ser.id, serial }] } });
+  const eq = (await admin(`/soldiers/${soldier.id}`)).data.equipment;
+  const aBulk = eq.find((e) => e.item_id === bulk.id);
+  const aSer = eq.find((e) => e.item_id === ser.id);
+
+  // בלי מפקד: הסימון נשמר, ומוחזרת הודעה שאין מפקד
+  const noCmd = await operator(`/soldiers/${soldier.id}/lost`, { method: 'POST', body: { lines: [{ assignment_id: aSer.assignment_id }] } });
+  assert.equal(noCmd.status, 201);
+  assert.equal(noCmd.data.message.status, 'no_commander');
+
+  const outsider = (await admin(`/platoons/${(await admin('/platoons')).data[0].id}`)).data.soldiers[0];
+  assert.equal((await operator(`/platoons/${platoon.id}/commander`, { method: 'PUT', body: { soldier_id: outsider.id } })).status, 400);
+  const set = await operator(`/platoons/${platoon.id}/commander`, { method: 'PUT', body: { soldier_id: cmd.id } });
+  assert.equal(set.status, 200);
+  assert.equal(set.data.commander.id, cmd.id);
+
+  sent.length = 0;
+  const r = await operator(`/soldiers/${soldier.id}/lost`, { method: 'POST', body: { lines: [{ assignment_id: aBulk.assignment_id, quantity: 2 }], note: 'נשכח בשטח' } });
+  assert.equal(r.status, 201);
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].phone, '0521000202');
+  assert.match(sent[0].body, /סע לי מהעיניים/);
+  assert.match(sent[0].body, /מאבד אובדן/);
+  assert.match(sent[0].body, /7000201/);
+  assert.match(sent[0].body, new RegExp(`${bulk.name} × 2`));
+  assert.match(sent[0].body, /נשכח בשטח/);
+
+  const after = (await admin(`/soldiers/${soldier.id}`)).data.equipment;
+  assert.equal(after.filter((e) => e.lost_at).reduce((n, e) => n + e.quantity, 0), 3); // 2 + 1 סריאלי
+  assert.equal(after.find((e) => e.item_id === bulk.id && !e.lost_at).quantity, 1);
+  const lostBulk = after.find((e) => e.item_id === bulk.id && e.lost_at);
+  assert.equal((await operator(`/soldiers/${soldier.id}/return`, { method: 'POST', body: { lines: [{ assignment_id: lostBulk.assignment_id }] } })).status, 409);
+  assert.equal((await operator(`/soldiers/${soldier.id}/lost`, { method: 'POST', body: { lines: [{ assignment_id: lostBulk.assignment_id }] } })).status, 409);
+
+  const p = (await admin(`/platoons/${platoon.id}`)).data;
+  assert.equal(p.losses.length, 2);
+  assert.equal(p.soldiers.find((s) => s.id === soldier.id).items_lost, 3);
+  assert.equal((await admin('/platoons')).data.find((x) => x.id === platoon.id).lost_soldiers, 1);
+  assert.ok((await admin('/audit?category=loss')).data.some((a) => a.action === 'loss'));
+
+  // נמצא: חוזר לציוד רגיל וניתן לזיכוי
+  assert.equal((await operator(`/assignments/${lostBulk.assignment_id}/found`, { method: 'POST' })).status, 200);
+  assert.equal((await operator(`/soldiers/${soldier.id}/return`, { method: 'POST', body: { lines: [{ assignment_id: lostBulk.assignment_id }] } })).status, 201);
+  assert.equal((await admin(`/platoons/${platoon.id}`)).data.losses.length, 1);
+});

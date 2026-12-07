@@ -1,7 +1,7 @@
 import express from 'express';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createStore, createAudit, buildEquipmentMessage, noPhoneMessage } from './store.js';
+import { createStore, createAudit, buildEquipmentMessage, buildLossMessage, noPhoneMessage, israelStamp } from './store.js';
 import { createAuth, parseCookies, SESSION_COOKIE } from './auth.js';
 import { whatsappLink } from './notify.js';
 import { ValidationError } from './validate.js';
@@ -164,6 +164,30 @@ export function createApp({ db, notifier, secureCookies = false, publicUrl = '',
   api.get('/soldiers/:id', (req, res) => res.json(store.getSoldier(id(req))));
   api.put('/soldiers/:id', (req, res) => res.json(store.updateSoldier(req.user, id(req), req.body)));
   api.delete('/soldiers/:id', (req, res) => { store.deleteSoldier(req.user, id(req)); res.status(204).end(); });
+
+  // סע לי מהעיניים: סימון ציוד שאבד + הודעה אוטומטית למפקד המחלקה
+  api.post('/soldiers/:id/lost', async (req, res) => {
+    const soldierId = id(req);
+    const result = store.reportLoss(req.user, soldierId, req.body.lines, req.body.note);
+    const soldier = store.getSoldier(soldierId);
+    const platoon = store.getPlatoon(soldier.platoon_id);
+    const c = platoon.commander;
+    const body = buildLossMessage(soldier, platoon.name, result.lines, result.note,
+      { reporter: req.user.display_name, commander: c, when: israelStamp() });
+    let message;
+    if (!c) message = { status: 'no_commander', phone: null, body };
+    else if (!c.phone) message = { ...noPhoneMessage(c, body), status: 'no_phone' };
+    else {
+      let outcome;
+      try { outcome = await notifier.send(c.phone, body); } catch (err) { outcome = { status: 'failed', error: String(err.message || err) }; }
+      const m = store.logMessage(req.user, { soldier_id: c.id, transaction_id: null, phone: c.phone, body,
+        channel: notifier.channel, status: outcome.status, error: outcome.error });
+      message = { ...m, whatsapp_url: whatsappLink(c.phone, body) };
+    }
+    res.status(201).json({ ...result, commander: c, message, soldier: store.getSoldier(soldierId) });
+  });
+  api.post('/assignments/:id/found', (req, res) => res.json(store.cancelLoss(req.user, id(req))));
+  api.put('/platoons/:id/commander', (req, res) => res.json(store.setCommander(req.user, id(req), req.body.soldier_id)));
 
   api.post('/soldiers/:id/sign', async (req, res) => {
     const soldierId = id(req);

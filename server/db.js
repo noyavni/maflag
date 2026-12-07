@@ -192,6 +192,14 @@ function migrate(db) {
   if (!userCols.includes('alerts_seen_id')) db.exec('ALTER TABLE users ADD COLUMN alerts_seen_id INTEGER NOT NULL DEFAULT 0');
   if (!userCols.includes('pending')) db.exec('ALTER TABLE users ADD COLUMN pending INTEGER NOT NULL DEFAULT 0');
   if (!userCols.includes('soldier_id')) db.exec('ALTER TABLE users ADD COLUMN soldier_id INTEGER');
+  const asgCols = db.prepare('PRAGMA table_info(assignments)').all().map((c) => c.name);
+  // "סע לי מהעיניים": ציוד שהחייל איבד – נשאר בחתימתו, לא ניתן לזיכוי
+  if (!asgCols.includes('lost_at')) db.exec('ALTER TABLE assignments ADD COLUMN lost_at TEXT');
+  if (!asgCols.includes('lost_by')) db.exec('ALTER TABLE assignments ADD COLUMN lost_by INTEGER');
+  if (!asgCols.includes('lost_note')) db.exec('ALTER TABLE assignments ADD COLUMN lost_note TEXT');
+  const platoonCols = db.prepare('PRAGMA table_info(platoons)').all().map((c) => c.name);
+  // מפקד המחלקה (חייל מהמחלקה) – מקבל דיווחי אובדן ציוד בוואטסאפ
+  if (!platoonCols.includes('commander_id')) db.exec('ALTER TABLE platoons ADD COLUMN commander_id INTEGER');
   if (!userCols.includes('must_change_password')) db.exec('ALTER TABLE users ADD COLUMN must_change_password INTEGER NOT NULL DEFAULT 0');
   // שינוי שם: מחלקת "האמרים" נקראת מעכשיו פת"ן
   db.prepare('UPDATE platoons SET name = ? WHERE name = ?').run('פת"ן', 'האמרים');

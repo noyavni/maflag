@@ -413,3 +413,20 @@ tr.guardian-row td:nth-child(2) { white-space: nowrap; font-weight: 600; color: 
 .role-chip.view-chip { background: #e8eef7; color: #2c4a73; }
 .view-only-pill.to-main { margin-inline-start: 6px; text-decoration: none; background: #fff; color: var(--olive, #4b5d3a); }
 .sign-link { white-space: nowrap; text-decoration: none; }
+
+/* סע לי מהעיניים: אובדן ציוד */
+.lost-btn { background: #b71c1c; color: #fff; font-weight: 700; border-color: #b71c1c; }
+.lost-btn:hover { background: #8e1515; }
+.lost-title { color: #b71c1c; }
+.lost-list { margin: 6px 0 12px; padding-inline-start: 22px; }
+.lost-alert { display: block; background: #b71c1c; color: #fff; font-weight: 700; padding: 12px 16px; border-radius: 10px; margin: 10px 0; text-decoration: none; box-shadow: 0 2px 8px #b71c1c55; }
+.lost-alert:hover { background: #8e1515; color: #fff; }
+tr.lost-row td { background: #ffd9d9 !important; font-weight: 700; color: #7a0f0f; }
+tr.lost-row td:first-child { box-shadow: inset -6px 0 0 #b71c1c; }
+tr.lost-row:hover td { background: #ffc4c4 !important; }
+.lost-badge { display: inline-block; background: #b71c1c; color: #fff; font-size: .78rem; font-weight: 700; border-radius: 999px; padding: 2px 9px; margin-inline-start: 6px; white-space: nowrap; vertical-align: middle; }
+tr.lost-item td { background: #fff0f0; color: #7a0f0f; }
+.lost-chip { margin-top: 6px; background: #b71c1c; color: #fff; font-weight: 700; font-size: .85rem; border-radius: 8px; padding: 3px 8px; display: inline-block; }
+.losses-panel.has-losses { border: 2px solid #b71c1c; }
+.losses-panel h2 { color: #b71c1c; }
+.commander-line { margin: 4px 0 10px; }

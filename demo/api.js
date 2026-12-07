@@ -1,7 +1,7 @@
 // "שרת" שרץ בתוך הדפדפן: אותם נתיבי API כמו server/app.js, מעל אותה לוגיקה (store / auth).
 import { openDb } from '../server/db.js';
 import { seedDatabase } from '../server/seed.js';
-import { createStore, createAudit, buildEquipmentMessage, noPhoneMessage } from '../server/store.js';
+import { createStore, createAudit, buildEquipmentMessage, buildLossMessage, noPhoneMessage, israelStamp } from '../server/store.js';
 import { createAuth } from '../server/auth.js';
 import { ValidationError } from '../server/validate.js';
 import { whatsappLink } from '../server/notify.js';
@@ -110,6 +110,24 @@ export function createDemoApi({ confirmBase, shared = false, persistLocal = true
     const result = store.returnItems(ctx.user, id, b.lines, b.note);
     return [201, { ...result, message: notify(ctx.user, id, 'return', result), soldier: store.getSoldier(id) }];
   });
+  add('POST', '/soldiers/:id/lost', (ctx, b, id) => {
+    const result = store.reportLoss(ctx.user, id, b.lines, b.note);
+    const soldier = store.getSoldier(id);
+    const platoon = store.getPlatoon(soldier.platoon_id);
+    const c = platoon.commander;
+    const body = buildLossMessage(soldier, platoon.name, result.lines, result.note,
+      { reporter: ctx.user.display_name, commander: c, when: israelStamp() });
+    let message;
+    if (!c) message = { status: 'no_commander', phone: null, body };
+    else if (!c.phone) message = { ...noPhoneMessage(c, body), status: 'no_phone' };
+    else {
+      const m = store.logMessage(ctx.user, { soldier_id: c.id, transaction_id: null, phone: c.phone, body, channel: 'simulated', status: 'simulated' });
+      message = { ...m, whatsapp_url: shared ? whatsappLink(c.phone, body) : '#' };
+    }
+    return [201, { ...result, commander: c, message, soldier: store.getSoldier(id) }];
+  });
+  add('POST', '/assignments/:id/found', (ctx, b, id) => store.cancelLoss(ctx.user, id));
+  add('PUT', '/platoons/:id/commander', (ctx, b, id) => store.setCommander(ctx.user, id, b.soldier_id));
   add('POST', '/soldiers/:id/confirm', (ctx, b, id) => store.confirmByReply(ctx.user, id));
   add('POST', '/soldiers/:id/notify', (ctx, b, id) => [201, { message: notify(ctx.user, id, 'status', { transaction_id: null, lines: [] }) }]);
 

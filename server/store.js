@@ -28,7 +28,8 @@ export const AUDIT_CATEGORIES = [
   { key: 'sign', label: 'החתמות', actions: ['sign'] },
   { key: 'return', label: 'זיכויים', actions: ['return'] },
   { key: 'add', label: 'הוספות', actions: ['soldier_create', 'soldier_import', 'item_create', 'user_create', 'user_register', 'user_approve'] },
-  { key: 'update', label: 'עדכונים', actions: ['soldier_update', 'item_update', 'user_update', 'password_change', 'schedule_update', 'kit_update'] },
+  { key: 'update', label: 'עדכונים', actions: ['soldier_update', 'item_update', 'user_update', 'password_change', 'schedule_update', 'kit_update', 'platoon_update'] },
+  { key: 'loss', label: 'אובדן ציוד', actions: ['loss', 'loss_cancel'] },
   { key: 'stock', label: 'עדכוני מלאי', actions: ['stock'] },
   { key: 'delete', label: 'מחיקות', actions: ['soldier_delete', 'item_delete', 'user_reject'] },
   { key: 'confirm', label: 'אישורי חיילים', actions: ['confirm'] },
@@ -146,7 +147,9 @@ export function createStore(db) {
                (SELECT COUNT(DISTINCT t.soldier_id) FROM transactions t JOIN soldiers s ON s.id = t.soldier_id
                   WHERE s.platoon_id = p.id AND t.type = 'sign' AND t.confirmed_at IS NULL
                   AND EXISTS (SELECT 1 FROM assignments a WHERE a.soldier_id = s.id)) AS pending_confirmations,
-               (SELECT COUNT(*) FROM items i WHERE i.platoon_id = p.id AND i.deleted_at IS NULL) AS dedicated_items
+               (SELECT COUNT(*) FROM items i WHERE i.platoon_id = p.id AND i.deleted_at IS NULL) AS dedicated_items,
+               (SELECT COUNT(DISTINCT a.soldier_id) FROM assignments a JOIN soldiers s ON s.id = a.soldier_id
+                  WHERE s.platoon_id = p.id AND a.lost_at IS NOT NULL) AS lost_soldiers
         FROM platoons p ORDER BY p.id`).all();
     },
 
@@ -154,11 +157,20 @@ export function createStore(db) {
       const platoon = requirePlatoon(id);
       const soldiers = q(`
         SELECT ${SOLDIER_COLS}, ${CONFIRM_COLS},
-               COALESCE((SELECT SUM(a.quantity) FROM assignments a WHERE a.soldier_id = s.id), 0) AS items_signed
+               COALESCE((SELECT SUM(a.quantity) FROM assignments a WHERE a.soldier_id = s.id), 0) AS items_signed,
+               COALESCE((SELECT SUM(a.quantity) FROM assignments a WHERE a.soldier_id = s.id AND a.lost_at IS NOT NULL), 0) AS items_lost
         FROM soldiers s WHERE s.platoon_id = ? ORDER BY s.id`).all(id);
       const equipment = q('SELECT id FROM items WHERE platoon_id = ? AND deleted_at IS NULL ORDER BY category, name').all(id)
         .map((r) => withAvailable(itemStock(r.id)));
-      return { ...platoon, soldiers, equipment };
+      const losses = q(`
+        SELECT a.id AS assignment_id, a.quantity, a.lost_at, a.lost_note, u.serial, i.name AS item_name, i.category,
+               s.id AS soldier_id, s.first_name, s.last_name, s.personal_number, us.display_name AS reported_by
+        FROM assignments a JOIN soldiers s ON s.id = a.soldier_id JOIN items i ON i.id = a.item_id
+        LEFT JOIN item_units u ON u.id = a.unit_id LEFT JOIN users us ON us.id = a.lost_by
+        WHERE s.platoon_id = ? AND a.lost_at IS NOT NULL ORDER BY a.lost_at DESC, a.id`).all(id);
+      const commander = platoon.commander_id
+        ? q(`SELECT ${SOLDIER_COLS} FROM soldiers s WHERE s.id = ? AND s.platoon_id = ?`).get(platoon.commander_id, platoon.id) ?? null : null;
+      return { ...platoon, soldiers, equipment, losses, commander };
     },
 
     /** נתוני דו"ח הציוד של מחלקה: הציוד המחלקתי, וכל חייל עם הציוד שבחתימתו. */
@@ -166,7 +178,8 @@ export function createStore(db) {
       const p = store.getPlatoon(id);
       return {
         id: p.id, name: p.name, equipment: p.equipment,
-        soldiers: p.soldiers.map((s) => ({ ...s, equipment: store.soldierEquipment(s.id) })),
+        soldiers: p.soldiers.map((s) => ({ ...s, equipment: store.soldierEquipment(s.id)
+          .map((e) => (e.lost_at ? { ...e, item_name: `${e.item_name} – אבד` } : e)) })),
       };
     },
 
@@ -186,7 +199,7 @@ export function createStore(db) {
     soldierEquipment(soldierId) {
       return q(`
         SELECT a.id AS assignment_id, a.item_id, i.name AS item_name, i.category, i.serialized,
-               a.quantity, u.serial, a.signed_at
+               a.quantity, u.serial, a.signed_at, a.lost_at, a.lost_note
         FROM assignments a JOIN items i ON i.id = a.item_id
         LEFT JOIN item_units u ON u.id = a.unit_id
         WHERE a.soldier_id = ? ORDER BY i.category, i.name, u.serial`).all(soldierId)
@@ -299,6 +312,7 @@ export function createStore(db) {
       tx(db, () => {
         q('DELETE FROM messages WHERE soldier_id = ?').run(id);
         q('UPDATE transactions SET soldier_id = NULL WHERE soldier_id = ?').run(id);
+        q('UPDATE platoons SET commander_id = NULL WHERE commander_id = ?').run(id);
         q('DELETE FROM soldiers WHERE id = ?').run(id);
         // החייל נמחק, אך יומן הביקורת נשמר (כולל פרטיו) לצורך מעקב.
         audit(actor, 'soldier_delete', { soldier_id: id, details: `נמחק חייל מ${soldier.platoon_name}: ${soldierText(soldier)}` });
@@ -351,6 +365,7 @@ export function createStore(db) {
             q('DELETE FROM assignments WHERE soldier_id = ?').run(old.id);
             q('DELETE FROM messages WHERE soldier_id = ?').run(old.id);
             q('UPDATE transactions SET soldier_id = NULL WHERE soldier_id = ?').run(old.id);
+            q('UPDATE platoons SET commander_id = NULL WHERE commander_id = ?').run(old.id);
             q('DELETE FROM soldiers WHERE id = ?').run(old.id);
             removed++;
           }
@@ -620,6 +635,7 @@ export function createStore(db) {
                        JOIN items i ON i.id = a.item_id LEFT JOIN item_units u ON u.id = a.unit_id
                        WHERE a.id = ? AND a.soldier_id = ?`).get(Number(raw.assignment_id), soldierId);
           if (!a) throw new ValidationError('פריט לזיכוי לא נמצא בחתימת החייל', 404);
+          if (a.lost_at) throw new ValidationError(`${a.item_name}: סומן כאבד ("סע לי מהעיניים") ולא ניתן לזכות עליו`, 409);
           const qty = raw.quantity == null ? a.quantity : positiveInt(raw.quantity, a.item_name);
           if (qty > a.quantity) throw new ValidationError(`${a.item_name}: בחתימה רק ${a.quantity} יחידות`, 409);
           if (qty === a.quantity) q('DELETE FROM assignments WHERE id = ?').run(a.id);
@@ -633,6 +649,68 @@ export function createStore(db) {
         checkStock(actor);
         return { transaction_id: trx, lines: returned };
       });
+    },
+
+    // ---------- סע לי מהעיניים: אובדן ציוד ----------
+    /** מסמן ציוד שבחתימת החייל כאבד. lines: [{ assignment_id, quantity? }]. כמות חלקית מפוצלת לשורה נפרדת. */
+    reportLoss(actor, soldierId, lines, note) {
+      const soldier = requireSoldier(soldierId);
+      if (!Array.isArray(lines) || lines.length === 0) throw new ValidationError('לא סומנו פריטים שאבדו');
+      const text = String(note ?? '').trim().slice(0, 500) || null;
+      return tx(db, () => {
+        const lost = [];
+        for (const raw of lines) {
+          const a = q(`SELECT a.*, i.name AS item_name, u.serial FROM assignments a
+                       JOIN items i ON i.id = a.item_id LEFT JOIN item_units u ON u.id = a.unit_id
+                       WHERE a.id = ? AND a.soldier_id = ?`).get(Number(raw.assignment_id), soldierId);
+          if (!a) throw new ValidationError('פריט לא נמצא בחתימת החייל', 404);
+          if (a.lost_at) throw new ValidationError(`${a.item_name} כבר סומן כאבד`, 409);
+          const qty = raw.quantity == null ? a.quantity : positiveInt(raw.quantity, a.item_name);
+          if (qty > a.quantity) throw new ValidationError(`${a.item_name}: בחתימה רק ${a.quantity} יחידות`, 409);
+          const mark = `UPDATE assignments SET lost_at = strftime('%Y-%m-%d %H:%M:%f', 'now'), lost_by = ?, lost_note = ? WHERE id = ?`;
+          if (qty === a.quantity) q(mark).run(actor?.id ?? null, text, a.id);
+          else {
+            q('UPDATE assignments SET quantity = quantity - ? WHERE id = ?').run(qty, a.id);
+            const nid = Number(q(`INSERT INTO assignments (soldier_id, item_id, unit_id, quantity, transaction_id, signed_at)
+                                  VALUES (?, ?, NULL, ?, ?, ?)`).run(soldierId, a.item_id, qty, a.transaction_id, a.signed_at).lastInsertRowid);
+            q(mark).run(actor?.id ?? null, text, nid);
+          }
+          lost.push({ item_name: a.item_name, quantity: qty, serial: a.serial });
+        }
+        audit(actor, 'loss', { soldier_id: soldierId,
+          details: `סע לי מהעיניים – ${soldierText(soldier)} איבד: ${lost.map(lineText).join(', ')}${text ? ` – ${text}` : ''}` });
+        return { lines: lost, note: text };
+      });
+    },
+
+    /** ביטול סימון אובדן (הפריט נמצא): חוזר להיות ציוד רגיל בחתימת החייל. */
+    cancelLoss(actor, assignmentId) {
+      const a = q(`SELECT a.*, i.name AS item_name, u.serial FROM assignments a JOIN items i ON i.id = a.item_id
+                   LEFT JOIN item_units u ON u.id = a.unit_id WHERE a.id = ?`).get(Number(assignmentId));
+      if (!a || !a.lost_at) throw new ValidationError('לא נמצא פריט שסומן כאבד', 404);
+      const soldier = requireSoldier(a.soldier_id);
+      tx(db, () => {
+        q('UPDATE assignments SET lost_at = NULL, lost_by = NULL, lost_note = NULL WHERE id = ?').run(a.id);
+        audit(actor, 'loss_cancel', { soldier_id: a.soldier_id, details: `ביטול אובדן (נמצא): ${lineText(a)} – ${soldierText(soldier)}` });
+      });
+      return { soldier_id: a.soldier_id };
+    },
+
+    /** קביעת מפקד המחלקה (חייל מהמחלקה), שמקבל את דיווחי האובדן. */
+    setCommander(actor, platoonId, soldierId) {
+      const platoon = requirePlatoon(platoonId);
+      const sid = soldierId ? Number(soldierId) : null;
+      let name = 'ללא';
+      if (sid) {
+        const s = requireSoldier(sid);
+        if (s.platoon_id !== platoon.id) throw new ValidationError('המפקד חייב להיות חייל במחלקה');
+        name = `${s.first_name} ${s.last_name}`;
+      }
+      tx(db, () => {
+        q('UPDATE platoons SET commander_id = ? WHERE id = ?').run(sid, platoon.id);
+        audit(actor, 'platoon_update', { details: `מפקד ${platoon.name}: ${name}` });
+      });
+      return store.getPlatoon(platoon.id);
     },
 
     // ---------- יומנים ----------
@@ -890,8 +968,30 @@ export const noPhoneMessage = (soldier, body) => ({
   status: 'no_phone', phone: null, body, soldier_id: soldier.id, soldier_name: `${soldier.first_name} ${soldier.last_name}`,
 });
 
-export function buildEquipmentMessage(soldier, action, equipment, confirmUrl, { replyConfirm = false, sender = null } = {}) {
+/** תאריך ושעה בשעון ישראל, לתצוגה בהודעות. */
+export const israelStamp = (d = new Date()) => d.toLocaleString('he-IL', {
+  timeZone: 'Asia/Jerusalem', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit',
+});
+
+/** הודעת "סע לי מהעיניים" למפקד המחלקה: פרטי החייל והציוד שאבד. */
+export function buildLossMessage(soldier, platoonName, lines, note, { reporter = null, commander = null, when = null } = {}) {
   const fmt = (r) => `• ${r.item_name}${r.serial ? ` (צ' ${r.serial})` : ''}${r.quantity > 1 ? ` × ${r.quantity}` : ''}`;
+  const details = [
+    `שם: ${soldier.first_name} ${soldier.last_name}`,
+    `מחלקה: ${platoonName}`,
+    soldier.personal_number ? `מ.א.: ${soldier.personal_number}` : null,
+    soldier.role ? `תפקיד: ${soldier.role}` : null,
+    soldier.phone ? `טלפון: ${String(soldier.phone).replace(/^(\d{3})(\d{7})$/, '$1-$2')}` : null,
+  ].filter(Boolean).join('\n');
+  return `${GREETING}${commander ? `\n(למפקד ${platoonName}: ${commander.first_name} ${commander.last_name})` : ''}\n\n`
+    + `🚫 סע לי מהעיניים – דיווח אובדן ציוד\n\n${details}\n\nהציוד שאבד:\n${lines.map(fmt).join('\n')}`
+    + `${note ? `\n\nהערה: ${note}` : ''}`
+    + `\n\nהציוד נשאר רשום על החייל ולא ניתן לזכות עליו.${reporter ? `\nדווח ע"י ${reporter}` : ''}${when ? ` · ${when}` : ''}`
+    + `\n\n${senderSignature()}`;
+}
+
+export function buildEquipmentMessage(soldier, action, equipment, confirmUrl, { replyConfirm = false, sender = null } = {}) {
+  const fmt = (r) => `• ${r.item_name}${r.serial ? ` (צ' ${r.serial})` : ''}${r.quantity > 1 ? ` × ${r.quantity}` : ''}${r.lost_at ? ' – דווח כאבד' : ''}`;
   const head = `${GREETING}\n(${soldier.first_name} ${soldier.last_name}${soldier.personal_number ? `, מ.א. ${soldier.personal_number}` : ''})`;
   const actionText = {
     sign: `חתמת כעת בימ"ח מסייעת על:\n${action.lines.map(fmt).join('\n')}\n`,

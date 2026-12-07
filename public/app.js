@@ -157,7 +157,8 @@ const ACTION_LABEL = {
   sign: ['חתימה', 'sign'], return: ['זיכוי', 'return'], stock: ['עדכון מלאי', 'stock'],
   soldier_create: ['הוספת חייל', ''], soldier_update: ['עדכון פרטים', ''], soldier_delete: ['מחיקת חייל', 'low'],
   item_create: ['פריט חדש', 'stock'], item_update: ['עריכת פריט', 'stock'], item_delete: ['מחיקת פריט', 'low'],
-  schedule_update: ['יום גיוס/שחרור', 'confirm'], kit_update: ['ציוד לוחם מלא', 'stock'], broadcast: ['הודעה כללית', 'sign'],
+  schedule_update: ['יום גיוס/שחרור', 'confirm'], loss: ['סע לי מהעיניים', 'low'], loss_cancel: ['ביטול אובדן', ''],
+  platoon_update: ['עדכון מחלקה', ''], kit_update: ['ציוד לוחם מלא', 'stock'], broadcast: ['הודעה כללית', 'sign'],
   message: ['הודעה', ''], login: ['כניסה', ''], logout: ['יציאה', ''],
   confirm: ['אישור החייל', 'confirm'],
   user_create: ['הגדרת משתמש', ''], user_update: ['עדכון משתמש', ''], password_change: ['שינוי סיסמה', ''],
@@ -604,6 +605,7 @@ async function renderHome() {
           ${p.guardian_count ? html`<div class="meta guardian">${raw(WINGS_SVG)} ${p.guardian_count === 1 ? 'מלאך שומר' : `${p.guardian_count} מלאכים שומרים`}</div>` : ''}
           ${p.dedicated_items ? html`<div class="meta">${p.dedicated_items} סוגי ציוד ייעודי</div>` : ''}
           ${p.pending_confirmations ? html`<div class="meta">⏳ ${p.pending_confirmations} ממתינים לאישור</div>` : ''}
+          ${p.lost_soldiers ? html`<div class="lost-chip">🚫 ${p.lost_soldiers === 1 ? 'חייל אחד' : `${p.lost_soldiers} חיילים`} – סע לי מהעיניים</div>` : ''}
         </a>`)}
     </div>
     ${summary.message_channel === 'simulated' && !window.MAFLAG_DEMO && !window.MAFLAG_SHARED ? html`
@@ -726,6 +728,30 @@ async function exportPlatoonReport(p, btn) {
   }
 }
 
+/** בחירת מפקד המחלקה מבין חיילי המחלקה. מחזיר מזהה חייל, null (ללא מפקד) או undefined (ביטול). */
+function chooseCommander(p) {
+  return new Promise((resolve) => {
+    let done = false;
+    const finish = (v) => { if (!done) { done = true; resolve(v); } };
+    openModal(html`<h2>מפקד ${p.name}</h2>
+      <p class="sub">המפקד מקבל בוואטסאפ את דיווחי "סע לי מהעיניים" על חיילי המחלקה.</p>
+      <form id="cmd-form" class="stack">
+        <label>מפקד המחלקה<select name="soldier_id">
+          <option value="">ללא מפקד</option>
+          ${p.soldiers.filter((s) => !isGuardian(s)).map((s) => html`<option value="${s.id}" ${p.commander?.id === s.id ? 'selected' : ''}>${fullName(s)}${s.role ? ` · ${s.role}` : ''}${s.phone ? '' : ' (אין טלפון)'}</option>`)}
+        </select></label>
+        <div class="actions"><button type="submit">שמירה</button><button type="button" class="secondary" data-close>ביטול</button></div>
+      </form>`);
+    modal.addEventListener('close', () => finish(undefined), { once: true });
+    document.getElementById('cmd-form').addEventListener('submit', (e) => {
+      e.preventDefault();
+      const v = e.target.soldier_id.value;
+      finish(v ? Number(v) : null);
+      modal.close();
+    });
+  });
+}
+
 async function renderPlatoon(platoonId) {
   const p = await api('/platoons/' + platoonId);
   view.innerHTML = html`
@@ -736,21 +762,41 @@ async function renderPlatoon(platoonId) {
     </div>
     <p class="sub">${p.soldiers.filter((s) => !isGuardian(s)).length} חיילים במצבה${p.soldiers.some(isGuardian)
       ? html` · ${raw(WINGS_SVG)} ${p.soldiers.filter(isGuardian).length === 1 ? 'מלאך שומר' : `${p.soldiers.filter(isGuardian).length} מלאכים שומרים`} (לא נספרים)` : ''}. לחץ על חייל כדי להחתים אותו על ציוד או לזכות אותו.</p>
+    <p class="commander-line">🎖️ מפקד המחלקה: ${p.commander
+      ? html`<b>${fullName(p.commander)}</b>${p.commander.phone ? html` · <span class="mono">${fmtPhone(p.commander.phone)}</span>` : html` · <span class="warn-text">אין טלפון</span>`}`
+      : html`<span class="warn-text">לא הוגדר – דיווחי "סע לי מהעיניים" לא יישלחו</span>`}
+      <button type="button" class="link-btn edit-only" id="set-commander">${p.commander ? 'שינוי' : 'הגדרת מפקד'}</button></p>
+    ${p.losses.length ? html`<a class="lost-alert" href="#losses" data-jump-losses>🚫 סע לי מהעיניים: ${((n) => (n === 1 ? 'חייל אחד איבד' : `${n} חיילים איבדו`))(new Set(p.losses.map((l) => l.soldier_id)).size)} ציוד (${p.losses.reduce((n, l) => n + l.quantity, 0)} פריטים) – לפירוט ↓</a>` : ''}
     <div class="panel">
       ${p.soldiers.length ? html`
       <table>
         <thead><tr><th style="width:34px" title="אישור החייל"></th><th>שם פרטי</th><th>שם משפחה</th><th>תפקיד</th><th>מספר אישי</th><th>תעודת זהות</th><th>טלפון</th><th class="num">פריטים בחתימה</th><th class="edit-only"></th></tr></thead>
         <tbody>
         ${p.soldiers.map((s) => html`
-          <tr class="clickable${isGuardian(s) ? ' guardian-row' : ''}" data-href="#/soldier/${s.id}">
-            <td class="num" data-confirm="${s.id}">${confirmMark(s)}</td>
-            <td>${isGuardian(s) ? raw(WINGS_SVG) : ''} ${s.first_name}</td><td>${s.last_name}</td><td>${roleText(s)}</td>
+          <tr class="clickable${isGuardian(s) ? ' guardian-row' : ''}${s.items_lost ? ' lost-row' : ''}" data-href="#/soldier/${s.id}">
+            <td class="num" data-confirm="${s.id}">${s.items_lost ? '🚫' : confirmMark(s)}</td>
+            <td>${isGuardian(s) ? raw(WINGS_SVG) : ''} ${s.first_name}${s.items_lost ? html` <span class="lost-badge">סע לי מהעיניים · ${s.items_lost} אבדו</span>` : ''}</td><td>${s.last_name}</td><td>${roleText(s)}</td>
             <td class="mono">${s.personal_number ?? '—'}</td><td class="mono">${s.id_number ?? '—'}</td>
             <td class="mono">${fmtPhone(s.phone)}</td><td class="num">${s.items_signed}</td>
             <td class="num edit-only">${isGuardian(s) ? '' : html`<a class="btn small sign-link" href="#/soldier/${s.id}">החתמה / זיכוי</a>`}</td>
           </tr>`)}
         </tbody>
       </table>` : raw('<div class="empty">אין חיילים במחלקה</div>')}
+    </div>
+    <div class="panel losses-panel${p.losses.length ? ' has-losses' : ''}" id="losses" style="margin-top:16px">
+      <h2>🚫 אובדן ציוד – סע לי מהעיניים</h2>
+      ${p.losses.length ? html`
+      <table>
+        <thead><tr><th>חייל</th><th>פריט</th><th>מספר סידורי</th><th class="num">כמות</th><th>תאריך</th><th>דווח ע"י</th><th>הערה</th><th class="edit-only"></th></tr></thead>
+        <tbody>
+        ${p.losses.map((l) => html`<tr>
+          <td><a href="#/soldier/${l.soldier_id}"><b>${l.first_name} ${l.last_name}</b></a>${l.personal_number ? html` <span class="mono sub" style="margin:0">${l.personal_number}</span>` : ''}</td>
+          <td>${l.item_name}</td><td class="mono">${l.serial ?? '—'}</td><td class="num">${l.quantity}</td>
+          <td>${fmtDate(l.lost_at)}</td><td>${l.reported_by ?? '—'}</td><td>${l.lost_note ?? ''}</td>
+          <td class="num edit-only"><button type="button" class="small secondary" data-found="${l.assignment_id}" title="הפריט נמצא – מבטל את סימון האובדן">נמצא</button></td>
+        </tr>`)}
+        </tbody>
+      </table>` : raw('<div class="empty">אין אובדן ציוד במחלקה 👍</div>')}
     </div>
     <div class="panel" style="margin-top:16px">
       <h2>ציוד מחלקתי של ${p.name}</h2>
@@ -785,6 +831,27 @@ async function renderPlatoon(platoonId) {
       </form>
     </div>`;
   document.getElementById('platoon-report').addEventListener('click', (e) => exportPlatoonReport(p, e.currentTarget));
+  view.querySelector('[data-jump-losses]')?.addEventListener('click', (e) => {
+    e.preventDefault();
+    document.getElementById('losses').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  });
+  document.getElementById('set-commander').addEventListener('click', async () => {
+    const chosen = await chooseCommander(p);
+    if (chosen === undefined) return;
+    try {
+      await api(`/platoons/${p.id}/commander`, { method: 'PUT', body: { soldier_id: chosen } });
+      toast('מפקד המחלקה נשמר');
+      renderPlatoon(platoonId);
+    } catch (err) { toast(err.message, true); }
+  });
+  view.querySelectorAll('[data-found]').forEach((b) => b.addEventListener('click', async () => {
+    if (!(await askConfirm('הפריט נמצא? סימון האובדן יבוטל והפריט יחזור להיות ציוד רגיל בחתימת החייל.', 'כן, נמצא'))) return;
+    try {
+      await api(`/assignments/${b.dataset.found}/found`, { method: 'POST' });
+      toast('סימון האובדן בוטל');
+      renderPlatoon(platoonId);
+    } catch (err) { toast(err.message, true); }
+  }));
   bindRowLinks();
   startPoll(async () => {
     const fresh = await api('/platoons/' + platoonId);
@@ -860,6 +927,7 @@ async function renderSoldier(soldierId) {
         <button class="secondary danger-outline" id="delete-soldier" ${isGuardian(s) ? raw('hidden') : ''} ${s.equipment.length ? raw('disabled title="יש לזכות את כל הציוד לפני מחיקה"') : ''}>מחיקה</button>
       </div>
     </div>
+    ${s.equipment.some((e) => e.lost_at) ? html`<div class="lost-alert">🚫 סע לי מהעיניים · ${s.equipment.filter((e) => e.lost_at).reduce((n, e) => n + e.quantity, 0)} פריטים דווחו כאבודים ונשארים רשומים על החייל</div>` : ''}
     <div class="grid two" style="margin-top:12px">
       <div class="panel">
         <h2>פרטים אישיים</h2>
@@ -910,12 +978,12 @@ async function renderSoldier(soldierId) {
           <thead><tr><th style="width:36px" class="edit-only"></th><th>פריט</th><th>קטגוריה</th><th>מספר סידורי</th><th class="num">כמות</th><th>תאריך חתימה</th><th class="num edit-only">כמות לזיכוי</th></tr></thead>
           <tbody>
           ${s.equipment.map((e) => html`
-            <tr>
-              <td class="edit-only"><input type="checkbox" name="ret" value="${e.assignment_id}"></td>
-              <td>${e.item_name}</td><td>${e.category}</td>
+            <tr class="${e.lost_at ? 'lost-item' : ''}">
+              <td class="edit-only"><input type="checkbox" name="ret" value="${e.assignment_id}" ${e.lost_at ? raw('disabled title="סומן כאבד"') : ''}></td>
+              <td>${e.item_name}${e.lost_at ? html` <span class="lost-badge" title="${e.lost_note ?? ''}">אבד · ${fmtDate(e.lost_at)}</span>` : ''}</td><td>${e.category}</td>
               <td class="mono">${e.serial ?? '—'}</td><td class="num">${e.quantity}</td>
               <td>${fmtDate(e.signed_at)}</td>
-              <td class="num edit-only">${e.serialized || e.quantity === 1 ? '1' : raw(`<input type="number" name="q-${e.assignment_id}" min="1" max="${e.quantity}" value="${e.quantity}" style="width:70px">`)}</td>
+              <td class="num edit-only">${e.lost_at ? '—' : e.serialized || e.quantity === 1 ? '1' : raw(`<input type="number" name="q-${e.assignment_id}" min="1" max="${e.quantity}" value="${e.quantity}" style="width:70px">`)}</td>
             </tr>`)}
           </tbody>
         </table>
@@ -924,6 +992,7 @@ async function renderSoldier(soldierId) {
           <button type="submit">זיכוי הפריטים המסומנים</button>
           <button type="button" class="secondary danger-outline" id="return-all">זיכוי כל הציוד</button>
           <button type="button" class="secondary" id="resend">שלח שוב הודעה עם רשימת הציוד</button>
+          <button type="button" class="lost-btn" id="lost-btn" title="סמנו את הפריטים שהחייל איבד">🚫 סע לי מהעיניים</button>
         </div>
       </form>` : raw('<div class="empty">אין ציוד בחתימת החייל</div>')}
     </div>
@@ -1193,7 +1262,7 @@ async function renderSoldier(soldierId) {
   const returnForm = document.getElementById('return-form');
   if (returnForm) {
     document.getElementById('select-all').addEventListener('click', () => {
-      const boxes = returnForm.querySelectorAll('input[name=ret]');
+      const boxes = returnForm.querySelectorAll('input[name=ret]:not(:disabled)');
       const all = [...boxes].every((b) => b.checked);
       boxes.forEach((b) => (b.checked = !all));
     });
@@ -1214,9 +1283,50 @@ async function renderSoldier(soldierId) {
       doReturn(lines, 'הזיכוי בוצע והציוד הוחזר למלאי');
     });
     document.getElementById('return-all').addEventListener('click', async () => {
-      const ok = await askConfirm(`לזכות את ${fullName(s)} על כל הציוד שבחתימתו (${s.equipment.length} שורות)? תישלח אליו הודעה על הזיכוי.`, 'זיכוי כל הציוד');
+      const returnable = s.equipment.filter((e) => !e.lost_at);
+      if (!returnable.length) return toast('אין ציוד שניתן לזכות עליו (כל הפריטים סומנו כאבודים)', true);
+      const ok = await askConfirm(`לזכות את ${fullName(s)} על כל הציוד שבחתימתו (${returnable.length} שורות${returnable.length < s.equipment.length ? ', בלי הפריטים שאבדו' : ''})? תישלח אליו הודעה על הזיכוי.`, 'זיכוי כל הציוד');
       if (!ok) return;
-      doReturn(s.equipment.map((e) => ({ assignment_id: e.assignment_id, quantity: e.quantity })), 'כל הציוד זוכה והוחזר למלאי');
+      doReturn(returnable.map((e) => ({ assignment_id: e.assignment_id, quantity: e.quantity })), 'כל הציוד זוכה והוחזר למלאי');
+    });
+    document.getElementById('lost-btn').addEventListener('click', async () => {
+      const lines = [...returnForm.querySelectorAll('input[name=ret]:checked')].map((b) => {
+        const qInput = returnForm.querySelector(`[name="q-${b.value}"]`);
+        const e = s.equipment.find((x) => x.assignment_id === Number(b.value));
+        return { assignment_id: e.assignment_id, quantity: qInput ? Number(qInput.value) : e.quantity, e };
+      });
+      if (!lines.length) return toast('סמנו בטבלה את הפריטים שהחייל איבד, ואז לחצו "סע לי מהעיניים"', true);
+      let platoon;
+      try { platoon = await api(`/platoons/${s.platoon_id}`); } catch (err) { return toast(err.message, true); }
+      const c = platoon.commander;
+      openModal(html`
+        <h2 class="lost-title">🚫 סע לי מהעיניים</h2>
+        <p>הפריטים יסומנו כאבודים: הם יישארו רשומים על <b>${fullName(s)}</b>, לא יהיה אפשר לזכות עליהם,
+          והשורה שלו בעמוד ${platoon.name} תסומן באדום.</p>
+        <ul class="lost-list">${lines.map((l) => html`<li>${l.e.item_name}${l.e.serial ? html` (צ' <span class="mono">${l.e.serial}</span>)` : ''}${l.quantity > 1 ? ` × ${l.quantity}` : ''}</li>`)}</ul>
+        <form id="lost-form" class="stack">
+          ${c ? html`<p class="sub" style="margin:0">ההודעה תישלח בוואטסאפ למפקד המחלקה: <b>${fullName(c)}</b>${c.phone ? html` · <span class="mono">${fmtPhone(c.phone)}</span>` : html` · <span class="warn-text">אין לו טלפון במערכת</span>`}</p>`
+            : html`<label>מפקד ${platoon.name} (יקבל את ההודעה, ויישמר למחלקה)<select name="commander">
+                <option value="">בחרו מפקד…</option>
+                ${platoon.soldiers.filter((x) => !isGuardian(x) && x.id !== s.id).map((x) => html`<option value="${x.id}">${fullName(x)}${x.role ? ` · ${x.role}` : ''}${x.phone ? '' : ' (אין טלפון)'}</option>`)}
+              </select></label>`}
+          <label>מה קרה? (לא חובה)<textarea name="note" rows="2" maxlength="500" placeholder="למשל: אבד בתרגיל לילה"></textarea></label>
+          <div class="actions"><button type="submit" class="lost-btn">🚫 סע לי מהעיניים</button><button type="button" class="secondary" data-close>ביטול</button></div>
+        </form>`);
+      document.getElementById('lost-form').addEventListener('submit', async (ev) => {
+        ev.preventDefault();
+        const btn = ev.target.querySelector('button[type=submit]');
+        btn.disabled = true;
+        try {
+          if (!c && ev.target.commander?.value) {
+            await api(`/platoons/${s.platoon_id}/commander`, { method: 'PUT', body: { soldier_id: Number(ev.target.commander.value) } });
+          }
+          const result = await api(`/soldiers/${soldierId}/lost`, { method: 'POST',
+            body: { lines: lines.map(({ assignment_id, quantity }) => ({ assignment_id, quantity })), note: ev.target.note.value } });
+          await renderSoldier(soldierId);
+          showMessageResult('🚫 סע לי מהעיניים – הדיווח נשמר', result.message, { commander: result.commander });
+        } catch (err) { toast(err.message, true); btn.disabled = false; }
+      });
     });
     document.getElementById('resend').addEventListener('click', async () => {
       try {
@@ -1257,9 +1367,18 @@ async function renderSoldier(soldierId) {
   });
 }
 
-function showMessageResult(title, message) {
+function showMessageResult(title, message, { commander } = {}) {
   if (!message) return toast(title);
-  const statusText = {
+  const forCommander = commander !== undefined;
+  const statusText = forCommander ? {
+    sent: 'ההודעה נשלחה למפקד המחלקה.',
+    simulated: window.MAFLAG_DEMO ? 'בגרסת ההדגמה לא נשלחות הודעות אמיתיות. זו ההודעה שמפקד המחלקה יקבל.'
+      : isPhone() && window.parent === window ? 'וואטסאפ נפתח עם ההודעה למפקד המחלקה – לחצו "שלח". אם לא נפתח, לחצו על "שליחה בוואטסאפ".'
+        : 'לחצו על "שליחה בוואטסאפ" כדי לשלוח את ההודעה למפקד המחלקה.',
+    no_phone: 'למפקד המחלקה אין מספר טלפון במערכת, ולכן ההודעה לא נשלחה. הוסיפו לו טלפון, או העתיקו את ההודעה ושלחו ידנית.',
+    no_commander: 'לא הוגדר מפקד למחלקה, ולכן ההודעה לא נשלחה. הגדירו מפקד בעמוד המחלקה, או העתיקו את ההודעה ושלחו ידנית.',
+    failed: `השליחה האוטומטית נכשלה (${message.error ?? ''}). אפשר לשלוח בוואטסאפ.`,
+  }[message.status] : {
     sent: message.channel === 'whatsapp' ? 'ההודעה נשלחה לחייל בוואטסאפ.' : 'ההודעה נשלחה לחייל ב-SMS.',
     simulated: window.MAFLAG_DEMO
       ? (message.confirm_url ? 'בגרסת ההדגמה לא נשלחות הודעות אמיתיות. אפשר לפתוח את ההודעה כאילו הייתם החייל ולאשר.'
@@ -1285,12 +1404,12 @@ function showMessageResult(title, message) {
     <div class="actions" style="margin-top:14px">
       ${window.MAFLAG_DEMO && message.confirm_url
         ? html`<a class="btn" href="#/c/${message.confirm_url.split('/c/')[1]}" data-close>פתיחת ההודעה בטלפון של החייל (הדגמה)</a>`
-        : message.status === 'no_phone' ? html`<button type="button" class="btn secondary" data-copy="${message.body}">העתקת ההודעה</button>`
-        : message.status !== 'sent' && !window.MAFLAG_DEMO ? waButtons(message.whatsapp_url, message.body) : ''}
+        : message.status === 'no_phone' || message.status === 'no_commander' ? html`<button type="button" class="btn secondary" data-copy="${message.body}">העתקת ההודעה</button>`
+        : message.status !== 'sent' && !window.MAFLAG_DEMO ? waButtons(message.whatsapp_url, message.body, false, forCommander ? 'שליחה בוואטסאפ למספר המפקד' : undefined) : ''}
       <button class="secondary" data-close>סגירה</button>
     </div>`);
   // בטלפון: וואטסאפ של המנהל נפתח מיד, עם החייל וההודעה מוכנים – נשאר רק ללחוץ "שלח"
-  if (message.status !== 'sent' && message.status !== 'no_phone' && !window.MAFLAG_DEMO) openWhatsAppApp(message.whatsapp_url);
+  if (!['sent', 'no_phone', 'no_commander'].includes(message.status) && !window.MAFLAG_DEMO) openWhatsAppApp(message.whatsapp_url);
 }
 
 const isPhone = () => /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
@@ -1321,11 +1440,11 @@ const waLink = (url, label, cls = 'btn') => {
  * כפתורי השליחה. באייפון: "שיתוף" (תפריט השיתוף של האייפון, שבו וואטסאפ הרגיל והעסקי הם שני סמלים נפרדים),
  * פתיחה ישירה של הצ'אט (האייפון בוחר את האפליקציה) והעתקת ההודעה.
  */
-function waButtons(url, body, small = false) {
+function waButtons(url, body, small = false, mainLabel = 'שליחה בוואטסאפ למספר החייל') {
   const cls = small ? 'btn small' : 'btn';
   if (!isIos() || window.parent !== window) return waLink(url, 'שליחה בוואטסאפ', cls);
   // ראשי: פתיחה לפי מספר הטלפון שבמערכת – עובד גם כשהחייל לא שמור באנשי הקשר
-  return html`${waLink(url, 'שליחה בוואטסאפ למספר החייל', cls)}
+  return html`${waLink(url, mainLabel, cls)}
     <button type="button" class="${cls} secondary" data-wa data-share="${body}">שיתוף (בחירת אפליקציה)</button>
     ${small ? '' : html`<button type="button" class="btn secondary" data-copy="${body}">העתקת ההודעה</button>`}`;
 }
