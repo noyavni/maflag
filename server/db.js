@@ -130,6 +130,31 @@ CREATE TABLE IF NOT EXISTS notifications (
   created_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%d %H:%M:%f', 'now'))
 );
 
+-- היסטוריית אובדן ציוד: נשמרת לתמיד, גם אחרי זיכוי החייל ואפילו אם החייל נמחק.
+-- פרטי החייל, המחלקה והפריט נשמרים כפי שהיו ברגע הדיווח.
+CREATE TABLE IF NOT EXISTS losses (
+  id              INTEGER PRIMARY KEY,
+  soldier_id      INTEGER,                     -- NULL אם החייל נמחק מהמערכת
+  soldier_name    TEXT NOT NULL,
+  personal_number TEXT,
+  platoon_id      INTEGER,
+  platoon_name    TEXT,
+  item_id         INTEGER,
+  item_name       TEXT NOT NULL,
+  serial          TEXT,
+  quantity        INTEGER NOT NULL CHECK (quantity > 0),
+  note            TEXT,
+  lost_at         TEXT NOT NULL DEFAULT (strftime('%Y-%m-%d %H:%M:%f', 'now')),
+  lost_by         INTEGER,
+  assignment_id   INTEGER,                     -- השורה בחתימת החייל, כל עוד לא זוכה
+  returned_at     TEXT,                        -- זוכה: ירד מהחייל ונגרע מהמלאי (לא חזר למחסן)
+  returned_by     INTEGER,
+  found_at        TEXT,                        -- נמצא לפני הזיכוי: סימון האובדן בוטל
+  found_by        INTEGER
+);
+CREATE INDEX IF NOT EXISTS ix_losses_soldier ON losses(soldier_id);
+CREATE INDEX IF NOT EXISTS ix_losses_platoon ON losses(platoon_id);
+
 CREATE TABLE IF NOT EXISTS messages (
   id              INTEGER PRIMARY KEY,
   soldier_id      INTEGER NOT NULL REFERENCES soldiers(id),
@@ -200,6 +225,14 @@ function migrate(db) {
   const platoonCols = db.prepare('PRAGMA table_info(platoons)').all().map((c) => c.name);
   // מפקד המחלקה (חייל מהמחלקה) – מקבל דיווחי אובדן ציוד בוואטסאפ
   if (!platoonCols.includes('commander_id')) db.exec('ALTER TABLE platoons ADD COLUMN commander_id INTEGER');
+  // ציוד שסומן כאבד לפני שנוספה טבלת ההיסטוריה
+  db.exec(`INSERT INTO losses (soldier_id, soldier_name, personal_number, platoon_id, platoon_name, item_id, item_name, serial,
+             quantity, note, lost_at, lost_by, assignment_id)
+           SELECT s.id, s.first_name || ' ' || s.last_name, s.personal_number, p.id, p.name, i.id, i.name, u.serial,
+             a.quantity, a.lost_note, a.lost_at, a.lost_by, a.id
+           FROM assignments a JOIN soldiers s ON s.id = a.soldier_id JOIN platoons p ON p.id = s.platoon_id
+           JOIN items i ON i.id = a.item_id LEFT JOIN item_units u ON u.id = a.unit_id
+           WHERE a.lost_at IS NOT NULL AND NOT EXISTS (SELECT 1 FROM losses l WHERE l.assignment_id = a.id)`);
   if (!userCols.includes('must_change_password')) db.exec('ALTER TABLE users ADD COLUMN must_change_password INTEGER NOT NULL DEFAULT 0');
   // שינוי שם: מחלקת "האמרים" נקראת מעכשיו פת"ן
   db.prepare('UPDATE platoons SET name = ? WHERE name = ?').run('פת"ן', 'האמרים');

@@ -430,3 +430,8 @@ tr.lost-item td { background: #fff0f0; color: #7a0f0f; }
 .losses-panel.has-losses { border: 2px solid #b71c1c; }
 .losses-panel h2 { color: #b71c1c; }
 .commander-line { margin: 4px 0 10px; }
+.lost-st { display: inline-block; border-radius: 999px; padding: 2px 9px; font-size: .8rem; font-weight: 700; white-space: nowrap; }
+.lost-st.held { background: #b71c1c; color: #fff; }
+.lost-st.off { background: #5d4037; color: #fff; }
+.lost-st.found { background: #e0efe0; color: #2e6b2e; }
+tr.loss-found td { opacity: .7; }

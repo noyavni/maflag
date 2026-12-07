@@ -741,7 +741,6 @@ test('"אובדן ציוד": lost items stay on the soldier, cannot be returned,
   assert.equal(after.filter((e) => e.lost_at).reduce((n, e) => n + e.quantity, 0), 3); // 2 + 1 סריאלי
   assert.equal(after.find((e) => e.item_id === bulk.id && !e.lost_at).quantity, 1);
   const lostBulk = after.find((e) => e.item_id === bulk.id && e.lost_at);
-  assert.equal((await operator(`/soldiers/${soldier.id}/return`, { method: 'POST', body: { lines: [{ assignment_id: lostBulk.assignment_id }] } })).status, 409);
   assert.equal((await operator(`/soldiers/${soldier.id}/lost`, { method: 'POST', body: { lines: [{ assignment_id: lostBulk.assignment_id }] } })).status, 409);
 
   const p = (await admin(`/platoons/${platoon.id}`)).data;
@@ -750,10 +749,39 @@ test('"אובדן ציוד": lost items stay on the soldier, cannot be returned,
   assert.equal((await admin('/platoons')).data.find((x) => x.id === platoon.id).lost_soldiers, 1);
   assert.ok((await admin('/audit?category=loss')).data.some((a) => a.action === 'loss'));
 
-  // נמצא: חוזר לציוד רגיל וניתן לזיכוי
-  assert.equal((await operator(`/assignments/${lostBulk.assignment_id}/found`, { method: 'POST' })).status, 200);
-  assert.equal((await operator(`/soldiers/${soldier.id}/return`, { method: 'POST', body: { lines: [{ assignment_id: lostBulk.assignment_id }] } })).status, 201);
+  // נמצא (לפני זיכוי): הסימון מבוטל והפריט חוזר להיות ציוד רגיל
+  const bulkLoss = p.losses.find((l) => l.item_id === bulk.id);
+  assert.equal((await operator(`/losses/${bulkLoss.id}/found`, { method: 'POST' })).status, 200);
   assert.equal((await admin(`/platoons/${platoon.id}`)).data.losses.length, 1);
+
+  // זיכוי פריט שאבד: יורד מהחייל, לא חוזר למחסן (נגרע מהמלאי), וההיסטוריה והסימון נשארים
+  const serBefore = (await admin(`/items/${ser.id}`)).data;
+  const lostSer = (await admin(`/soldiers/${soldier.id}`)).data.equipment.find((e) => e.lost_at);
+  sent.length = 0;
+  const ret = await operator(`/soldiers/${soldier.id}/return`, { method: 'POST', body: { lines: [{ assignment_id: lostSer.assignment_id }] } });
+  assert.equal(ret.status, 201);
+  assert.match(ret.data.message.body, /אבד, לא הוחזר למחסן/);
+  const serAfter = (await admin(`/items/${ser.id}`)).data;
+  assert.equal(serAfter.total, serBefore.total - 1);
+  assert.equal(serAfter.available, serBefore.available);
+  assert.ok(!(await admin(`/items/${ser.id}/available-serials`)).data.includes(serial));
+  const sol = (await admin(`/soldiers/${soldier.id}`)).data;
+  assert.ok(!sol.equipment.some((e) => e.lost_at));
+  assert.equal(sol.losses.filter((l) => l.status === 'written_off').length, 1);
+  const p2 = (await admin(`/platoons/${platoon.id}`)).data;
+  assert.equal(p2.losses.length, 1);
+  assert.equal(p2.losses[0].status, 'written_off');
+  assert.equal(p2.soldiers.find((x) => x.id === soldier.id).items_lost, 1); // הסימון האדום נשאר
+  assert.equal((await operator(`/losses/${p2.losses[0].id}/found`, { method: 'POST' })).status, 409);
+
+  // זיכוי שאר הציוד ומחיקת החייל: ההיסטוריה נשארת בעמוד המחלקה
+  const rest = (await admin(`/soldiers/${soldier.id}`)).data.equipment.map((e) => ({ assignment_id: e.assignment_id }));
+  await operator(`/soldiers/${soldier.id}/return`, { method: 'POST', body: { lines: rest } });
+  assert.equal((await admin(`/soldiers/${soldier.id}`, { method: 'DELETE' })).status, 204);
+  const p3 = (await admin(`/platoons/${platoon.id}`)).data;
+  assert.equal(p3.losses.length, 1);
+  assert.equal(p3.losses[0].soldier_name, 'מאבד אובדן');
+  assert.equal(p3.losses[0].soldier_exists, false);
 });
 
 test('platoon commander: a soldier whose role is "מפקד מחלקה" is the commander when none was chosen', async () => {

@@ -244,6 +244,23 @@ export async function platoonReportPdf(report, opts) {
     y += 50;
   });
 
+  // ---------- אובדן ציוד (היסטוריה מלאה, גם מה שזוכה ונגרע מהמלאי) ----------
+  const losses = (report.losses ?? []);
+  if (losses.length) {
+    sectionTitle('🚫 אובדן ציוד', `${losses.length} דיווחים · ${losses.reduce((n, l) => n + l.quantity, 0)} פריטים`);
+    const ST = { held: 'בחתימת החייל', written_off: 'זוכה – נגרע מהמלאי' };
+    table([
+      { title: 'חייל', w: 22, get: (l) => l.soldier_name, style: () => ({ weight: 'bold', color: '#b3261e' }) },
+      { title: 'פריט', w: 20, get: (l) => l.item_name },
+      { title: "מס' צ'", w: 12, get: (l) => l.serial ?? '—' },
+      { title: 'כמות', w: 7, align: 'center', get: (l) => l.quantity },
+      { title: 'תאריך', w: 13, get: (l) => opts.fmtDate(l.lost_at).replace(/[, ].*$/, '') },
+      { title: 'מצב', w: 16, get: (l) => ST[l.status] ?? '' },
+      { title: 'הערה', w: 16, get: (l) => l.note ?? '' },
+    ], losses);
+    y += 20;
+  }
+
   // ---------- חיילים בלי ציוד ומלאכים שומרים ----------
   const noGear = counted.filter((s) => !s.equipment.length);
   if (noGear.length) {

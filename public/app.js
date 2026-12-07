@@ -728,6 +728,36 @@ async function exportPlatoonReport(p, btn) {
   }
 }
 
+const LOSS_STATUS = {
+  held: ['בחתימת החייל', 'lost-st held'],
+  written_off: ['זוכה – נגרע מהמלאי', 'lost-st off'],
+  found: ['נמצא – הסימון בוטל', 'lost-st found'],
+};
+/** טבלת היסטוריית אובדן ציוד (עמוד מחלקה / עמוד חייל). */
+function lossesTable(losses, { withSoldier = true } = {}) {
+  return html`<table class="losses-table">
+    <thead><tr>${withSoldier ? html`<th>חייל</th>` : ''}<th>פריט</th><th>מספר סידורי</th><th class="num">כמות</th><th>תאריך האובדן</th><th>דווח ע"י</th><th>הערה</th><th>מצב</th><th class="edit-only"></th></tr></thead>
+    <tbody>
+    ${losses.map((l) => html`<tr class="${l.status === 'found' ? 'loss-found' : ''}">
+      ${withSoldier ? html`<td>${l.soldier_exists ? html`<a href="#/soldier/${l.soldier_id}"><b>${l.soldier_name}</b></a>` : html`<b>${l.soldier_name}</b> <span class="sub" style="margin:0">(נמחק מהמערכת)</span>`}${l.personal_number ? html` <span class="mono sub" style="margin:0">${l.personal_number}</span>` : ''}</td>` : ''}
+      <td>${l.item_name}</td><td class="mono">${l.serial ?? '—'}</td><td class="num">${l.quantity}</td>
+      <td>${fmtDate(l.lost_at)}</td><td>${l.reported_by ?? '—'}</td><td>${l.note ?? ''}</td>
+      <td><span class="${LOSS_STATUS[l.status][1]}">${LOSS_STATUS[l.status][0]}</span>${l.returned_at ? html`<div class="sub" style="margin:2px 0 0">${fmtDate(l.returned_at)}${l.returned_by_name ? ` · ${l.returned_by_name}` : ''}</div>`
+        : l.found_at ? html`<div class="sub" style="margin:2px 0 0">${fmtDate(l.found_at)}${l.found_by_name ? ` · ${l.found_by_name}` : ''}</div>` : ''}</td>
+      <td class="num edit-only">${l.status === 'held' ? html`<button type="button" class="small secondary" data-found="${l.id}" title="הפריט נמצא – מבטל את סימון האובדן">נמצא</button>` : ''}</td>
+    </tr>`)}
+    </tbody>
+  </table>`;
+}
+async function markFound(lossId, after) {
+  if (!(await askConfirm('הפריט נמצא? סימון האובדן יבוטל והפריט יחזור להיות ציוד רגיל בחתימת החייל. הדיווח יישאר בהיסטוריה כ"נמצא".', 'כן, נמצא'))) return;
+  try {
+    await api(`/losses/${lossId}/found`, { method: 'POST' });
+    toast('סימון האובדן בוטל');
+    after();
+  } catch (err) { toast(err.message, true); }
+}
+
 /** בחירת מפקד המחלקה מבין חיילי המחלקה. מחזיר מזהה חייל, null (ללא מפקד) או undefined (ביטול). */
 function chooseCommander(p) {
   return new Promise((resolve) => {
@@ -785,18 +815,8 @@ async function renderPlatoon(platoonId) {
     </div>
     <div class="panel losses-panel${p.losses.length ? ' has-losses' : ''}" id="losses" style="margin-top:16px">
       <h2>🚫 אובדן ציוד</h2>
-      ${p.losses.length ? html`
-      <table>
-        <thead><tr><th>חייל</th><th>פריט</th><th>מספר סידורי</th><th class="num">כמות</th><th>תאריך</th><th>דווח ע"י</th><th>הערה</th><th class="edit-only"></th></tr></thead>
-        <tbody>
-        ${p.losses.map((l) => html`<tr>
-          <td><a href="#/soldier/${l.soldier_id}"><b>${l.first_name} ${l.last_name}</b></a>${l.personal_number ? html` <span class="mono sub" style="margin:0">${l.personal_number}</span>` : ''}</td>
-          <td>${l.item_name}</td><td class="mono">${l.serial ?? '—'}</td><td class="num">${l.quantity}</td>
-          <td>${fmtDate(l.lost_at)}</td><td>${l.reported_by ?? '—'}</td><td>${l.lost_note ?? ''}</td>
-          <td class="num edit-only"><button type="button" class="small secondary" data-found="${l.assignment_id}" title="הפריט נמצא – מבטל את סימון האובדן">נמצא</button></td>
-        </tr>`)}
-        </tbody>
-      </table>` : raw('<div class="empty">אין אובדן ציוד במחלקה 👍</div>')}
+      <p class="sub" style="margin-bottom:10px">כל דיווחי האובדן נשמרים כאן לתמיד – גם אחרי שהחייל זוכה (הפריט נגרע מהמלאי) ואפילו אם נמחק מהמערכת.</p>
+      ${p.losses.length ? lossesTable(p.losses) : raw('<div class="empty">אין אובדן ציוד במחלקה 👍</div>')}
     </div>
     <div class="panel" style="margin-top:16px">
       <h2>ציוד מחלקתי של ${p.name}</h2>
@@ -844,14 +864,7 @@ async function renderPlatoon(platoonId) {
       renderPlatoon(platoonId);
     } catch (err) { toast(err.message, true); }
   });
-  view.querySelectorAll('[data-found]').forEach((b) => b.addEventListener('click', async () => {
-    if (!(await askConfirm('הפריט נמצא? סימון האובדן יבוטל והפריט יחזור להיות ציוד רגיל בחתימת החייל.', 'כן, נמצא'))) return;
-    try {
-      await api(`/assignments/${b.dataset.found}/found`, { method: 'POST' });
-      toast('סימון האובדן בוטל');
-      renderPlatoon(platoonId);
-    } catch (err) { toast(err.message, true); }
-  }));
+  view.querySelectorAll('[data-found]').forEach((b) => b.addEventListener('click', () => markFound(b.dataset.found, () => renderPlatoon(platoonId))));
   bindRowLinks();
   startPoll(async () => {
     const fresh = await api('/platoons/' + platoonId);
@@ -927,7 +940,8 @@ async function renderSoldier(soldierId) {
         <button class="secondary danger-outline" id="delete-soldier" ${isGuardian(s) ? raw('hidden') : ''} ${s.equipment.length ? raw('disabled title="יש לזכות את כל הציוד לפני מחיקה"') : ''}>מחיקה</button>
       </div>
     </div>
-    ${s.equipment.some((e) => e.lost_at) ? html`<div class="lost-alert">🚫 אובדן ציוד · ${s.equipment.filter((e) => e.lost_at).reduce((n, e) => n + e.quantity, 0)} פריטים דווחו כאבודים ונשארים רשומים על החייל</div>` : ''}
+    ${((active) => active.length ? html`<a class="lost-alert" href="#soldier-losses" data-jump-soldier-losses>🚫 אובדן ציוד · ${((n) => (n === 1 ? 'פריט אחד דווח כאבד' : `${n} פריטים דווחו כאבודים`))(active.reduce((n, l) => n + l.quantity, 0))}${
+      active.some((l) => l.status === 'held') ? ` (${active.filter((l) => l.status === 'held').reduce((n, l) => n + l.quantity, 0)} עדיין בחתימה)` : ' – זוכו ונגרעו מהמלאי'} – לפירוט ↓</a>` : '')(s.losses.filter((l) => l.status !== 'found'))}
     <div class="grid two" style="margin-top:12px">
       <div class="panel">
         <h2>פרטים אישיים</h2>
@@ -979,11 +993,11 @@ async function renderSoldier(soldierId) {
           <tbody>
           ${s.equipment.map((e) => html`
             <tr class="${e.lost_at ? 'lost-item' : ''}">
-              <td class="edit-only"><input type="checkbox" name="ret" value="${e.assignment_id}" ${e.lost_at ? raw('disabled title="סומן כאבד"') : ''}></td>
-              <td>${e.item_name}${e.lost_at ? html` <span class="lost-badge" title="${e.lost_note ?? ''}">אבד · ${fmtDate(e.lost_at)}</span>` : ''}</td><td>${e.category}</td>
+              <td class="edit-only"><input type="checkbox" name="ret" value="${e.assignment_id}" ${e.lost_at ? raw('title="אבד – בזיכוי לא יחזור למחסן אלא ייגרע מהמלאי"') : ''}></td>
+              <td>${e.item_name}${e.lost_at ? html` <span class="lost-badge" title="${e.lost_note ?? ''}">אבד · ${fmtDate(e.lost_at)}</span> <span class="sub" style="margin:0">בזיכוי ייגרע מהמלאי</span>` : ''}</td><td>${e.category}</td>
               <td class="mono">${e.serial ?? '—'}</td><td class="num">${e.quantity}</td>
               <td>${fmtDate(e.signed_at)}</td>
-              <td class="num edit-only">${e.lost_at ? '—' : e.serialized || e.quantity === 1 ? '1' : raw(`<input type="number" name="q-${e.assignment_id}" min="1" max="${e.quantity}" value="${e.quantity}" style="width:70px">`)}</td>
+              <td class="num edit-only">${e.lost_at ? e.quantity : e.serialized || e.quantity === 1 ? '1' : raw(`<input type="number" name="q-${e.assignment_id}" min="1" max="${e.quantity}" value="${e.quantity}" style="width:70px">`)}</td>
             </tr>`)}
           </tbody>
         </table>
@@ -997,6 +1011,10 @@ async function renderSoldier(soldierId) {
       </form>` : raw('<div class="empty">אין ציוד בחתימת החייל</div>')}
     </div>
 
+    ${s.losses.length ? html`<div class="panel losses-panel${s.losses.some((l) => l.status !== 'found') ? ' has-losses' : ''}" id="soldier-losses" style="margin-top:16px">
+      <h2>🚫 היסטוריית אובדן ציוד</h2>
+      ${lossesTable(s.losses, { withSoldier: false })}
+    </div>` : ''}
     <div class="grid" style="margin-top:16px">
       <div class="panel">
         <h2>יומן החייל</h2>
@@ -1258,11 +1276,17 @@ async function renderSoldier(soldierId) {
     }
   });
 
+  view.querySelectorAll('[data-found]').forEach((b) => b.addEventListener('click', () => markFound(b.dataset.found, () => renderSoldier(soldierId))));
+  view.querySelector('[data-jump-soldier-losses]')?.addEventListener('click', (e) => {
+    e.preventDefault();
+    document.getElementById('soldier-losses').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  });
+
   // --- זיכוי ---
   const returnForm = document.getElementById('return-form');
   if (returnForm) {
     document.getElementById('select-all').addEventListener('click', () => {
-      const boxes = returnForm.querySelectorAll('input[name=ret]:not(:disabled)');
+      const boxes = returnForm.querySelectorAll('input[name=ret]');
       const all = [...boxes].every((b) => b.checked);
       boxes.forEach((b) => (b.checked = !all));
     });
@@ -1280,21 +1304,24 @@ async function renderSoldier(soldierId) {
         return { assignment_id: Number(b.value), ...(qInput ? { quantity: Number(qInput.value) } : {}) };
       });
       if (!lines.length) return toast('לא סומנו פריטים לזיכוי', true);
-      doReturn(lines, 'הזיכוי בוצע והציוד הוחזר למלאי');
+      const lost = s.equipment.filter((x) => x.lost_at && lines.some((l) => l.assignment_id === x.assignment_id));
+      if (lost.length && !(await askConfirm(`${lost.length === 1
+        ? `פריט שסומן כאבד (${lost[0].item_name}) יזוכה אך לא יחזור למחסן – הוא ייגרע מהמלאי.`
+        : `${lost.length} פריטים שסומנו כאבודים (${lost.map((x) => x.item_name).join(', ')}) יזוכו אך לא יחזרו למחסן – הם ייגרעו מהמלאי.`} היסטוריית האובדן והסימון האדום יישארו.`, 'זיכוי'))) return;
+      doReturn(lines, lost.length ? 'הזיכוי בוצע (פריטים שאבדו נגרעו מהמלאי)' : 'הזיכוי בוצע והציוד הוחזר למלאי');
     });
     document.getElementById('return-all').addEventListener('click', async () => {
-      const returnable = s.equipment.filter((e) => !e.lost_at);
-      if (!returnable.length) return toast('אין ציוד שניתן לזכות עליו (כל הפריטים סומנו כאבודים)', true);
-      const ok = await askConfirm(`לזכות את ${fullName(s)} על כל הציוד שבחתימתו (${returnable.length} שורות${returnable.length < s.equipment.length ? ', בלי הפריטים שאבדו' : ''})? תישלח אליו הודעה על הזיכוי.`, 'זיכוי כל הציוד');
+      const lostN = s.equipment.filter((e) => e.lost_at).length;
+      const ok = await askConfirm(`לזכות את ${fullName(s)} על כל הציוד שבחתימתו (${s.equipment.length} שורות)?${lostN ? ` ${lostN === 1 ? 'פריט אחד שאבד' : `${lostN} פריטים שאבדו`} לא יחזרו למחסן אלא ייגרעו מהמלאי; היסטוריית האובדן תישמר.` : ''} תישלח אליו הודעה על הזיכוי.`, 'זיכוי כל הציוד');
       if (!ok) return;
-      doReturn(returnable.map((e) => ({ assignment_id: e.assignment_id, quantity: e.quantity })), 'כל הציוד זוכה והוחזר למלאי');
+      doReturn(s.equipment.map((e) => ({ assignment_id: e.assignment_id, quantity: e.quantity })), lostN ? 'כל הציוד זוכה (פריטים שאבדו נגרעו מהמלאי)' : 'כל הציוד זוכה והוחזר למלאי');
     });
     document.getElementById('lost-btn').addEventListener('click', async () => {
       const lines = [...returnForm.querySelectorAll('input[name=ret]:checked')].map((b) => {
         const qInput = returnForm.querySelector(`[name="q-${b.value}"]`);
         const e = s.equipment.find((x) => x.assignment_id === Number(b.value));
         return { assignment_id: e.assignment_id, quantity: qInput ? Number(qInput.value) : e.quantity, e };
-      });
+      }).filter((l) => !l.e.lost_at);
       if (!lines.length) return toast('סמנו בטבלה את הפריטים שהחייל איבד, ואז לחצו "אובדן ציוד"', true);
       let platoon;
       try { platoon = await api(`/platoons/${s.platoon_id}`); } catch (err) { return toast(err.message, true); }

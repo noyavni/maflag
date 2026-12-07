@@ -126,7 +126,7 @@ export function createDemoApi({ confirmBase, shared = false, persistLocal = true
     }
     return [201, { ...result, commander: c, message, soldier: store.getSoldier(id) }];
   });
-  add('POST', '/assignments/:id/found', (ctx, b, id) => store.cancelLoss(ctx.user, id));
+  add('POST', '/losses/:id/found', (ctx, b, id) => store.cancelLoss(ctx.user, id));
   add('PUT', '/platoons/:id/commander', (ctx, b, id) => store.setCommander(ctx.user, id, b.soldier_id));
   add('POST', '/soldiers/:id/confirm', (ctx, b, id) => store.confirmByReply(ctx.user, id));
   add('POST', '/soldiers/:id/notify', (ctx, b, id) => [201, { message: notify(ctx.user, id, 'status', { transaction_id: null, lines: [] }) }]);
