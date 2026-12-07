@@ -605,7 +605,6 @@ async function renderHome() {
           ${p.guardian_count ? html`<div class="meta guardian">${raw(WINGS_SVG)} ${p.guardian_count === 1 ? 'מלאך שומר' : `${p.guardian_count} מלאכים שומרים`}</div>` : ''}
           ${p.dedicated_items ? html`<div class="meta">${p.dedicated_items} סוגי ציוד ייעודי</div>` : ''}
           ${p.pending_confirmations ? html`<div class="meta">⏳ ${p.pending_confirmations} ממתינים לאישור</div>` : ''}
-          ${p.lost_soldiers ? html`<div class="lost-chip">🚫 ${p.lost_soldiers === 1 ? 'חייל אחד' : `${p.lost_soldiers} חיילים`} – אובדן ציוד</div>` : ''}
         </a>`)}
     </div>
     ${summary.message_channel === 'simulated' && !window.MAFLAG_DEMO && !window.MAFLAG_SHARED ? html`
@@ -796,7 +795,7 @@ async function renderPlatoon(platoonId) {
       ? html`<b>${fullName(p.commander)}</b>${p.commander.phone ? html` · <span class="mono">${fmtPhone(p.commander.phone)}</span>` : html` · <span class="warn-text">אין טלפון</span>`}${p.commander.by_role ? html` <span class="sub" style="margin:0">(לפי התפקיד)</span>` : ''}`
       : html`<span class="warn-text">לא הוגדר – דיווחי "אובדן ציוד" לא יישלחו</span>`}
       <button type="button" class="link-btn edit-only" id="set-commander">${p.commander ? 'שינוי' : 'הגדרת מפקד'}</button></p>
-    ${p.losses.length ? html`<a class="lost-alert" href="#losses" data-jump-losses>🚫 אובדן ציוד: ${((n) => (n === 1 ? 'חייל אחד איבד' : `${n} חיילים איבדו`))(new Set(p.losses.map((l) => l.soldier_id)).size)} ציוד (${p.losses.reduce((n, l) => n + l.quantity, 0)} פריטים) – לפירוט ↓</a>` : ''}
+    ${p.losses.length ? html`<a class="lost-alert" href="#losses" data-jump-losses>🚫 אובדן ציוד: ${((n) => (n === 1 ? 'חייל אחד איבד' : `${n} חיילים איבדו`))(new Set(p.losses.map((l) => l.soldier_id)).size)} ציוד (${((n) => (n === 1 ? 'פריט אחד' : `${n} פריטים`))(p.losses.reduce((n, l) => n + l.quantity, 0))}) – לפירוט ↓</a>` : ''}
     <div class="panel">
       ${p.soldiers.length ? html`
       <table>
@@ -804,8 +803,8 @@ async function renderPlatoon(platoonId) {
         <tbody>
         ${p.soldiers.map((s) => html`
           <tr class="clickable${isGuardian(s) ? ' guardian-row' : ''}${s.items_lost ? ' lost-row' : ''}" data-href="#/soldier/${s.id}">
-            <td class="num" data-confirm="${s.id}">${s.items_lost ? '🚫' : confirmMark(s)}</td>
-            <td>${isGuardian(s) ? raw(WINGS_SVG) : ''} ${s.first_name}${s.items_lost ? html` <span class="lost-badge">אובדן ציוד · ${s.items_lost} אבדו</span>` : ''}</td><td>${s.last_name}</td><td>${roleText(s)}</td>
+            <td class="num" data-confirm="${s.id}">${confirmMark(s)}</td>
+            <td>${isGuardian(s) ? raw(WINGS_SVG) : ''} ${s.first_name}${s.items_lost ? html` <span class="loss-mark" title="אובדן ציוד: ${s.items_lost} פריטים" aria-label="אובדן ציוד">🚫</span>` : ''}</td><td>${s.last_name}</td><td>${roleText(s)}</td>
             <td class="mono">${s.personal_number ?? '—'}</td><td class="mono">${s.id_number ?? '—'}</td>
             <td class="mono">${fmtPhone(s.phone)}</td><td class="num">${s.items_signed}</td>
             <td class="num edit-only">${isGuardian(s) ? '' : html`<a class="btn small sign-link" href="#/soldier/${s.id}">החתמה / זיכוי</a>`}</td>
@@ -934,7 +933,7 @@ async function renderSoldier(soldierId) {
   view.innerHTML = html`
     <div class="crumbs"><a href="#/">מחלקות</a> / <a href="#/platoon/${s.platoon_id}">${s.platoon_name}</a> / ${fullName(s)}</div>
     <div class="actions" style="justify-content:space-between">
-      <h1>${isGuardian(s) ? raw(WINGS_SVG.replace('class="wings"', 'class="wings big"')) : ''}${fullName(s)} <span id="name-mark">${confirmMark(s)}</span></h1>
+      <h1>${isGuardian(s) ? raw(WINGS_SVG.replace('class="wings"', 'class="wings big"')) : ''}${fullName(s)}${s.losses.some((l) => l.status !== 'found') ? html` <span class="loss-mark big" title="אובדן ציוד" aria-label="אובדן ציוד">🚫</span>` : ''} <span id="name-mark">${confirmMark(s)}</span></h1>
       <div class="actions edit-only">
         <button class="secondary" id="edit-soldier">עריכת פרטים</button>
         <button class="secondary danger-outline" id="delete-soldier" ${isGuardian(s) ? raw('hidden') : ''} ${s.equipment.length ? raw('disabled title="יש לזכות את כל הציוד לפני מחיקה"') : ''}>מחיקה</button>

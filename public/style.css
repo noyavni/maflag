@@ -435,3 +435,7 @@ tr.lost-item td { background: #fff0f0; color: #7a0f0f; }
 .lost-st.off { background: #5d4037; color: #fff; }
 .lost-st.found { background: #e0efe0; color: #2e6b2e; }
 tr.loss-found td { opacity: .7; }
+/* סימן אובדן ציוד ליד שם החייל */
+.loss-mark { display: inline-flex; align-items: center; justify-content: center; font-size: 1.25em; line-height: 1;
+  margin-inline-start: 6px; vertical-align: middle; filter: drop-shadow(0 0 2px #b71c1c88); }
+.loss-mark.big { font-size: 1em; }
