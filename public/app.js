@@ -733,12 +733,13 @@ const LOSS_STATUS = {
   found: ['נמצא – הסימון בוטל', 'lost-st found'],
 };
 /** טבלת היסטוריית אובדן ציוד (עמוד מחלקה / עמוד חייל). */
-function lossesTable(losses, { withSoldier = true } = {}) {
+function lossesTable(losses, { withSoldier = true, withPlatoon = false } = {}) {
   return html`<table class="losses-table">
-    <thead><tr>${withSoldier ? html`<th>חייל</th>` : ''}<th>פריט</th><th>מספר סידורי</th><th class="num">כמות</th><th>תאריך האובדן</th><th>דווח ע"י</th><th>הערה</th><th>מצב</th><th class="edit-only"></th></tr></thead>
+    <thead><tr>${withSoldier ? html`<th>חייל</th>` : ''}${withPlatoon ? html`<th>מחלקה</th>` : ''}<th>פריט</th><th>מספר סידורי</th><th class="num">כמות</th><th>תאריך האובדן</th><th>דווח ע"י</th><th>הערה</th><th>מצב</th><th class="edit-only"></th></tr></thead>
     <tbody>
     ${losses.map((l) => html`<tr class="${l.active ? '' : 'loss-found'}">
       ${withSoldier ? html`<td>${l.soldier_exists ? html`<a href="#/soldier/${l.soldier_id}"><b>${l.soldier_name}</b></a>` : html`<b>${l.soldier_name}</b> <span class="sub" style="margin:0">(נמחק מהמערכת)</span>`}${l.personal_number ? html` <span class="mono sub" style="margin:0">${l.personal_number}</span>` : ''}</td>` : ''}
+      ${withPlatoon ? html`<td>${l.platoon_id ? html`<a href="#/platoon/${l.platoon_id}">${l.platoon_name ?? '—'}</a>` : l.platoon_name ?? '—'}</td>` : ''}
       <td>${l.item_name}</td><td class="mono">${l.serial ?? '—'}</td><td class="num">${l.quantity}</td>
       <td>${fmtDate(l.lost_at)}</td><td>${l.reported_by ?? '—'}</td><td>${l.note ?? ''}</td>
       <td><span class="${LOSS_STATUS[l.status][1]}">${LOSS_STATUS[l.status][0]}</span>${!l.active && l.status !== 'found' ? html` <span class="lost-st past" title="הסימון אופס יום אחרי יום השחרור">תקופה קודמת</span>` : ''}${l.returned_at ? html`<div class="sub" style="margin:2px 0 0">${fmtDate(l.returned_at)}${l.returned_by_name ? ` · ${l.returned_by_name}` : ''}</div>`
@@ -2007,6 +2008,14 @@ async function renderAlerts() {
       <div class="panel alert-panel out"><h2>אזל מהמלאי (${data.out_of_stock.length})</h2>${table(data.out_of_stock, 'אין פריטים שאזלו')}</div>
       <div class="panel alert-panel low"><h2>עומד להיגמר (${data.low_stock.length})</h2>${table(data.low_stock, 'אין פריטים במלאי נמוך')}</div>
     </div>
+    <div class="panel losses-panel${data.lost_items.some((l) => l.active) ? ' has-losses' : ''}" id="alerts-losses" style="margin-top:16px">
+      <h2>🚫 פריטים שאבדו (${data.lost_items.reduce((n, l) => n + l.quantity, 0)})</h2>
+      <p class="sub" style="margin-bottom:10px">כל הפריטים שדווחו כאבודים בכל המחלקות: מה שעדיין בחתימת החיילים ומה שזוכה ונגרע מהמלאי.</p>
+      ${data.lost_items.length ? html`
+        ${((byItem) => html`<div class="loss-summary">${byItem.map(([name, n]) => html`<span class="loss-sum-chip">${name} <b>× ${n}</b></span>`)}</div>`)(
+          Object.entries(data.lost_items.reduce((m, l) => ({ ...m, [l.item_name]: (m[l.item_name] ?? 0) + l.quantity }), {})).sort((a, b) => b[1] - a[1]))}
+        ${lossesTable(data.lost_items, { withPlatoon: true })}` : raw('<div class="empty">לא דווחו פריטים שאבדו 👍</div>')}
+    </div>
     <div class="panel" style="margin-top:16px">
       <h2>היסטוריית התראות</h2>
       ${data.notifications.length ? html`<ul class="alert-list">
@@ -2020,6 +2029,7 @@ async function renderAlerts() {
       </ul>` : raw('<div class="empty">עדיין לא היו התראות</div>')}
     </div>`;
   bindRowLinks();
+  view.querySelectorAll('[data-found]').forEach((b) => b.addEventListener('click', () => markFound(b.dataset.found, () => renderAlerts())));
   if (!READ_ONLY && data.notifications.some((n) => n.unread)) await api('/alerts/seen', { method: 'POST' });
 }
 

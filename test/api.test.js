@@ -748,6 +748,8 @@ test('"אובדן ציוד": lost items stay on the soldier, cannot be returned,
   assert.equal(p.soldiers.find((s) => s.id === soldier.id).items_lost, 3);
   assert.equal((await admin('/platoons')).data.find((x) => x.id === platoon.id).lost_soldiers, 1);
   assert.ok((await admin('/audit?category=loss')).data.some((a) => a.action === 'loss'));
+  const alerts = (await operator('/alerts')).data;
+  assert.ok(alerts.lost_items.some((l) => l.soldier_id === soldier.id && l.item_name === bulk.name && l.quantity === 2 && l.platoon_name === platoon.name));
 
   // נמצא (לפני זיכוי): הסימון מבוטל והפריט חוזר להיות ציוד רגיל
   const bulkLoss = p.losses.find((l) => l.item_id === bulk.id);

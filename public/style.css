@@ -442,3 +442,5 @@ tr.loss-found td { opacity: .7; }
 .lost-st.past { background: #eceae4; color: #6b6b60; }
 .past-losses { margin-top: 12px; }
 .past-losses summary { cursor: pointer; color: #6b6b60; font-weight: 600; }
+.loss-summary { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+.loss-sum-chip { background: #fde8e8; color: #7a0f0f; border: 1px solid #f3b9b9; border-radius: 999px; padding: 4px 12px; font-size: .9rem; }

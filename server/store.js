@@ -732,13 +732,15 @@ export function createStore(db) {
     /** היסטוריית אובדן ציוד: לפי חייל או לפי מחלקה. */
     listLosses({ soldierId, platoonId } = {}) {
       const reset = lossResetAt();
-      const where = soldierId ? 'l.soldier_id = ?' : '(l.platoon_id = ? OR s.platoon_id = ?)';
-      const args = soldierId ? [soldierId] : [platoonId, platoonId];
+      const where = soldierId ? 'l.soldier_id = ?' : platoonId ? '(l.platoon_id = ? OR s.platoon_id = ?)' : '1 = 1';
+      const args = soldierId ? [soldierId] : platoonId ? [platoonId, platoonId] : [];
       return q(`
         SELECT l.*, COALESCE(s.first_name || ' ' || s.last_name, l.soldier_name) AS soldier_name,
                COALESCE(s.personal_number, l.personal_number) AS personal_number, s.id IS NOT NULL AS soldier_exists,
+               COALESCE(ps.name, pl.name, l.platoon_name) AS platoon_name,
                ub.display_name AS reported_by, ur.display_name AS returned_by_name, uf.display_name AS found_by_name
         FROM losses l LEFT JOIN soldiers s ON s.id = l.soldier_id
+        LEFT JOIN platoons ps ON ps.id = s.platoon_id LEFT JOIN platoons pl ON pl.id = l.platoon_id
         LEFT JOIN users ub ON ub.id = l.lost_by LEFT JOIN users ur ON ur.id = l.returned_by LEFT JOIN users uf ON uf.id = l.found_by
         WHERE ${where} ORDER BY l.lost_at DESC, l.id DESC`).all(...args)
         .map((l) => ({ ...l, soldier_exists: !!l.soldier_exists, status: l.found_at ? 'found' : l.returned_at ? 'written_off' : 'held',
@@ -827,6 +829,8 @@ export function createStore(db) {
         threshold: LOW_STOCK,
         out_of_stock: items.filter((i) => i.stock_level === 'out'),
         low_stock: items.filter((i) => i.stock_level === 'low').sort((a, b) => a.available - b.available),
+        // כל הפריטים שאבדו (בלי מה שנמצא), מכל המחלקות
+        lost_items: store.listLosses().filter((l) => l.status !== 'found'),
         notifications,
       };
     },
