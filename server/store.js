@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import { tx } from './db.js';
 import { ValidationError, validateSoldier, positiveInt } from './validate.js';
-import { gregorianWithDay, hebrewDate } from '../public/calendar.js';
+import { gregorianWithDay, hebrewDate, israelLocalToDate } from '../public/calendar.js';
 import { GREETING, senderSignature } from '../public/sender.js';
 
 const SOLDIER_COLS = 's.id, s.platoon_id, s.first_name, s.last_name, s.personal_number, s.id_number, s.phone, s.role';
@@ -64,6 +64,24 @@ export function createAudit(db) {
 export function createStore(db) {
   const q = (sql) => db.prepare(sql);
   const audit = createAudit(db);
+  const utcStamp = (d) => d.toISOString().replace('T', ' ').replace('Z', '');
+
+  /** סימוני אובדן ציוד מתאפסים יום אחרי יום השחרור (00:00 שעון ישראל). ההיסטוריה נשמרת. */
+  function releaseCutoff() {
+    const r = q("SELECT value FROM settings WHERE key = 'release_date'").get()?.value;
+    if (!r || !/^\d{4}-\d\d-\d\d$/.test(r)) return null;
+    const next = new Date(Date.UTC(+r.slice(0, 4), +r.slice(5, 7) - 1, +r.slice(8, 10) + 1)).toISOString().slice(0, 10);
+    return utcStamp(israelLocalToDate(next, '00:00'));
+  }
+  /** מועד האיפוס האחרון שכבר עבר (UTC), או null: אובדן שדווח לפניו לא מסומן יותר. */
+  function lossResetAt() {
+    const saved = q("SELECT value FROM settings WHERE key = 'loss_marks_reset_at'").get()?.value ?? null;
+    const cut = releaseCutoff();
+    const passed = cut && cut <= utcStamp(new Date()) ? cut : null;
+    return [saved, passed].filter(Boolean).sort().at(-1) ?? null;
+  }
+  /** תנאי SQL: דיווח אובדן שמסומן כרגע (לא נמצא, ומהתקופה הנוכחית). */
+  const ACTIVE_LOSS = "l.found_at IS NULL AND l.lost_at >= COALESCE(?, '')";
   const journalSql = `
     SELECT l.id, l.action, l.details, l.created_at, l.soldier_id, l.item_id,
            u.display_name AS user_name, u.username, u.role AS user_role,
@@ -149,8 +167,8 @@ export function createStore(db) {
                   AND EXISTS (SELECT 1 FROM assignments a WHERE a.soldier_id = s.id)) AS pending_confirmations,
                (SELECT COUNT(*) FROM items i WHERE i.platoon_id = p.id AND i.deleted_at IS NULL) AS dedicated_items,
                (SELECT COUNT(DISTINCT l.soldier_id) FROM losses l JOIN soldiers s ON s.id = l.soldier_id
-                  WHERE s.platoon_id = p.id AND l.found_at IS NULL) AS lost_soldiers
-        FROM platoons p ORDER BY p.id`).all();
+                  WHERE s.platoon_id = p.id AND ${ACTIVE_LOSS}) AS lost_soldiers
+        FROM platoons p ORDER BY p.id`).all(lossResetAt());
     },
 
     getPlatoon(id) {
@@ -158,8 +176,8 @@ export function createStore(db) {
       const soldiers = q(`
         SELECT ${SOLDIER_COLS}, ${CONFIRM_COLS},
                COALESCE((SELECT SUM(a.quantity) FROM assignments a WHERE a.soldier_id = s.id), 0) AS items_signed,
-               COALESCE((SELECT SUM(l.quantity) FROM losses l WHERE l.soldier_id = s.id AND l.found_at IS NULL), 0) AS items_lost
-        FROM soldiers s WHERE s.platoon_id = ? ORDER BY s.id`).all(id);
+               COALESCE((SELECT SUM(l.quantity) FROM losses l WHERE l.soldier_id = s.id AND ${ACTIVE_LOSS}), 0) AS items_lost
+        FROM soldiers s WHERE s.platoon_id = ? ORDER BY s.id`).all(lossResetAt(), id);
       const equipment = q('SELECT id FROM items WHERE platoon_id = ? AND deleted_at IS NULL ORDER BY category, name').all(id)
         .map((r) => withAvailable(itemStock(r.id)));
       // כל האובדנים של חיילי המחלקה (גם שזוכו), וגם של חיילים שכבר לא במחלקה / נמחקו אך דווחו בה
@@ -169,7 +187,7 @@ export function createStore(db) {
         ? q(`SELECT ${SOLDIER_COLS} FROM soldiers s WHERE s.id = ? AND s.platoon_id = ?`).get(platoon.commander_id, platoon.id) ?? null : null;
       const byRole = chosen ? null : soldiers.find((x) => isCommanderRole(x.role)) ?? null;
       const commander = chosen ?? (byRole && { ...Object.fromEntries(Object.entries(byRole).filter(([k]) => !['confirm_status', 'confirmed_at', 'items_signed', 'items_lost'].includes(k))), by_role: true });
-      return { ...platoon, soldiers, equipment, losses: losses.filter((l) => !l.found_at), commander };
+      return { ...platoon, soldiers, equipment, losses: losses.filter((l) => !l.found_at), commander, loss_reset_at: lossResetAt() };
     },
 
     /** נתוני דו"ח הציוד של מחלקה: הציוד המחלקתי, וכל חייל עם הציוד שבחתימתו. */
@@ -190,6 +208,7 @@ export function createStore(db) {
         ...store.confirmationStatus(id),
         equipment: store.soldierEquipment(id),
         losses: store.listLosses({ soldierId: id }),
+        loss_reset_at: lossResetAt(),
         journal: q(`${journalSql} WHERE l.soldier_id = ? ORDER BY l.id DESC`).all(id),
         messages: q(`SELECT m.*, u.display_name AS user_name FROM messages m LEFT JOIN users u ON u.id = m.user_id
                      WHERE m.soldier_id = ? ORDER BY m.id DESC`).all(id),
@@ -712,6 +731,7 @@ export function createStore(db) {
 
     /** היסטוריית אובדן ציוד: לפי חייל או לפי מחלקה. */
     listLosses({ soldierId, platoonId } = {}) {
+      const reset = lossResetAt();
       const where = soldierId ? 'l.soldier_id = ?' : '(l.platoon_id = ? OR s.platoon_id = ?)';
       const args = soldierId ? [soldierId] : [platoonId, platoonId];
       return q(`
@@ -721,7 +741,9 @@ export function createStore(db) {
         FROM losses l LEFT JOIN soldiers s ON s.id = l.soldier_id
         LEFT JOIN users ub ON ub.id = l.lost_by LEFT JOIN users ur ON ur.id = l.returned_by LEFT JOIN users uf ON uf.id = l.found_by
         WHERE ${where} ORDER BY l.lost_at DESC, l.id DESC`).all(...args)
-        .map((l) => ({ ...l, soldier_exists: !!l.soldier_exists, status: l.found_at ? 'found' : l.returned_at ? 'written_off' : 'held' }));
+        .map((l) => ({ ...l, soldier_exists: !!l.soldier_exists, status: l.found_at ? 'found' : l.returned_at ? 'written_off' : 'held',
+          // מסומן (אדום) רק בתקופת השירות הנוכחית; אחרי האיפוס – היסטוריה בלבד
+          active: !l.found_at && (!reset || l.lost_at >= reset) }));
     },
 
     /** קביעת מפקד המחלקה (חייל מהמחלקה), שמקבל את דיווחי האובדן. */
@@ -874,7 +896,10 @@ export function createStore(db) {
       if (current.release_date !== next.release_date || current.release_time !== next.release_time)
         changes.push(`יום שחרור: ${fmt(current.release_date, current.release_time)} ← ${fmt(next.release_date, next.release_time)}`);
       if (!changes.length) return current;
+      const resetNow = lossResetAt(); // שומרים את האיפוס שכבר עבר, כדי שתאריך שחרור חדש לא יחזיר סימונים ישנים
       tx(db, () => {
+        if (resetNow) q(`INSERT INTO settings (key, value, updated_by) VALUES ('loss_marks_reset_at', ?, ?)
+                         ON CONFLICT(key) DO UPDATE SET value = excluded.value`).run(resetNow, actor?.id ?? null);
         const up = q(`INSERT INTO settings (key, value, updated_by) VALUES (?, ?, ?)
                       ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_by = excluded.updated_by,
                       updated_at = strftime('%Y-%m-%d %H:%M:%f', 'now')`);

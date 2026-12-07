@@ -795,3 +795,44 @@ test('platoon commander: a soldier whose role is "מפקד מחלקה" is the co
   await admin(`/platoons/${platoon.id}/commander`, { method: 'PUT', body: { soldier_id: other.id } });
   assert.equal((await admin(`/platoons/${platoon.id}`)).data.commander.id, other.id); // בחירה מפורשת גוברת
 });
+
+test('loss marks reset the day after the release date; history stays; a new release date does not bring them back', async () => {
+  const { createStore } = await import('../server/store.js');
+  const db = openDb(':memory:');
+  seedDatabase(db);
+  const st = createStore(db);
+  const platoon = st.listPlatoons()[0];
+  const soldier = st.getPlatoon(platoon.id).soldiers[0];
+  const item = st.listItems().find((i) => !i.serialized && !i.platoon_id && i.available >= 2);
+  st.sign(null, soldier.id, [{ item_id: item.id, quantity: 2 }]);
+  const lose = () => st.reportLoss(null, soldier.id, [{ assignment_id: st.getSoldier(soldier.id).equipment.find((e) => !e.lost_at).assignment_id, quantity: 1 }]);
+  const marked = () => st.getPlatoon(platoon.id).soldiers.find((x) => x.id === soldier.id).items_lost;
+  const today = new Date().toISOString().slice(0, 10);
+  const daysAgo = (n) => new Date(Date.now() - n * 86400000).toISOString().slice(0, 10);
+
+  st.setSchedule(null, { enlist_date: daysAgo(60), release_date: '2099-01-01' });
+  lose();
+  db.prepare(`UPDATE losses SET lost_at = ?`).run(`${daysAgo(10)} 10:00:00.000`); // דווח לפני 10 ימים
+  assert.equal(marked(), 1);
+  // ביום השחרור עצמו הסימון עדיין קיים (האיפוס רק ביום שאחרי)
+  st.setSchedule(null, { enlist_date: daysAgo(60), release_date: today });
+  assert.equal(marked(), 1);
+
+  // יום השחרור היה לפני 3 ימים: הסימונים מתאפסים, ההיסטוריה נשארת
+  st.setSchedule(null, { enlist_date: daysAgo(60), release_date: daysAgo(3) });
+  assert.equal(marked(), 0);
+  assert.equal(st.listPlatoons().find((x) => x.id === platoon.id).lost_soldiers, 0);
+  assert.deepEqual(st.getSoldier(soldier.id).losses.map((l) => l.active), [false]);
+
+  // יום השחרור היום: האיפוס רק מחר
+  st.setSchedule(null, { enlist_date: daysAgo(60), release_date: today });
+  // (האיפוס שכבר עבר נשמר, ולכן הסימון הישן לא חוזר)
+  assert.equal(marked(), 0);
+
+  // תקופה חדשה: הסימון הישן לא חוזר, אובדן חדש מסומן
+  st.setSchedule(null, { enlist_date: today, release_date: '2099-01-01' });
+  assert.equal(marked(), 0);
+  lose();
+  assert.equal(marked(), 1);
+  assert.deepEqual(st.getSoldier(soldier.id).losses.map((l) => l.active), [true, false]);
+});

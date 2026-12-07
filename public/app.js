@@ -737,11 +737,11 @@ function lossesTable(losses, { withSoldier = true } = {}) {
   return html`<table class="losses-table">
     <thead><tr>${withSoldier ? html`<th>חייל</th>` : ''}<th>פריט</th><th>מספר סידורי</th><th class="num">כמות</th><th>תאריך האובדן</th><th>דווח ע"י</th><th>הערה</th><th>מצב</th><th class="edit-only"></th></tr></thead>
     <tbody>
-    ${losses.map((l) => html`<tr class="${l.status === 'found' ? 'loss-found' : ''}">
+    ${losses.map((l) => html`<tr class="${l.active ? '' : 'loss-found'}">
       ${withSoldier ? html`<td>${l.soldier_exists ? html`<a href="#/soldier/${l.soldier_id}"><b>${l.soldier_name}</b></a>` : html`<b>${l.soldier_name}</b> <span class="sub" style="margin:0">(נמחק מהמערכת)</span>`}${l.personal_number ? html` <span class="mono sub" style="margin:0">${l.personal_number}</span>` : ''}</td>` : ''}
       <td>${l.item_name}</td><td class="mono">${l.serial ?? '—'}</td><td class="num">${l.quantity}</td>
       <td>${fmtDate(l.lost_at)}</td><td>${l.reported_by ?? '—'}</td><td>${l.note ?? ''}</td>
-      <td><span class="${LOSS_STATUS[l.status][1]}">${LOSS_STATUS[l.status][0]}</span>${l.returned_at ? html`<div class="sub" style="margin:2px 0 0">${fmtDate(l.returned_at)}${l.returned_by_name ? ` · ${l.returned_by_name}` : ''}</div>`
+      <td><span class="${LOSS_STATUS[l.status][1]}">${LOSS_STATUS[l.status][0]}</span>${!l.active && l.status !== 'found' ? html` <span class="lost-st past" title="הסימון אופס יום אחרי יום השחרור">תקופה קודמת</span>` : ''}${l.returned_at ? html`<div class="sub" style="margin:2px 0 0">${fmtDate(l.returned_at)}${l.returned_by_name ? ` · ${l.returned_by_name}` : ''}</div>`
         : l.found_at ? html`<div class="sub" style="margin:2px 0 0">${fmtDate(l.found_at)}${l.found_by_name ? ` · ${l.found_by_name}` : ''}</div>` : ''}</td>
       <td class="num edit-only">${l.status === 'held' ? html`<button type="button" class="small secondary" data-found="${l.id}" title="הפריט נמצא – מבטל את סימון האובדן">נמצא</button>` : ''}</td>
     </tr>`)}
@@ -795,7 +795,7 @@ async function renderPlatoon(platoonId) {
       ? html`<b>${fullName(p.commander)}</b>${p.commander.phone ? html` · <span class="mono">${fmtPhone(p.commander.phone)}</span>` : html` · <span class="warn-text">אין טלפון</span>`}${p.commander.by_role ? html` <span class="sub" style="margin:0">(לפי התפקיד)</span>` : ''}`
       : html`<span class="warn-text">לא הוגדר – דיווחי "אובדן ציוד" לא יישלחו</span>`}
       <button type="button" class="link-btn edit-only" id="set-commander">${p.commander ? 'שינוי' : 'הגדרת מפקד'}</button></p>
-    ${p.losses.length ? html`<a class="lost-alert" href="#losses" data-jump-losses>🚫 אובדן ציוד: ${((n) => (n === 1 ? 'חייל אחד איבד' : `${n} חיילים איבדו`))(new Set(p.losses.map((l) => l.soldier_id)).size)} ציוד (${((n) => (n === 1 ? 'פריט אחד' : `${n} פריטים`))(p.losses.reduce((n, l) => n + l.quantity, 0))}) – לפירוט ↓</a>` : ''}
+    ${((active) => active.length ? html`<a class="lost-alert" href="#losses" data-jump-losses>🚫 אובדן ציוד: ${((n) => (n === 1 ? 'חייל אחד איבד' : `${n} חיילים איבדו`))(new Set(active.map((l) => l.soldier_id)).size)} ציוד (${((n) => (n === 1 ? 'פריט אחד' : `${n} פריטים`))(active.reduce((n, l) => n + l.quantity, 0))}) – לפירוט ↓</a>` : '')(p.losses.filter((l) => l.active))}
     <div class="panel">
       ${p.soldiers.length ? html`
       <table>
@@ -812,10 +812,12 @@ async function renderPlatoon(platoonId) {
         </tbody>
       </table>` : raw('<div class="empty">אין חיילים במחלקה</div>')}
     </div>
-    <div class="panel losses-panel${p.losses.length ? ' has-losses' : ''}" id="losses" style="margin-top:16px">
+    <div class="panel losses-panel${p.losses.some((l) => l.active) ? ' has-losses' : ''}" id="losses" style="margin-top:16px">
       <h2>🚫 אובדן ציוד</h2>
-      <p class="sub" style="margin-bottom:10px">כל דיווחי האובדן נשמרים כאן לתמיד – גם אחרי שהחייל זוכה (הפריט נגרע מהמלאי) ואפילו אם נמחק מהמערכת.</p>
-      ${p.losses.length ? lossesTable(p.losses) : raw('<div class="empty">אין אובדן ציוד במחלקה 👍</div>')}
+      <p class="sub" style="margin-bottom:10px">כל דיווחי האובדן נשמרים לתמיד – גם אחרי שהחייל זוכה (הפריט נגרע מהמלאי) ואפילו אם נמחק מהמערכת. הסימונים האדומים מתאפסים יום אחרי יום השחרור.</p>
+      ${p.losses.some((l) => l.active) ? lossesTable(p.losses.filter((l) => l.active)) : raw('<div class="empty">אין אובדן ציוד בתקופה הנוכחית 👍</div>')}
+      ${p.losses.some((l) => !l.active) ? html`<details class="past-losses"><summary>היסטוריה מתקופות קודמות (${p.losses.filter((l) => !l.active).length})</summary>
+        ${lossesTable(p.losses.filter((l) => !l.active))}</details>` : ''}
     </div>
     <div class="panel" style="margin-top:16px">
       <h2>ציוד מחלקתי של ${p.name}</h2>
@@ -933,14 +935,14 @@ async function renderSoldier(soldierId) {
   view.innerHTML = html`
     <div class="crumbs"><a href="#/">מחלקות</a> / <a href="#/platoon/${s.platoon_id}">${s.platoon_name}</a> / ${fullName(s)}</div>
     <div class="actions" style="justify-content:space-between">
-      <h1>${isGuardian(s) ? raw(WINGS_SVG.replace('class="wings"', 'class="wings big"')) : ''}${fullName(s)}${s.losses.some((l) => l.status !== 'found') ? html` <span class="loss-mark big" title="אובדן ציוד" aria-label="אובדן ציוד">🚫</span>` : ''} <span id="name-mark">${confirmMark(s)}</span></h1>
+      <h1>${isGuardian(s) ? raw(WINGS_SVG.replace('class="wings"', 'class="wings big"')) : ''}${fullName(s)}${s.losses.some((l) => l.active) ? html` <span class="loss-mark big" title="אובדן ציוד" aria-label="אובדן ציוד">🚫</span>` : ''} <span id="name-mark">${confirmMark(s)}</span></h1>
       <div class="actions edit-only">
         <button class="secondary" id="edit-soldier">עריכת פרטים</button>
         <button class="secondary danger-outline" id="delete-soldier" ${isGuardian(s) ? raw('hidden') : ''} ${s.equipment.length ? raw('disabled title="יש לזכות את כל הציוד לפני מחיקה"') : ''}>מחיקה</button>
       </div>
     </div>
     ${((active) => active.length ? html`<a class="lost-alert" href="#soldier-losses" data-jump-soldier-losses>🚫 אובדן ציוד · ${((n) => (n === 1 ? 'פריט אחד דווח כאבד' : `${n} פריטים דווחו כאבודים`))(active.reduce((n, l) => n + l.quantity, 0))}${
-      active.some((l) => l.status === 'held') ? ` (${active.filter((l) => l.status === 'held').reduce((n, l) => n + l.quantity, 0)} עדיין בחתימה)` : ' – זוכו ונגרעו מהמלאי'} – לפירוט ↓</a>` : '')(s.losses.filter((l) => l.status !== 'found'))}
+      active.some((l) => l.status === 'held') ? ` (${active.filter((l) => l.status === 'held').reduce((n, l) => n + l.quantity, 0)} עדיין בחתימה)` : ' – זוכו ונגרעו מהמלאי'} – לפירוט ↓</a>` : '')(s.losses.filter((l) => l.active))}
     <div class="grid two" style="margin-top:12px">
       <div class="panel">
         <h2>פרטים אישיים</h2>
@@ -1010,7 +1012,7 @@ async function renderSoldier(soldierId) {
       </form>` : raw('<div class="empty">אין ציוד בחתימת החייל</div>')}
     </div>
 
-    ${s.losses.length ? html`<div class="panel losses-panel${s.losses.some((l) => l.status !== 'found') ? ' has-losses' : ''}" id="soldier-losses" style="margin-top:16px">
+    ${s.losses.length ? html`<div class="panel losses-panel${s.losses.some((l) => l.active) ? ' has-losses' : ''}" id="soldier-losses" style="margin-top:16px">
       <h2>🚫 היסטוריית אובדן ציוד</h2>
       ${lossesTable(s.losses, { withSoldier: false })}
     </div>` : ''}
