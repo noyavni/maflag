@@ -962,7 +962,9 @@ async function renderPlatoon(platoonId) {
             <td class="num">${i.total}</td><td class="num">${i.assigned}</td>
             <td class="num">${stockCell(i)}</td>
             <td class="num row-actions edit-only"><button class="small" data-sign-item="${i.id}" ${i.available && p.soldiers.length ? '' : raw('disabled title="אין מלאי זמין"')}>החתמה</button>
-              <button class="small secondary" data-edit-item="${i.id}">עריכה</button></td>
+              <button class="small secondary" data-edit-item="${i.id}">עריכה</button>
+              <button class="small secondary danger-outline" data-del-unit-item="${i.id}"
+                title="${i.assigned ? 'יש לזכות את כל היחידות לפני מחיקה' : 'מחיקת הפריט מהציוד המחלקתי'}">מחיקה</button></td>
           </tr>`)}
         </tbody>
       </table>` : raw('<div class="empty">עדיין אין ציוד ייעודי ליחידה</div>')}
@@ -1006,6 +1008,8 @@ async function renderPlatoon(platoonId) {
   });
   view.querySelectorAll('[data-edit-item]').forEach((b) => b.addEventListener('click', () =>
     editItemDialog(p.equipment.find((i) => i.id === Number(b.dataset.editItem)), () => renderPlatoon(platoonId)).catch((err) => toast(err.message, true))));
+  view.querySelectorAll('[data-del-unit-item]').forEach((b) => b.addEventListener('click', () =>
+    deleteItemFlow(p.equipment.find((i) => i.id === Number(b.dataset.delUnitItem)), () => renderPlatoon(platoonId))));
   view.querySelectorAll('[data-sign-item]').forEach((b) => b.addEventListener('click', () =>
     signDedicated(p, p.equipment.find((i) => i.id === Number(b.dataset.signItem))).catch((err) => toast(err.message, true))));
   bindNewItemForm(document.getElementById('add-unit-item'), { platoon_id: Number(platoonId) }, () => renderPlatoon(platoonId));
