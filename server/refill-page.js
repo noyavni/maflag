@@ -17,7 +17,21 @@ function paymentsBlock(payments) {
         : `<b class="${p.status}">${PAY_ST[p.status]}</b>`}</li>`).join('')}</ul></section>`;
 }
 
-export function refillHtml(page, { sent = false, paid = false, urgent = false } = {}) {
+/** "בדרך אליך": ציוד שיצא למחלקה – הסמל מאשר שהגיע (כמו חייל שמאשר חתימה). */
+function shipmentsBlock(shipments = []) {
+  if (!shipments.length) return '';
+  const when = (t) => new Date(String(t).replace(' ', 'T') + 'Z')
+    .toLocaleString('he-IL', { timeZone: 'Asia/Jerusalem', day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false });
+  const items = (s) => `<ul class="lines">${s.lines.map((l) => `<li><span>${esc(l.name)}${l.quantity > 1 ? ` × ${l.quantity}` : ''}${l.for_soldier_name ? `<small> · ל${esc(l.for_soldier_name)}</small>` : ''}</span></li>`).join('')}</ul>`;
+  return [...shipments].reverse().map((s) => (s.received_at
+    ? `<section class="ship done"><h2>✓ הציוד הגיע</h2><p class="muted">יצא ב-${esc(when(s.created_at))} · אישרת הגעה ב-${esc(when(s.received_at))}</p>
+        <details><summary>מה הגיע (${s.lines.length})</summary>${items(s)}</details></section>`
+    : `<section class="ship"><h2>🚚 בדרך אליך</h2><p>הציוד יצא אליכם ב-${esc(when(s.created_at))}:</p>${items(s)}
+        <form method="post"><input type="hidden" name="arrived" value="${s.id}"><button type="submit">✓ הציוד הגיע – אישור</button></form>
+        <p class="hint">לחצו רק כשהציוד אצלכם.</p></section>`)).join('');
+}
+
+export function refillHtml(page, { sent = false, paid = false, urgent = false, arrived = false } = {}) {
   let content;
   // מבצעי / לוגיסטי: לוגיסטי עד 16:00 בכל יום, מבצעי בכל שעה (והמחסן מקבל התראה מיידית)
   const kindPick = () => `<fieldset class="kind"><legend>סוג הדרישה</legend>
@@ -35,7 +49,7 @@ export function refillHtml(page, { sent = false, paid = false, urgent = false } 
     content = '<h1>הקישור אינו תקף</h1><p>יש לפנות למפל"ג מסייעת.</p>';
   } else {
     const list = page.lines.length ? `<ul class="lines">${page.lines.map((l) => {
-      const [t, c] = ST[l.decision] ?? ['⏳ בבדיקה', 'open'];
+      const [t, c] = l.ship === 'received' ? ['✓ הגיע', 'give'] : l.ship === 'shipped' ? ['🚚 בדרך', 'give'] : ST[l.decision] ?? ['⏳ בבדיקה', 'open'];
       return `<li><span>${l.kind === 'operational' ? '🔴 ' : ''}${esc(l.name)}${l.quantity > 1 ? ` × ${l.quantity}` : ''}${l.for_soldier_name ? `<small> · ל${esc(l.for_soldier_name)}</small>` : ''}${l.amount ? `<small> · 💳 ${esc(l.amount)} ₪</small>` : ''}</span><b class="${c}">${t}</b></li>`;
     }).join('')}</ul>` : '';
     if (page.state === 'open') {
@@ -53,6 +67,9 @@ export function refillHtml(page, { sent = false, paid = false, urgent = false } 
     if (urgent && page.urgent) content = `<div class="urgent"><b>🔴 דרישה מבצעית – עוד צעד אחד</b>
         <p>לחצו כדי לשלוח את הדרישה למנהל המרכזי בוואטסאפ, כדי שלא תתפספס.</p>
         <a class="wa" href="${esc(page.urgent.url)}" target="_blank" rel="noopener">📣 שליחה למנהל המרכזי בוואטסאפ</a></div>${content}`;
+    // משלוחים: בראש העמוד, כדי שהסמל יראה מיד מה בדרך ויאשר
+    content = shipmentsBlock(page.shipments) + content;
+    if (arrived) content = `<div class="ok">✓ תודה! עודכן במערכת שהציוד הגיע.</div>${content}`;
     if (paid) content = `<div class="ok">✓ תודה! עודכן שהתשלום התקבל – נקנה את הפריט ונעביר למחלקה.</div>${content}`;
   }
   return `<!DOCTYPE html><html lang="he" dir="rtl"><head><meta charset="utf-8">
@@ -80,6 +97,8 @@ fieldset.kind{border:0;padding:0;margin:10px 0 0;display:grid;grid-template-colu
 .k input:focus-visible+span{outline:2px solid #1f4a73}.k.closed span{opacity:.5;cursor:not-allowed}
 .urgent{background:#fdecea;border:2px solid #b3261e;border-radius:10px;padding:12px;margin:0 0 14px}.urgent b{color:#b3261e;font-size:1.05rem}.urgent p{margin:6px 0 10px}
 .urgent .wa{display:block;text-align:center;background:#25d366;color:#fff;font-weight:600;padding:12px;border-radius:8px;text-decoration:none;font-size:1.05rem}
+.ship{border:2px solid #4b5d3a;background:#f2f6ec;border-radius:10px;padding:12px;margin:0 0 14px}.ship h2{font-size:1.15rem;margin:0 0 6px}.ship p{margin:4px 0}
+.ship.done{border:1px solid #cfe0c6;background:#f8fbf5}.ship.done h2{color:#2e6b2e;font-size:1rem}.ship form{margin-top:10px}
 .late{background:#fff4e0;border:1px solid #e6a23c;border-radius:8px;padding:8px 10px;font-size:.9rem;margin:8px 0 0}.pays{border-top:1px solid #e3e6da;margin-top:16px}
 .lines li.pay{align-items:center}.paid-form{margin:0;flex:none}.paid-form button{width:auto;margin:0;padding:8px 16px;font-size:.95rem;background:#2e7d32}
 .lines b.paid,.lines b.purchased{background:#e5ecf3;color:#2f4f6b}.lines b.delivered{background:#e3efe0;color:#2e6b2e}

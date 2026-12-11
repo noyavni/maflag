@@ -637,3 +637,12 @@ dialog.wide { width: min(860px, 96vw); }
 #urgent-strip a:hover { text-decoration: underline; }
 .urgent-pop h2 { color: #b3261e; }
 .alert-list li.urgent { border-inline-start: 4px solid #c62828; }
+
+/* "בדרך אליך": הציוד יצא למחלקה, והסמל מאשר שהגיע */
+.rf-ship { display: inline-block; font-size: .78rem; font-weight: 600; border-radius: 999px; padding: 2px 9px; margin-top: 4px; white-space: nowrap; }
+.rf-ship.pending { background: #fff4e0; color: #8a5a00; }
+.rf-ship.done { background: #e3efe0; color: #2e6b2e; }
+.rf-shipments { margin-top: 12px; border-top: 1px solid var(--line, #e3e6da); padding-top: 8px; }
+.rf-shipments h3 { margin: 0 0 6px; font-size: 1rem; }
+.rf-shipment { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; padding: 6px 0; border-bottom: 1px dashed var(--line, #e3e6da); }
+.rf-ship-btn { background: #2e6b2e; }

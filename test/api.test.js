@@ -1309,3 +1309,75 @@ test('refill kind: logistic locked daily from 16:00 (Israel), operational 24/7 a
   assert.equal((await admin(`/refills/${r.id}`)).data.urgent, null);
   } finally { globalThis.__maflagNow = MORNING; }
 });
+
+test('on the way ("בדרך אליך"): ready items go out to the platoon, the sergeant confirms arrival in his link, and the system shows it', async () => {
+  const platoon = (await admin('/platoons')).data[4];
+  const sgt = (await admin('/soldiers', { method: 'POST', body: { platoon_id: platoon.id, first_name: 'סמל', last_name: 'משלוח', personal_number: '7000997', phone: '0529998833', role: 'סמל מחלקה' } })).data;
+  const buyer = (await admin('/soldiers', { method: 'POST', body: { platoon_id: platoon.id, first_name: 'רועי', last_name: 'קונה', personal_number: '7000998', phone: '0529998844' } })).data;
+  await admin('/bit-payee', { method: 'PUT', body: { phone: '0521112233', name: 'נועה' } });
+  sent.length = 0;
+  const r = (await operator(`/platoons/${platoon.id}/refill`, { method: 'POST', body: { soldier_id: sgt.id } })).data.request;
+  const url = sent[0].body.match(/http\S+\/r\/\S+/)[0];
+  const form = (body) => fetch(url, { method: 'POST', redirect: 'manual', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(body) });
+  await form({ text: '2 אלונקות\nמימייה\nפנס מיוחד - רועי קונה', kind: 'logistic' });
+  let req = (await admin(`/refills/${r.id}`)).data;
+  assert.equal(req.lines.length, 3);
+  // לפני "יקבל" – אין מה לשלוח
+  assert.equal((await operator(`/refills/${r.id}/ship`, { method: 'POST' })).status, 409);
+  const [a, b, c] = req.lines;
+  const forBuyer = req.lines.find((l) => l.for_soldier_id === buyer.id);
+  for (const l of req.lines) await operator(`/refill-lines/${l.id}`, { method: 'PUT', body: { decision: l === b && l !== forBuyer ? 'later' : 'give' } });
+  const pay = (await operator(`/refill-lines/${forBuyer.id}/payment`, { method: 'POST', body: { amount: 50 } })).data.payment;
+  req = (await admin(`/refills/${r.id}`)).data;
+  // פריט שנקנה עבור חייל יוצא רק אחרי שנקנה
+  assert.ok(!req.to_ship.includes(forBuyer.id));
+  assert.equal(req.waiting_purchase, 1);
+  const ready = req.to_ship.slice();
+  assert.ok(ready.length >= 1);
+  sent.length = 0;
+  const out = await operator(`/refills/${r.id}/ship`, { method: 'POST' });
+  assert.equal(out.status, 201);
+  const msg = out.data.message.body;
+  assert.ok(msg.includes('בדרך אליך') && msg.includes('נא אשר הגעת הציוד') && msg.includes(url));
+  assert.equal(out.data.shipment.lines.length, ready.length);
+  assert.equal(out.data.shipment.received_at, null);
+  req = out.data.request;
+  assert.deepEqual(req.to_ship, []);
+  // פריט שיצא נעול
+  assert.equal((await operator(`/refill-lines/${ready[0]}`, { method: 'PUT', body: { decision: 'later' } })).status, 409);
+  assert.equal((await operator(`/refill-lines/${ready[0]}`, { method: 'DELETE' })).status, 409);
+  // עמוד הסמל: "בדרך אליך" עם כפתור אישור
+  let page = await (await fetch(url)).text();
+  assert.match(page, /בדרך אליך/);
+  assert.match(page, new RegExp(`name="arrived" value="${out.data.shipment.id}"`));
+  assert.match(page, /🚚 בדרך/);
+  // קישור של בקשה אחרת לא יכול לאשר
+  const other = (await operator(`/platoons/${platoon.id}/refill`, { method: 'POST', body: { soldier_id: sgt.id } })).data;
+  const otherUrl = other.message.refill_url ?? sent.at(-1).body.match(/http\S+\/r\/\S+/)[0];
+  const bad = await fetch(otherUrl, { method: 'POST', redirect: 'manual', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: `arrived=${out.data.shipment.id}` });
+  assert.equal(bad.status, 404);
+  // הסמל מאשר שהגיע
+  const ok = await form({ arrived: String(out.data.shipment.id) });
+  assert.equal(ok.status, 303);
+  assert.match(ok.headers.get('location'), /arrived=1/);
+  page = await (await fetch(url + '?arrived=1')).text();
+  assert.match(page, /עודכן במערכת שהציוד הגיע/);
+  assert.match(page, /✓ הגיע/);
+  assert.doesNotMatch(page, /name="arrived"/);
+  req = (await admin(`/refills/${r.id}`)).data;
+  assert.ok(req.shipments[0].received_at);
+  // אישור כפול – לא משנה כלום
+  assert.equal((await form({ arrived: String(out.data.shipment.id) })).status, 303);
+  // הפריט שנקנה עבור החייל: אחרי תשלום וקנייה – יוצא במשלוח שני ומסומן "הועבר למחלקה"
+  await form({ paid: String(pay.id) });
+  await operator(`/payments/${pay.id}/purchased`, { method: 'POST', body: {} });
+  req = (await admin(`/refills/${r.id}`)).data;
+  assert.deepEqual(req.to_ship, [forBuyer.id]);
+  const out2 = (await operator(`/refills/${r.id}/ship`, { method: 'POST' })).data;
+  assert.equal(out2.request.shipments.length, 2);
+  assert.equal((await admin(`/soldiers/${buyer.id}`)).data.payments[0].status, 'delivered');
+  // יומן הפעולות
+  const rows = (await admin('/audit')).data;
+  assert.ok(rows.some((e) => e.action === 'refill_shipped'));
+  assert.ok(rows.some((e) => e.action === 'refill_received' && e.details.includes('אישר בקישור שהציוד הגיע')));
+});

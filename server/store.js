@@ -32,7 +32,7 @@ export const AUDIT_CATEGORIES = [
   { key: 'return', label: 'זיכויים', actions: ['return'] },
   { key: 'add', label: 'הוספות', actions: ['soldier_create', 'soldier_import', 'item_create', 'user_create', 'user_register', 'user_approve'] },
   { key: 'update', label: 'עדכונים', actions: ['soldier_update', 'item_update', 'user_update', 'password_change', 'schedule_update', 'kit_update', 'platoon_update', 'platoon_kit'] },
-  { key: 'refill', label: 'מלא מחדש', actions: ['refill_sent', 'refill_answered', 'refill_decision', 'refill_closed'] },
+  { key: 'refill', label: 'מלא מחדש', actions: ['refill_sent', 'refill_answered', 'refill_decision', 'refill_closed', 'refill_shipped', 'refill_received'] },
   { key: 'payment', label: 'דרישות תשלום', actions: ['payment_request', 'payment_paid', 'payment_unpaid', 'payment_cancel', 'payment_message', 'bit_payee', 'payment_purchased', 'payment_delivered', 'payment_stage_undo', 'payment_undo'] },
   { key: 'wear', label: 'בלאי', actions: ['wear', 'wear_sent', 'wear_replaced', 'wear_written_off'] },
   { key: 'loss', label: 'אובדן ציוד', actions: ['loss', 'loss_cancel', 'loss_judged', 'loss_received', 'loss_unreceived'] },
@@ -1324,7 +1324,13 @@ export function createStore(db) {
       const op = r.closed_at ? [] : lines.filter((l) => l.kind === 'operational' && !l.decision);
       const urgent = op.length ? { name: REFILL_URGENT_CONTACT.name,
         url: whatsappLink(REFILL_URGENT_CONTACT.phone, buildRefillUrgentMessage(r.platoon_name, r.soldier_name, op)) } : null;
-      return { ...r, lines, counts, urgent,
+      // "בדרך אליך": משלוחים, ומה מוכן לצאת (יקבל, עוד לא יצא, ואם נקנה עבור חייל – רק אחרי שנקנה)
+      const shipments = q(`SELECT s.*, u.display_name AS created_by_name FROM refill_shipments s LEFT JOIN users u ON u.id = s.created_by
+                           WHERE s.request_id = ? ORDER BY s.id`).all(r.id)
+        .map((s) => ({ ...s, lines: lines.filter((l) => l.shipment_id === s.id).map((l) => ({ id: l.id, name: l.name, quantity: l.quantity, for_soldier_name: l.for_soldier_name })) }));
+      const unshipped = lines.filter((l) => l.decision === 'give' && !l.shipment_id);
+      const toShip = unshipped.filter((l) => !l.payment || l.payment.purchased_at);
+      return { ...r, lines, counts, urgent, shipments, to_ship: toShip.map((l) => l.id), waiting_purchase: unshipped.length - toShip.length,
         logistic_deadline: utcStamp(win.close), logistic_open: win.open, logistic_reopens: utcStamp(win.reopens),
         status: r.closed_at ? (r.answered_at ? 'closed' : 'cancelled') : r.answered_at ? 'answered' : 'waiting',
         created_by_name: users(r.created_by), answered_by_name: users(r.answered_by), closed_by_name: users(r.closed_by) };
@@ -1401,6 +1407,7 @@ export function createStore(db) {
     /** החלטה על שורה (give: יקבל · later: לא לבינתיים · null: טרם הוחלט), ותיקון שם / כמות / פריט. */
     updateRefillLine(actor, lineId, body = {}) {
       const { l, r } = store._refillLine(lineId);
+      if (l.shipment_id) throw new ValidationError('הפריט כבר יצא למחלקה – אי אפשר לשנות אותו', 409);
       const sets = [];
       const args = [];
       if ('decision' in body) {
@@ -1455,6 +1462,7 @@ export function createStore(db) {
 
     deleteRefillLine(actor, lineId) {
       const { l, r } = store._refillLine(lineId);
+      if (l.shipment_id) throw new ValidationError('הפריט כבר יצא למחלקה – אי אפשר להסיר אותו', 409);
       if (q('SELECT 1 FROM payment_requests WHERE refill_line_id = ? AND cancelled_at IS NULL').get(l.id))
         throw new ValidationError('יש דרישת תשלום על השורה – בטלו אותה קודם בעמוד החייל', 409);
       q('DELETE FROM refill_lines WHERE id = ?').run(l.id);
@@ -1484,13 +1492,16 @@ export function createStore(db) {
         kind: req.kind, logistic_deadline: req.logistic_deadline, logistic_open: req.logistic_open,
         first_name: soldier?.first_name ?? (req.soldier_name ?? '').split(' ')[0], answered_at: req.answered_at,
         lines: req.lines.map((l) => ({ name: l.name, quantity: l.quantity, decision: l.decision, for_soldier_name: l.for_soldier_name, kind: l.kind,
+          ship: l.shipment_id ? (req.shipments.find((s) => s.id === l.shipment_id)?.received_at ? 'received' : 'shipped') : null,
           amount: l.payment ? Number(l.payment.amount) : null })),
         // דרישות התשלום של הבקשה – הסמל מאשר כאן שהחייל שילם
         payments: q('SELECT id FROM payment_requests WHERE refill_id = ? AND cancelled_at IS NULL ORDER BY id').all(req.id)
           .map((x) => store._payment(x.id)).map((p) => ({ id: p.id, soldier_name: p.soldier_name, item_name: p.item_name, quantity: p.quantity,
             amount: Number(p.amount), status: p.status, paid_source: p.paid_source, paid_at: p.paid_at })),
         // דרישה מבצעית שעוד לא טופלה: הסמל שולח אותה בוואטסאפ למנהל המרכזי
-        urgent: req.urgent };
+        urgent: req.urgent,
+        // "בדרך אליך" – הסמל מאשר שהציוד הגיע
+        shipments: req.shipments.map((s) => ({ id: s.id, created_at: s.created_at, received_at: s.received_at, lines: s.lines })) };
     },
 
     /** הסמל שלח את הדרישות מהקישור (בלי התחברות). */
@@ -1609,6 +1620,47 @@ export function createStore(db) {
      * פידבק מסמל המחלקה, מהקישור שלו (בלי התחברות): החייל שילם. רק אחרי האישור הזה אפשר לקנות את הפריט.
      * עובד גם אחרי שבקשת "מלא מחדש" נסגרה.
      */
+    /** "בדרך אליך": כל מה שמוכן יוצא למחלקה במשלוח אחד. פריט שנקנה עבור חייל מסומן גם "הועבר למחלקה". */
+    shipRefill(actor, id) {
+      const r = store._refillRow(id);
+      if (!r.answered_at) throw new ValidationError('הסמל עוד לא מילא דרישות', 409);
+      const before = store.getRefill(r.id);
+      if (!before.to_ship.length) {
+        throw new ValidationError(before.waiting_purchase ? 'הפריטים שנשארו עוד לא נקנו – סמנו "נקנה" ואז שלחו' : 'אין פריטים מוכנים ליציאה (סמנו "✓ יקבל")', 409);
+      }
+      const shipmentId = tx(db, () => {
+        const sid = Number(q('INSERT INTO refill_shipments (request_id, created_by) VALUES (?, ?)').run(r.id, actor?.id ?? null).lastInsertRowid);
+        const now = utcStamp(new Date());
+        for (const lid of before.to_ship) {
+          q('UPDATE refill_lines SET shipment_id = ? WHERE id = ?').run(sid, lid);
+          q(`UPDATE payment_requests SET delivered_at = ?, delivered_by = ? WHERE refill_line_id = ? AND cancelled_at IS NULL
+               AND purchased_at IS NOT NULL AND delivered_at IS NULL`).run(now, actor?.id ?? null, lid);
+        }
+        const items = before.lines.filter((l) => before.to_ship.includes(l.id));
+        audit(actor, 'refill_shipped', { soldier_id: r.soldier_id,
+          details: `🚚 מלא מחדש – ${r.platoon_name}: יצא למחלקה – ${items.map((l) => `${l.name}${l.quantity > 1 ? ` × ${l.quantity}` : ''}`).join(', ')}. ממתין לאישור הגעה מ${r.soldier_name ?? 'הסמל'}` });
+        return sid;
+      });
+      const request = store.getRefill(r.id);
+      return { request, shipment: request.shipments.find((s) => s.id === shipmentId) };
+    },
+
+    /** הסמל אישר בקישור שהציוד הגיע (כמו חייל שמאשר חתימה). */
+    sergeantConfirmArrived(token, shipmentId) {
+      const r = token && q('SELECT id, soldier_id, soldier_name, platoon_name FROM refill_requests WHERE token = ?').get(String(token));
+      if (!r) throw new ValidationError('הקישור אינו תקף', 404);
+      const s = q('SELECT * FROM refill_shipments WHERE id = ? AND request_id = ?').get(Number(shipmentId), r.id);
+      if (!s) throw new ValidationError('המשלוח לא נמצא', 404);
+      if (s.received_at) return store.refillPage(token);
+      tx(db, () => {
+        q(`UPDATE refill_shipments SET received_at = strftime('%Y-%m-%d %H:%M:%f', 'now') WHERE id = ?`).run(s.id);
+        const items = q('SELECT name, quantity FROM refill_lines WHERE shipment_id = ? ORDER BY position, id').all(s.id);
+        audit(null, 'refill_received', { soldier_id: r.soldier_id,
+          details: `✅ מלא מחדש – ${r.platoon_name}: ${r.soldier_name ?? 'סמל המחלקה'} אישר בקישור שהציוד הגיע – ${items.map((l) => `${l.name}${l.quantity > 1 ? ` × ${l.quantity}` : ''}`).join(', ')}` });
+      });
+      return store.refillPage(token);
+    },
+
     sergeantConfirmPaid(token, paymentId) {
       const r = token && q('SELECT id, soldier_name, platoon_name FROM refill_requests WHERE token = ?').get(String(token));
       if (!r) throw new ValidationError('הקישור אינו תקף', 404);
@@ -1835,6 +1887,15 @@ function normalizeSerials(value) {
 export function buildSummonMessage(soldier, { sender = null } = {}) {
   return `${GREETING}\n(${soldier.first_name} ${soldier.last_name}${soldier.personal_number ? `, מ.א. ${soldier.personal_number}` : ''})\n\n`
     + '📣 יש להגיע למפל"ג מסייעת לחתום על ציוד.'
+    + `\n\n${senderSignature(sender)}`;
+}
+
+/** "בדרך אליך": הציוד יצא למחלקה – הסמל מאשר בקישור שהגיע. */
+export function buildRefillShipMessage(request, shipment, url, { sender = null } = {}) {
+  const first = (request.soldier_name ?? '').split(' ')[0];
+  return `${GREETING}${first ? ` (${first})` : ''}\n\n🚚 *בדרך אליך – ${request.platoon_name}*\nהציוד יצא אליכם:\n`
+    + shipment.lines.map((l) => `• ${l.name}${l.quantity > 1 ? ` × ${l.quantity}` : ''}${l.for_soldier_name ? ` (ל${l.for_soldier_name})` : ''}`).join('\n')
+    + (url ? `\n\n✅ *נא אשר הגעת הציוד* – לחצו על הקישור כשהציוד אצלכם:\n${url}` : '\n\n✅ *נא אשר הגעת הציוד* – השיבו "הגיע" כשהציוד אצלכם.')
     + `\n\n${senderSignature(sender)}`;
 }
 

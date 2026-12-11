@@ -174,16 +174,17 @@ function setupPhone(api) {
   const shadow = screen.attachShadow({ mode: 'open' });
   overlay.querySelector('.phone-back').addEventListener('click', () => { location.hash = lastHash; });
 
-  function render(sent = false, paid = false, urgent = false) {
+  function render(sent = false, paid = false, urgent = false, arrived = false) {
     const r = location.hash.match(/^#\/r\/([\w-]+)$/);
     if (r) { // "מלא מחדש": העמוד שסמל המחלקה רואה
-      const doc = new DOMParser().parseFromString(refillHtml(api.refillPage(r[1]), { sent, paid, urgent }), 'text/html');
+      const doc = new DOMParser().parseFromString(refillHtml(api.refillPage(r[1]), { sent, paid, urgent, arrived }), 'text/html');
       const style = doc.querySelector('style').textContent.replace(/\bbody\b/g, ':host > .body');
       shadow.innerHTML = `<style>${style} :host > .body{padding:40px 12px 20px;min-height:100%}</style><div class="body" dir="rtl">${doc.querySelector('main').outerHTML}</div>`;
       shadow.querySelectorAll('form').forEach((f) => f.addEventListener('submit', (e) => {
         e.preventDefault();
         try {
-          if (f.paid) { api.refillPaid(r[1], f.paid.value); render(false, true); } // הסמל אישר שהחייל שילם
+          if (f.arrived) { api.refillArrived(r[1], f.arrived.value); render(false, false, false, true); } // הסמל אישר שהציוד הגיע
+          else if (f.paid) { api.refillPaid(r[1], f.paid.value); render(false, true); } // הסמל אישר שהחייל שילם
           else { api.submitRefill(r[1], f.text.value, f.kind?.value); render(true, false, f.kind?.value === 'operational'); }
         } catch (err) { alert(err.message); }
       }));
@@ -254,8 +255,8 @@ async function startShared(db, { confirmLinks }) {
   // החייל פתח את קישור האישור שקיבל בוואטסאפ: מציגים רק את עמוד האישור, בלי התחברות
   // סמל המחלקה פתח את הקישור של "מלא מחדש": רק עמוד הדרישות, בלי התחברות
   const refillMatch = location.hash.match(/^#\/r\/([\w-]+)$/);
-  if (refillMatch && !readOnly) return refillPublicPage(refillMatch[1], () => api, (token, { text, paid, kind }) => sync.mutate(make, async () => {
-    const result = paid ? api.refillPaid(token, paid) : api.submitRefill(token, text, kind);
+  if (refillMatch && !readOnly) return refillPublicPage(refillMatch[1], () => api, (token, { text, paid, kind, arrived }) => sync.mutate(make, async () => {
+    const result = arrived ? api.refillArrived(token, arrived) : paid ? api.refillPaid(token, paid) : api.submitRefill(token, text, kind);
     return { result, bytes: exportBytes() };
   }));
   const confirmMatch = location.hash.match(/^#\/c\/([\w-]+)$/);
@@ -360,8 +361,8 @@ function soldierConfirmPage(token, getApi, confirm) {
 /** העמוד של סמל המחלקה ב"מלא מחדש" (כמו /r/<token> בשרת), במסך מלא. */
 function refillPublicPage(token, getApi, submit) {
   document.querySelectorAll('link[rel=stylesheet][href^="style.css"], header, .sync-pill').forEach((el) => el.remove());
-  const render = (sent = false, error = '', paid = false, urgent = false) => {
-    const doc = new DOMParser().parseFromString(refillHtml(getApi().refillPage(token), { sent, paid, urgent }), 'text/html');
+  const render = (sent = false, error = '', paid = false, urgent = false, arrived = false) => {
+    const doc = new DOMParser().parseFromString(refillHtml(getApi().refillPage(token), { sent, paid, urgent, arrived }), 'text/html');
     document.title = doc.title;
     document.head.querySelector('style[data-confirm]')?.remove();
     const style = document.createElement('style');
@@ -375,17 +376,19 @@ function refillPublicPage(token, getApi, submit) {
       e.preventDefault();
       const btn = f.querySelector('button');
       const paid = f.paid?.value;
+      const arrived = f.arrived?.value;
       const text = f.text?.value;
       const kind = f.kind?.value;
       btn.disabled = true;
       btn.textContent = 'שולח…';
-      try { await submit(token, paid ? { paid } : { text, kind }); } catch (err) {
+      try { await submit(token, arrived ? { arrived } : paid ? { paid } : { text, kind }); } catch (err) {
         console.error(err);
         btn.disabled = false;
         btn.textContent = 'לא הצלחנו לשמור, נסו שוב';
         if (err?.status && err.message) { render(false, err.message); if (text) document.querySelector('textarea').value = text; }
         return;
       }
+      if (arrived) return render(false, '', false, false, true);
       render(!paid, '', !!paid, !paid && kind === 'operational');
     }));
   };

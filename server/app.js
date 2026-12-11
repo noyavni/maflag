@@ -1,7 +1,7 @@
 import express from 'express';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createStore, createAudit, buildEquipmentMessage, buildLossMessage, buildSummonMessage, buildRefillMessage, buildRefillUpdateMessage, buildPaymentMessage, noPhoneMessage, israelStamp, GUARDIAN_ROLE } from './store.js';
+import { createStore, createAudit, buildEquipmentMessage, buildLossMessage, buildSummonMessage, buildRefillMessage, buildRefillUpdateMessage, buildRefillShipMessage, buildPaymentMessage, noPhoneMessage, israelStamp, GUARDIAN_ROLE } from './store.js';
 import { createAuth, parseCookies, SESSION_COOKIE } from './auth.js';
 import { whatsappLink } from './notify.js';
 import { ValidationError } from './validate.js';
@@ -276,6 +276,14 @@ export function createApp({ db, notifier, secureCookies = false, publicUrl = '',
     store.logRefillMessage(req.user, request.id, kind, message.status);
     res.status(201).json({ message: { ...message, refill_url: refillUrl(req, request) } });
   });
+  // "בדרך אליך": הציוד יצא למחלקה – הודעה לסמל עם קישור לאישור הגעה
+  api.post('/refills/:id/ship', async (req, res) => {
+    const { request, shipment } = store.shipRefill(req.user, id(req));
+    const soldier = request.soldier_id ? store.getSoldier(request.soldier_id) : null;
+    const body = buildRefillShipMessage(request, shipment, refillUrl(req, request), { sender: req.user?.display_name });
+    const message = soldier ? await sendToSoldier(req, soldier, body) : null;
+    res.status(201).json({ request, shipment, message: message ? { ...message, refill_url: refillUrl(req, request) } : null });
+  });
   api.get('/refills', (req, res) => res.json(store.listRefills({ open: req.query.open === '1' })));
   api.get('/refills/:id', (req, res) => res.json(store.getRefill(id(req))));
   api.post('/refills/:id/answer', (req, res) => res.json(store.answerRefill(req.user, id(req), req.body?.text, req.body?.kind)));
@@ -324,18 +332,20 @@ export function createApp({ db, notifier, secureCookies = false, publicUrl = '',
   });
   // ---------- "מלא מחדש": העמוד של סמל המחלקה (ציבורי, נפתח מהקישור בהודעה) ----------
   app.get('/r/:token', (req, res) => {
-    res.set('Cache-Control', 'no-store').type('html').send(refillHtml(store.refillPage(req.params.token), { sent: req.query.sent === '1', paid: req.query.paid === '1', urgent: req.query.op === '1' }));
+    res.set('Cache-Control', 'no-store').type('html').send(refillHtml(store.refillPage(req.params.token), { sent: req.query.sent === '1', paid: req.query.paid === '1', urgent: req.query.op === '1', arrived: req.query.arrived === '1' }));
   });
   app.post('/r/:token', express.urlencoded({ extended: false, limit: '32kb' }), (req, res) => {
     const paid = req.body?.paid;
+    const arrived = req.body?.arrived;
     try {
-      if (paid) store.sergeantConfirmPaid(req.params.token, paid);
+      if (arrived) store.sergeantConfirmArrived(req.params.token, arrived);
+      else if (paid) store.sergeantConfirmPaid(req.params.token, paid);
       else store.submitRefill(req.params.token, req.body?.text, req.body?.kind);
     } catch (err) {
       if (!(err instanceof ValidationError)) throw err;
       return res.status(err.status).type('html').send(refillHtml(store.refillPage(req.params.token)).replace('</h1>', `</h1><p style="color:#b3261e">${String(err.message).replace(/</g, '&lt;')}</p>`));
     }
-    res.redirect(303, `/r/${encodeURIComponent(req.params.token)}?${paid ? 'paid=1' : `sent=1${req.body?.kind === 'operational' ? '&op=1' : ''}`}`);
+    res.redirect(303, `/r/${encodeURIComponent(req.params.token)}?${arrived ? 'arrived=1' : paid ? 'paid=1' : `sent=1${req.body?.kind === 'operational' ? '&op=1' : ''}`}`);
   });
   app.use(express.static(PUBLIC_DIR));
 

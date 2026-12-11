@@ -235,9 +235,19 @@ CREATE TABLE IF NOT EXISTS refill_lines (
   decided_by      INTEGER,
   kind            TEXT,                        -- operational / logistic – כפי שהסמל סימן בשליחה
   for_soldier_id  INTEGER,                     -- פריט שחייל רוצה שיקנו לו ("פנס ראש - יוסי כהן")
-  for_soldier_name TEXT
+  for_soldier_name TEXT,
+  shipment_id     INTEGER                      -- יצא למחלקה במשלוח הזה
 );
 CREATE INDEX IF NOT EXISTS ix_refill_lines_request ON refill_lines(request_id);
+-- "בדרך אליך": הציוד יצא למחלקה, וסמל המחלקה מאשר בקישור שהגיע
+CREATE TABLE IF NOT EXISTS refill_shipments (
+  id              INTEGER PRIMARY KEY,
+  request_id      INTEGER NOT NULL,
+  created_at      TEXT NOT NULL DEFAULT (strftime('%Y-%m-%d %H:%M:%f', 'now')),
+  created_by      INTEGER,
+  received_at     TEXT                         -- הסמל אישר בקישור שהציוד הגיע
+);
+CREATE INDEX IF NOT EXISTS ix_refill_ship_request ON refill_shipments(request_id);
 
 -- דרישת תשלום: פריט שאין במלאי ונקנה עבור חייל – החייל מעביר את הסכום בביט
 CREATE TABLE IF NOT EXISTS payment_requests (
@@ -340,6 +350,7 @@ function migrate(db) {
   if (!refillLineCols.includes('for_soldier_id')) db.exec('ALTER TABLE refill_lines ADD COLUMN for_soldier_id INTEGER');
   if (!refillLineCols.includes('for_soldier_name')) db.exec('ALTER TABLE refill_lines ADD COLUMN for_soldier_name TEXT');
   if (!refillLineCols.includes('kind')) db.exec('ALTER TABLE refill_lines ADD COLUMN kind TEXT');
+  if (!refillLineCols.includes('shipment_id')) db.exec('ALTER TABLE refill_lines ADD COLUMN shipment_id INTEGER');
   const refillCols = db.prepare('PRAGMA table_info(refill_requests)').all().map((c) => c.name);
   if (!refillCols.includes('kind')) db.exec('ALTER TABLE refill_requests ADD COLUMN kind TEXT');
   // התראות: סוג חדש (מלא מחדש מבצעי) – SQLite לא משנה CHECK קיים, לכן בונים את הטבלה מחדש ושומרים את ההיסטוריה
