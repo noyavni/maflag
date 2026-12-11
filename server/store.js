@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import { tx } from './db.js';
 import { verifyPassword } from './auth.js';
-import { ValidationError, validateSoldier, positiveInt } from './validate.js';
+import { ValidationError, validateSoldier, positiveInt, normalizePhone } from './validate.js';
 import { gregorianWithDay, hebrewDate, israelLocalToDate } from '../public/calendar.js';
 import { GREETING, senderSignature } from '../public/sender.js';
 import { parseRefillText } from './refill.js';
@@ -32,6 +32,7 @@ export const AUDIT_CATEGORIES = [
   { key: 'add', label: 'הוספות', actions: ['soldier_create', 'soldier_import', 'item_create', 'user_create', 'user_register', 'user_approve'] },
   { key: 'update', label: 'עדכונים', actions: ['soldier_update', 'item_update', 'user_update', 'password_change', 'schedule_update', 'kit_update', 'platoon_update', 'platoon_kit'] },
   { key: 'refill', label: 'מלא מחדש', actions: ['refill_sent', 'refill_answered', 'refill_decision', 'refill_closed'] },
+  { key: 'payment', label: 'דרישות תשלום', actions: ['payment_request', 'payment_paid', 'payment_unpaid', 'payment_cancel', 'payment_message', 'bit_payee'] },
   { key: 'wear', label: 'בלאי', actions: ['wear', 'wear_sent', 'wear_replaced', 'wear_written_off'] },
   { key: 'loss', label: 'אובדן ציוד', actions: ['loss', 'loss_cancel', 'loss_judged', 'loss_received', 'loss_unreceived'] },
   { key: 'stock', label: 'עדכוני מלאי', actions: ['stock'] },
@@ -56,6 +57,8 @@ const lineText = (r) => `${r.item_name}${r.serial ? ` (צ' ${r.serial})` : ''}${
 /** תפקיד "מלאך שומר": החייל מופיע ברשימת המחלקה אך אינו נספר במצבה ואינו מקבל הודעות כלליות. */
 export const GUARDIAN_ROLE = 'מלאך שומר';
 const COUNTED = `s.role <> '${GUARDIAN_ROLE}'`;
+/** סכום בשקלים לתצוגה: 45 ₪ / 12.50 ₪. */
+export const fmtShekel = (n) => `${Number.isInteger(Number(n)) ? Number(n) : Number(n).toFixed(2)} ₪`;
 const soldierText = (s) => `${s.first_name} ${s.last_name} (${s.personal_number ? `מ.א. ${s.personal_number}` : 'ללא מ.א.'})`;
 
 /** רושם פעולה ביומן הביקורת: מי ביצע (actor), מה, ועל איזה חייל/פריט. */
@@ -226,7 +229,8 @@ export function createStore(db) {
       const soldiers = q(`
         SELECT ${SOLDIER_COLS}, ${CONFIRM_COLS},
                COALESCE((SELECT SUM(a.quantity) FROM assignments a WHERE a.soldier_id = s.id), 0) AS items_signed,
-               COALESCE((SELECT SUM(l.quantity) FROM losses l WHERE l.soldier_id = s.id AND ${ACTIVE_LOSS}), 0) AS items_lost
+               COALESCE((SELECT SUM(l.quantity) FROM losses l WHERE l.soldier_id = s.id AND ${ACTIVE_LOSS}), 0) AS items_lost,
+               (SELECT COUNT(*) FROM payment_requests pr WHERE pr.soldier_id = s.id AND pr.paid_at IS NULL AND pr.cancelled_at IS NULL) AS payments_open
         FROM soldiers s WHERE s.platoon_id = ? ORDER BY s.id`).all(lossResetAt(), id);
       const equipment = q('SELECT id FROM items WHERE platoon_id = ? AND deleted_at IS NULL ORDER BY category, name').all(id)
         .map((r) => withAvailable(itemStock(r.id)));
@@ -263,6 +267,7 @@ export function createStore(db) {
         kits: soldier.platoon_id ? store.listPlatoonKits(soldier.platoon_id) : [],
         losses: store.listLosses({ soldierId: id }),
         loss_reset_at: lossResetAt(),
+        payments: store.listPayments({ soldierId: id }),
         journal: q(`${journalSql} WHERE l.soldier_id = ? ORDER BY l.id DESC`).all(id),
         messages: q(`SELECT m.*, u.display_name AS user_name FROM messages m LEFT JOIN users u ON u.id = m.user_id
                      WHERE m.soldier_id = ? ORDER BY m.id DESC`).all(id),
@@ -389,6 +394,8 @@ export function createStore(db) {
         q('UPDATE losses SET soldier_id = NULL, assignment_id = NULL WHERE soldier_id = ?').run(id); // ההיסטוריה נשמרת
         q('UPDATE wear SET soldier_id = NULL WHERE soldier_id = ?').run(id);
         q('UPDATE refill_requests SET soldier_id = NULL WHERE soldier_id = ?').run(id);
+        q('UPDATE refill_lines SET for_soldier_id = NULL WHERE for_soldier_id = ?').run(id);
+        q('UPDATE payment_requests SET soldier_id = NULL WHERE soldier_id = ?').run(id);
         q('DELETE FROM soldiers WHERE id = ?').run(id);
         // החייל נמחק, אך יומן הביקורת נשמר (כולל פרטיו) לצורך מעקב.
         audit(actor, 'soldier_delete', { soldier_id: id, details: `נמחק חייל מ${soldier.platoon_name}: ${soldierText(soldier)}` });
@@ -445,6 +452,8 @@ export function createStore(db) {
             q('UPDATE losses SET soldier_id = NULL, assignment_id = NULL WHERE soldier_id = ?').run(old.id); // ההיסטוריה נשמרת
             q('UPDATE wear SET soldier_id = NULL WHERE soldier_id = ?').run(old.id);
             q('UPDATE refill_requests SET soldier_id = NULL WHERE soldier_id = ?').run(old.id);
+            q('UPDATE refill_lines SET for_soldier_id = NULL WHERE for_soldier_id = ?').run(old.id);
+            q('UPDATE payment_requests SET soldier_id = NULL WHERE soldier_id = ?').run(old.id);
             q('DELETE FROM soldiers WHERE id = ?').run(old.id);
             removed++;
           }
@@ -1278,8 +1287,10 @@ export function createStore(db) {
                 WHERE l.request_id = ? ORDER BY l.position, l.id`).all(requestId)
         .map((l) => {
           const stock = l.item_id && !l.item_deleted ? withAvailable(itemStock(l.item_id)) : null;
+          const payment = q(`SELECT id, amount, paid_at, soldier_id, soldier_name FROM payment_requests
+                             WHERE refill_line_id = ? AND cancelled_at IS NULL ORDER BY id DESC LIMIT 1`).get(l.id) ?? null;
           return { ...l, item_id: stock ? l.item_id : null, item_deleted: undefined, category: stock ? l.category : null,
-            available: stock?.available ?? null, serialized: stock ? stock.serialized : null };
+            available: stock?.available ?? null, serialized: stock ? stock.serialized : null, payment };
         });
     },
 
@@ -1309,6 +1320,11 @@ export function createStore(db) {
       return q('SELECT id, name, category FROM items WHERE deleted_at IS NULL AND (platoon_id IS NULL OR platoon_id = ?)').all(platoonId);
     },
 
+    /** חיילי המחלקה, לזיהוי "פריט שחייל רוצה שיקנו לו" לפי שם מלא. */
+    _refillSoldiers(platoonId) {
+      return q('SELECT id, first_name, last_name FROM soldiers WHERE platoon_id = ? AND role <> ?').all(platoonId, GUARDIAN_ROLE);
+    },
+
     /**
      * הסמל כתב מה המחלקה צריכה (בקישור, או שהוזן ידנית ע"י משתמש). הטקסט נשמר כמו שהוא ומפורק לשורות מסודרות.
      * אפשר להוסיף עוד דרישות כל עוד הבקשה פתוחה: פריט שכבר ברשימה (וטרם הוחלט עליו) – הכמות מתווספת.
@@ -1318,16 +1334,17 @@ export function createStore(db) {
       if (r.closed_at) throw new ValidationError('הבקשה כבר נסגרה', 409);
       const clean = String(text ?? '').trim().slice(0, 4000);
       if (!clean) throw new ValidationError('לא נכתבו דרישות');
-      const parsed = parseRefillText(clean, store._refillItems(r.platoon_id));
+      const parsed = parseRefillText(clean, store._refillItems(r.platoon_id), store._refillSoldiers(r.platoon_id));
       if (!parsed.length) throw new ValidationError('לא זוהו פריטים בטקסט – כתבו פריט בכל שורה');
       return tx(db, () => {
         const existing = q('SELECT * FROM refill_lines WHERE request_id = ?').all(r.id);
         let pos = existing.reduce((m, l) => Math.max(m, l.position), 0);
         for (const l of parsed) {
-          const same = existing.find((e) => !e.decision && (l.item_id ? e.item_id === l.item_id : !e.item_id && e.name === l.name));
+          const same = existing.find((e) => !e.decision && (e.for_soldier_id ?? null) === l.for_soldier_id
+            && (l.item_id ? e.item_id === l.item_id : !e.item_id && e.name === l.name));
           if (same) q('UPDATE refill_lines SET quantity = MIN(quantity + ?, 999), raw_text = raw_text || ? WHERE id = ?').run(l.quantity, ` · ${l.raw_text}`, same.id);
-          else q('INSERT INTO refill_lines (request_id, position, raw_text, name, quantity, item_id) VALUES (?, ?, ?, ?, ?, ?)')
-            .run(r.id, ++pos, l.raw_text, l.name, l.quantity, l.item_id);
+          else q('INSERT INTO refill_lines (request_id, position, raw_text, name, quantity, item_id, for_soldier_id, for_soldier_name) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+            .run(r.id, ++pos, l.raw_text, l.name, l.quantity, l.item_id, l.for_soldier_id, l.for_soldier_name);
         }
         // סדר הגיוני: פריטים מהמלאי לפי קטגוריה ושם, ואחריהם מה שלא נמצא במלאי
         const all = q(`SELECT l.id, l.item_id, l.name, i.category FROM refill_lines l LEFT JOIN items i ON i.id = l.item_id WHERE l.request_id = ?`).all(r.id)
@@ -1337,7 +1354,7 @@ export function createStore(db) {
              answered_at = COALESCE(answered_at, strftime('%Y-%m-%d %H:%M:%f', 'now')), answered_by = COALESCE(answered_by, ?) WHERE id = ?`)
           .run(clean, clean, r.answered_at ? r.answered_by : actor?.id ?? null, r.id);
         audit(actor, 'refill_answered', { soldier_id: r.soldier_id,
-          details: `🔄 מלא מחדש – ${r.platoon_name}: ${actor ? `הוזנו ידנית הדרישות של ${r.soldier_name ?? 'הסמל'}` : `${r.soldier_name ?? 'הסמל'} מילא בקישור`}${r.answered_at ? ' (תוספת)' : ''} – ${parsed.map((l) => `${l.name}${l.quantity > 1 ? ` × ${l.quantity}` : ''}`).join(', ')}` });
+          details: `🔄 מלא מחדש – ${r.platoon_name}: ${actor ? `הוזנו ידנית הדרישות של ${r.soldier_name ?? 'הסמל'}` : `${r.soldier_name ?? 'הסמל'} מילא בקישור`}${r.answered_at ? ' (תוספת)' : ''} – ${parsed.map((l) => `${l.name}${l.quantity > 1 ? ` × ${l.quantity}` : ''}${l.for_soldier_name ? ` (ל${l.for_soldier_name})` : ''}`).join(', ')}` });
         return store.getRefill(r.id);
       });
     },
@@ -1373,6 +1390,12 @@ export function createStore(db) {
         if (!name) throw new ValidationError('יש לכתוב שם פריט');
         sets.push('name = ?'); args.push(name);
       }
+      if ('for_soldier_id' in body) {
+        const sid = body.for_soldier_id ? Number(body.for_soldier_id) : null;
+        const s = sid ? store._refillSoldiers(r.platoon_id).find((x) => x.id === sid) : null;
+        if (sid && !s) throw new ValidationError('החייל לא שייך למחלקה');
+        sets.push('for_soldier_id = ?', 'for_soldier_name = ?'); args.push(s?.id ?? null, s ? `${s.first_name} ${s.last_name}` : null);
+      }
       if (!sets.length) return store.getRefill(r.id);
       tx(db, () => {
         q(`UPDATE refill_lines SET ${sets.join(', ')} WHERE id = ?`).run(...args, l.id);
@@ -1401,6 +1424,8 @@ export function createStore(db) {
 
     deleteRefillLine(actor, lineId) {
       const { l, r } = store._refillLine(lineId);
+      if (q('SELECT 1 FROM payment_requests WHERE refill_line_id = ? AND cancelled_at IS NULL').get(l.id))
+        throw new ValidationError('יש דרישת תשלום על השורה – בטלו אותה קודם בעמוד החייל', 409);
       q('DELETE FROM refill_lines WHERE id = ?').run(l.id);
       return store.getRefill(r.id);
     },
@@ -1426,7 +1451,8 @@ export function createStore(db) {
       const soldier = req.soldier_id ? q('SELECT first_name, last_name FROM soldiers WHERE id = ?').get(req.soldier_id) : null;
       return { state: req.closed_at ? 'closed' : req.answered_at ? 'answered' : 'open', platoon_name: req.platoon_name,
         first_name: soldier?.first_name ?? (req.soldier_name ?? '').split(' ')[0], answered_at: req.answered_at,
-        lines: req.lines.map((l) => ({ name: l.name, quantity: l.quantity, decision: l.decision })) };
+        lines: req.lines.map((l) => ({ name: l.name, quantity: l.quantity, decision: l.decision, for_soldier_name: l.for_soldier_name,
+          amount: l.payment ? Number(l.payment.amount) : null })) };
     },
 
     /** הסמל שלח את הדרישות מהקישור (בלי התחברות). */
@@ -1442,6 +1468,116 @@ export function createStore(db) {
       const r = store._refillRow(requestId);
       if (kind === 'update') audit(actor, 'refill_sent', { soldier_id: r.soldier_id,
         details: `🔄 מלא מחדש – ${r.platoon_name}: נשלח עדכון ל${r.soldier_name ?? 'הסמל'} – מה יקבלו ומה לא לבינתיים${status === 'no_phone' ? ' (אין טלפון)' : ''}` });
+    },
+
+    // ---------- דרישות תשלום (ביט) ----------
+    /** למי מעבירים את התשלום בביט: { phone, name } או null. */
+    getBitPayee() {
+      const row = q(`SELECT s.value, s.updated_at, u.display_name AS updated_by FROM settings s LEFT JOIN users u ON u.id = s.updated_by
+                     WHERE s.key = 'bit_payee'`).get();
+      if (!row) return null;
+      try { return { ...JSON.parse(row.value), updated_at: row.updated_at, updated_by: row.updated_by }; } catch { return null; }
+    },
+
+    /** הגדרת מספר הביט (מנהל מרכזי בלבד – נבדק בנתיב). */
+    setBitPayee(actor, input = {}) {
+      const phone = normalizePhone(input.phone);
+      if (!phone) throw new ValidationError('מספר טלפון לביט אינו תקין');
+      const name = String(input.name ?? '').trim().slice(0, 60);
+      if (!name) throw new ValidationError('יש לכתוב את שם מקבל התשלום');
+      const before = store.getBitPayee();
+      if (before?.phone === phone && before?.name === name) return before;
+      tx(db, () => {
+        q(`INSERT INTO settings (key, value, updated_by) VALUES ('bit_payee', ?, ?)
+           ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_by = excluded.updated_by, updated_at = strftime('%Y-%m-%d %H:%M:%f', 'now')`)
+          .run(JSON.stringify({ phone, name }), actor?.id ?? null);
+        audit(actor, 'bit_payee', { details: `💳 מספר הביט לתשלומים: ${before ? `${before.name} ${before.phone} ← ` : ''}${name} ${phone}` });
+      });
+      return store.getBitPayee();
+    },
+
+    _payment(id) {
+      const p = q(`SELECT p.*, uc.display_name AS created_by_name, up.display_name AS paid_by_name, ux.display_name AS cancelled_by_name,
+                          rr.created_at AS refill_created_at
+                   FROM payment_requests p LEFT JOIN users uc ON uc.id = p.created_by LEFT JOIN users up ON up.id = p.paid_by
+                   LEFT JOIN users ux ON ux.id = p.cancelled_by LEFT JOIN refill_requests rr ON rr.id = p.refill_id WHERE p.id = ?`).get(Number(id));
+      if (!p) throw new ValidationError('דרישת התשלום לא נמצאה', 404);
+      return { ...p, status: p.cancelled_at ? 'cancelled' : p.paid_at ? 'paid' : 'open' };
+    },
+
+    /** דרישות התשלום (של חייל / הפתוחות), מהחדשה לישנה. */
+    listPayments({ soldierId = null, open = false } = {}) {
+      const cond = [];
+      const args = [];
+      if (soldierId) { cond.push('soldier_id = ?'); args.push(Number(soldierId)); }
+      if (open) cond.push('paid_at IS NULL AND cancelled_at IS NULL');
+      return q(`SELECT id FROM payment_requests ${cond.length ? `WHERE ${cond.join(' AND ')}` : ''} ORDER BY id DESC`).all(...args)
+        .map((r) => store._payment(r.id));
+    },
+
+    /**
+     * דרישת תשלום על שורה ב"מלא מחדש": פריט שאין במלאי ונקנה עבור חייל. הדרישה עוברת לדף החייל,
+     * והשורה מסומנת "יקבל" (אם טרם הוחלט) ומשויכת לחייל.
+     */
+    createPayment(actor, lineId, input = {}) {
+      const { l, r } = store._refillLine(lineId);
+      if (q('SELECT 1 FROM payment_requests WHERE refill_line_id = ? AND cancelled_at IS NULL').get(l.id))
+        throw new ValidationError('כבר יש דרישת תשלום על השורה הזו', 409);
+      const sid = Number(input.soldier_id || l.for_soldier_id) || null;
+      if (!sid) throw new ValidationError('בחרו את החייל שמשלם');
+      const soldier = requireSoldier(sid);
+      if (soldier.platoon_id !== r.platoon_id) throw new ValidationError('החייל לא שייך למחלקה');
+      const amount = Math.round(Number(String(input.amount ?? '').replace(/[₪,\s]/g, '')) * 100) / 100;
+      if (!Number.isFinite(amount) || amount <= 0 || amount > 100000) throw new ValidationError('סכום לא תקין');
+      const quantity = input.quantity ? Math.min(positiveInt(input.quantity, 'כמות'), 999) : l.quantity;
+      const note = String(input.note ?? '').trim().slice(0, 300) || null;
+      if (!store.getBitPayee()) throw new ValidationError('עדיין לא הוגדר מספר ביט לתשלומים – המנהל המרכזי מגדיר אותו בחלון דרישת התשלום', 409);
+      const name = `${soldier.first_name} ${soldier.last_name}`;
+      return tx(db, () => {
+        const id = Number(q(`INSERT INTO payment_requests (soldier_id, soldier_name, platoon_id, platoon_name, refill_line_id, refill_id,
+                               item_name, quantity, amount, note, created_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+          .run(soldier.id, name, r.platoon_id, r.platoon_name, l.id, r.id, l.name, quantity, amount, note, actor?.id ?? null).lastInsertRowid);
+        q(`UPDATE refill_lines SET for_soldier_id = ?, for_soldier_name = ?,
+             decided_at = CASE WHEN decision IS NULL THEN strftime('%Y-%m-%d %H:%M:%f', 'now') ELSE decided_at END,
+             decided_by = CASE WHEN decision IS NULL THEN ? ELSE decided_by END, decision = COALESCE(decision, 'give') WHERE id = ?`)
+          .run(soldier.id, name, actor?.id ?? null, l.id);
+        audit(actor, 'payment_request', { soldier_id: soldier.id,
+          details: `💳 דרישת תשלום ל${soldierText(soldier)}: ${l.name}${quantity > 1 ? ` × ${quantity}` : ''} – ${fmtShekel(amount)} (מלא מחדש – ${r.platoon_name})` });
+        return { request: store.getRefill(r.id), payment: store._payment(id), soldier };
+      });
+    },
+
+    /** סימון "שולם" / ביטול הסימון. */
+    setPaymentPaid(actor, id, paid) {
+      const p = store._payment(id);
+      if (p.cancelled_at) throw new ValidationError('דרישת התשלום בוטלה', 409);
+      if (!!paid === !!p.paid_at) return p;
+      tx(db, () => {
+        q(`UPDATE payment_requests SET paid_at = ${paid ? "strftime('%Y-%m-%d %H:%M:%f', 'now')" : 'NULL'}, paid_by = ? WHERE id = ?`)
+          .run(paid ? actor?.id ?? null : null, p.id);
+        audit(actor, paid ? 'payment_paid' : 'payment_unpaid', { soldier_id: p.soldier_id,
+          details: `💳 ${p.item_name} – ${fmtShekel(p.amount)}: ${paid ? '✓ שולם' : 'בוטל הסימון "שולם"'} (${p.soldier_name})` });
+      });
+      return store._payment(p.id);
+    },
+
+    /** ביטול דרישת תשלום (למשל: החליטו לא לקנות). ההיסטוריה נשמרת. */
+    cancelPayment(actor, id) {
+      const p = store._payment(id);
+      if (p.cancelled_at) return p;
+      if (p.paid_at) throw new ValidationError('הדרישה כבר שולמה – בטלו קודם את הסימון "שולם"', 409);
+      tx(db, () => {
+        q(`UPDATE payment_requests SET cancelled_at = strftime('%Y-%m-%d %H:%M:%f', 'now'), cancelled_by = ? WHERE id = ?`).run(actor?.id ?? null, p.id);
+        audit(actor, 'payment_cancel', { soldier_id: p.soldier_id,
+          details: `💳 בוטלה דרישת תשלום: ${p.item_name} – ${fmtShekel(p.amount)} (${p.soldier_name})` });
+      });
+      return store._payment(p.id);
+    },
+
+    /** תיעוד הודעת תשלום שנשלחה לחייל. */
+    logPaymentMessage(actor, soldierId, payments, status) {
+      audit(actor, 'payment_message', { soldier_id: soldierId,
+        details: `💳 נשלחה לחייל הודעת תשלום בביט: ${payments.map((p) => `${p.item_name} ${fmtShekel(p.amount)}`).join(', ')}${status === 'no_phone' ? ' (אין טלפון)' : ''}` });
     },
 
     // ---------- ערכות מחלקתיות ----------
@@ -1617,18 +1753,51 @@ export function buildRefillMessage(soldier, platoonName, url, { sender = null } 
     + `🔄 מלא מחדש – ${platoonName}\n*דבר אליי, מה אתם צריכים?*\n`
     + (url ? `כתבו בחופשיות כל מה שחסר למחלקה (פריט וכמות), ואנחנו נסדר את זה:\n${url}`
       : 'השיבו להודעה הזו בחופשיות עם כל מה שחסר למחלקה (פריט וכמות), ואנחנו נסדר את זה.')
+    + `\n\n🛒 ${REFILL_FOR_SOLDIER_HINT}`
     + `\n\n${senderSignature(sender)}`;
 }
 
-/** עדכון לסמל: מה יקבלו, מה לא לבינתיים ומה עדיין בבדיקה. */
-export function buildRefillUpdateMessage(request, url, { sender = null } = {}) {
-  const fmt = (l) => `• ${l.name}${l.quantity > 1 ? ` × ${l.quantity}` : ''}`;
+/** ההנחיה לסמל: פריט שחייל רוצה שיקנו לו נרשם עם השם המלא של החייל. */
+export const REFILL_FOR_SOLDIER_HINT = 'חייל רוצה שנקנה לו פריט? רשמו את הפריט ואת *השם המלא של החייל*, למשל: פנס ראש - יוסי כהן';
+
+/** פרטי התשלום בביט, לשורה בהודעה. */
+const bitLine = (payee) => (payee ? `בביט ל-${String(payee.phone).replace(/^(\d{3})(\d{7})$/, '$1-$2')} (${payee.name})` : 'בביט');
+
+/** עדכון לסמל: מה יקבלו, מה לא לבינתיים ומה עדיין בבדיקה, ומי צריך להעביר תשלום בביט ועל כמה. */
+export function buildRefillUpdateMessage(request, url, { sender = null, payee = null } = {}) {
+  const fmt = (l) => `• ${l.name}${l.quantity > 1 ? ` × ${l.quantity}` : ''}${l.for_soldier_name ? ` – ל${l.for_soldier_name}` : ''}`
+    + (l.payment ? ` (💳 ${fmtShekel(l.payment.amount)}${l.payment.paid_at ? ' – שולם ✓' : ''})` : '');
   const part = (title, list) => (list.length ? `\n\n${title}\n${list.map(fmt).join('\n')}` : '');
+  // מי צריך לשלם: סכום לכל חייל, רק מה שעוד לא שולם
+  const owed = new Map();
+  for (const l of request.lines) {
+    if (!l.payment || l.payment.paid_at) continue;
+    const name = l.payment.soldier_name ?? l.for_soldier_name;
+    const o = owed.get(name) ?? { total: 0, items: [] };
+    o.total += Number(l.payment.amount);
+    o.items.push(l.name);
+    owed.set(name, o);
+  }
+  const pay = owed.size ? `\n\n💳 *להעברת תשלום ${bitLine(payee)}:*\n${[...owed].map(([n, o]) => `• ${n} – ${fmtShekel(o.total)} (${o.items.join(', ')})`).join('\n')}`
+    + '\nבהעברה כתבו את השם המלא ואת הפריט. הפריט נקנה אחרי שהתשלום מתקבל.' : '';
   return `${GREETING}\n(${request.soldier_name ?? ''}, ${request.platoon_name})\n\n🔄 עדכון על הדרישות של ${request.platoon_name}:`
     + part('✅ תקבלו:', request.lines.filter((l) => l.decision === 'give'))
     + part('⏸ לא לבינתיים:', request.lines.filter((l) => l.decision === 'later'))
     + part('⏳ עדיין בבדיקה:', request.lines.filter((l) => !l.decision))
+    + pay
     + (url && !request.closed_at ? `\n\nלהוספת דרישות:\n${url}` : '')
+    + `\n\n${senderSignature(sender)}`;
+}
+
+/** הודעה לחייל: מה נקנה עבורו ועל כמה להעביר בביט. payments: הדרישות הפתוחות שלו. */
+export function buildPaymentMessage(soldier, payments, payee, { sender = null } = {}) {
+  const total = payments.reduce((t, p) => t + Number(p.amount), 0);
+  return `${GREETING}\n(${soldier.first_name} ${soldier.last_name}${soldier.platoon_name ? `, ${soldier.platoon_name}` : ''})\n\n`
+    + `💳 *דרישת תשלום – מלא מחדש*\nהפריטים שביקשת שנקנה עבורך (לא מהמלאי):\n`
+    + payments.map((p) => `• ${p.item_name}${p.quantity > 1 ? ` × ${p.quantity}` : ''} – ${fmtShekel(p.amount)}${p.note ? ` (${p.note})` : ''}`).join('\n')
+    + `\n\n*סה"כ לתשלום: ${fmtShekel(total)}*\nיש להעביר ${bitLine(payee)}.`
+    + `\nבהעברה כתבו: ${soldier.first_name} ${soldier.last_name} – ${payments.map((p) => p.item_name).join(', ')}`
+    + '\nהפריט נקנה אחרי שהתשלום מתקבל.'
     + `\n\n${senderSignature(sender)}`;
 }
 

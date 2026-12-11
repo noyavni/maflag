@@ -151,6 +151,7 @@ const fmtDate = (s) => {
     hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false,
   });
 };
+const fmtShekel = (n) => `${Number.isInteger(Number(n)) ? Number(n) : Number(n).toFixed(2)} ₪`;
 const fmtPhone = (p) => (!p ? '—' : p.length === 10 ? `${p.slice(0, 3)}-${p.slice(3)}` : p);
 const fullName = (s) => `${s.first_name} ${s.last_name}`;
 const itemLabel = (r) => `${r.item_name}${r.serial ? ` (צ' ${r.serial})` : ''}`;
@@ -161,6 +162,7 @@ const ACTION_LABEL = {
   item_create: ['פריט חדש', 'stock'], item_update: ['עריכת פריט', 'stock'], item_delete: ['מחיקת פריט', 'low'],
   schedule_update: ['יום גיוס/שחרור', 'confirm'], loss: ['אובדן ציוד', 'low'], loss_cancel: ['ביטול אובדן', ''], loss_judged: ['נשפט / לא נשפט', ''], loss_received: ['פריט שאבד התקבל', 'confirm'], loss_unreceived: ['ביטול קבלה', 'low'], platoon_kit: ['ערכה מחלקתית', ''], summon: ['זימון לחתימה', 'confirm'],
   refill_sent: ['🔄 מלא מחדש – נשלח', 'refill'], refill_answered: ['🔄 הסמל מילא', 'refill'], refill_decision: ['🔄 החלטה', 'refill'], refill_closed: ['🔄 מלא מחדש – נסגר', 'refill'],
+  payment_request: ['💳 דרישת תשלום', 'pay'], payment_paid: ['💳 שולם', 'confirm'], payment_unpaid: ['💳 ביטול "שולם"', ''], payment_cancel: ['💳 דרישה בוטלה', 'low'], payment_message: ['💳 הודעת תשלום', 'pay'], bit_payee: ['💳 מספר ביט', ''],
   wear: ['🔧 בלאי', 'wear'], wear_sent: ['🔧 נשלח להחלפה', 'wear'], wear_replaced: ['🔧 בלאי הוחלף', 'wear'], wear_written_off: ['🔧 בלאי נגרע', 'wear'],
   platoon_update: ['עדכון מחלקה', ''], kit_update: ['ציוד לוחם מלא', 'stock'], broadcast: ['הודעה כללית', 'sign'],
   message: ['הודעה', ''], login: ['כניסה', ''], logout: ['יציאה', ''],
@@ -954,7 +956,15 @@ function refillSendDialog(p, after) {
 async function refillDialog(id, after) {
   let r;
   let editing = null;
+  let paying = null; // שורה שפתוח בה טופס דרישת תשלום
   let items = null; // פריטים לבחירה בעריכת שורה (נטען בפעם הראשונה)
+  let soldiers = null; // חיילי המחלקה: "עבור חייל" ודרישת תשלום
+  let payee; // מספר הביט לתשלומים (undefined = טרם נטען)
+  const loadSoldiers = async () => {
+    if (!soldiers) soldiers = (await api('/platoons/' + r.platoon_id)).soldiers.filter((x) => !isGuardian(x));
+    return soldiers;
+  };
+  const soldierOptions = (selected) => (soldiers ?? []).map((x) => html`<option value="${x.id}" ${x.id === selected ? 'selected' : ''}>${fullName(x)}${x.role ? ` · ${x.role}` : ''}</option>`);
   const done = () => after?.();
   const call = async (path, opts) => {
     try { r = await api(path, opts); render(); done(); } catch (err) { toast(err.message, true); }
@@ -967,12 +977,37 @@ async function refillDialog(id, after) {
           ${(items ?? []).map((i) => html`<option value="${i.id}" ${i.id === l.item_id ? 'selected' : ''}>${i.name} · ${i.category} (זמין ${i.available})</option>`)}</select></label>
         <label>שם<input name="name" value="${l.name}" maxlength="120"></label>
         <label>כמות<input name="quantity" type="number" min="1" max="999" value="${l.quantity}" style="width:80px"></label>
+        <label>עבור חייל<select name="for_soldier_id"><option value="">— למחלקה —</option>${soldierOptions(l.for_soldier_id)}</select></label>
         <div class="actions"><button type="submit" class="small">שמירה</button><button type="button" class="small secondary" data-rf-cancel>ביטול</button></div>
       </form></td></tr>`;
+    if (paying === l.id) {
+      const isAdmin = currentUser?.role === 'admin';
+      return html`<tr class="rf-edit"><td colspan="5">
+      <form id="rf-pay-form" class="rf-line-form rf-pay-form">
+        <div class="rf-pay-title">💳 דרישת תשלום – <b>${l.name}</b>${l.quantity > 1 ? ` × ${l.quantity}` : ''}
+          <div class="sub" style="margin:0">הפריט לא מהמלאי ונקנה עבור החייל. הדרישה תופיע בדף החייל, והוא יקבל הודעה עם הסכום להעברה בביט.</div></div>
+        <label>החייל שמשלם<select name="soldier_id" required>${l.for_soldier_id ? '' : html`<option value="">בחרו חייל…</option>`}${soldierOptions(l.for_soldier_id)}</select></label>
+        <label>סכום (₪)<input name="amount" type="number" min="0.01" step="0.01" max="100000" required inputmode="decimal" style="width:110px"></label>
+        <label>הערה (לא חובה)<input name="note" maxlength="300" placeholder="למשל: דגם שחור"></label>
+        ${payee ? html`<div class="rf-payee">התשלום מועבר <b>בביט ל-${fmtPhone(payee.phone)} (${payee.name})</b>${isAdmin ? html` · <button type="button" class="link-btn" data-rf-payee-edit>שינוי</button>` : ''}</div>` : ''}
+        ${!payee || payee.editing ? (isAdmin ? html`<fieldset class="rf-payee-set"><legend>לאיזה מספר מעבירים בביט? (נשמר לכל הדרישות)</legend>
+            <label>טלפון<input name="payee_phone" inputmode="tel" required value="${payee?.phone ?? ''}" placeholder="05XXXXXXXX"></label>
+            <label>שם המקבל<input name="payee_name" required maxlength="60" value="${payee?.name ?? ''}"></label></fieldset>`
+          : html`<p class="warn-box">עדיין לא הוגדר מספר ביט לתשלומים. המנהל המרכזי מגדיר אותו פעם אחת, בחלון הזה.</p>`) : ''}
+        <label class="check"><input type="checkbox" name="notify" checked> לשלוח לחייל עכשיו הודעה בוואטסאפ עם הסכום</label>
+        <div class="actions"><button type="submit" class="small" ${!payee && !isAdmin ? raw('disabled') : ''}>💳 יצירת דרישת תשלום</button><button type="button" class="small secondary" data-rf-cancel>ביטול</button></div>
+      </form></td></tr>`;
+    }
+    const canPay = !locked && !l.payment && (!l.item_id || l.available < l.quantity) && l.decision !== 'later';
+    const payCell = l.payment ? html`<a class="rf-pay ${l.payment.paid_at ? 'paid' : 'open'}" href="#/soldier/${l.payment.soldier_id}" data-close
+        title="דרישת תשלום – לדף החייל">💳 ${fmtShekel(l.payment.amount)} · ${l.payment.paid_at ? '✓ שולם' : '⏳ ממתין לתשלום'}</a>`
+      : canPay ? html`<button type="button" class="small secondary rf-pay-btn" data-rf-pay="${l.id}" title="הפריט לא במלאי – דרישת תשלום מהחייל בביט">💳 דרישת תשלום</button>` : '';
     return html`<tr class="rf-line ${l.decision ?? 'open'}">
       <td data-label="פריט"><b>${l.item_id ? html`<a href="#/item/${l.item_id}" data-close>${l.name}</a>` : l.name}</b>
         ${l.item_id ? '' : html` <span class="rf-tag">לא נמצא במלאי</span>`}
-        ${l.raw_text !== l.name ? html`<div class="sub rf-raw" style="margin:0">נכתב: "${l.raw_text}"</div>` : ''}</td>
+        ${l.for_soldier_name ? html`<div class="rf-for">👤 עבור <b>${l.for_soldier_name}</b></div>` : ''}
+        ${l.raw_text !== l.name ? html`<div class="sub rf-raw" style="margin:0">נכתב: "${l.raw_text}"</div>` : ''}
+        ${payCell ? html`<div style="margin-top:4px">${payCell}</div>` : ''}</td>
       <td data-label="כמות" class="num"><b>${l.quantity}</b></td>
       <td data-label="זמין במלאי" class="num">${l.item_id ? html`<span class="${l.available < l.quantity ? 'rf-short' : ''}">${l.available}</span>` : '—'}</td>
       <td data-label="החלטה"><div class="rf-dec" role="group" aria-label="החלטה">
@@ -1037,14 +1072,43 @@ async function refillDialog(id, after) {
     all('[data-rf-edit]').forEach((b) => b.addEventListener('click', async () => {
       if (!items) {
         try {
-          const p = await api('/platoons/' + r.platoon_id);
-          items = (await api('/items')).filter((i) => !i.platoon_id || i.platoon_id === p.id);
+          await loadSoldiers();
+          items = (await api('/items')).filter((i) => !i.platoon_id || i.platoon_id === r.platoon_id);
         } catch (err) { return toast(err.message, true); }
       }
       editing = Number(b.dataset.rfEdit);
+      paying = null;
       render();
     }));
-    $('[data-rf-cancel]')?.addEventListener('click', () => { editing = null; render(); });
+    all('[data-rf-pay]').forEach((b) => b.addEventListener('click', async () => {
+      try {
+        await loadSoldiers();
+        if (payee === undefined) payee = await api('/bit-payee');
+      } catch (err) { return toast(err.message, true); }
+      paying = Number(b.dataset.rfPay);
+      editing = null;
+      render();
+      $('#rf-pay-form [name=amount]')?.focus();
+    }));
+    all('[data-rf-cancel]').forEach((b) => b.addEventListener('click', () => { editing = null; paying = null; render(); }));
+    $('[data-rf-payee-edit]')?.addEventListener('click', () => { payee = { ...payee, editing: true }; render(); });
+    $('#rf-pay-form')?.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const f = e.target;
+      const btn = f.querySelector('[type=submit]');
+      guarded(btn, async () => {
+        try {
+          if (f.payee_phone) payee = await api('/bit-payee', { method: 'PUT', body: { phone: f.payee_phone.value, name: f.payee_name.value } });
+          const out = await api(`/refill-lines/${paying}/payment`, { method: 'POST',
+            body: { soldier_id: Number(f.soldier_id.value), amount: f.amount.value, note: f.note.value, notify: f.notify.checked } });
+          r = out.request;
+          paying = null;
+          done();
+          if (out.message) { modal.classList.remove('wide'); showMessageResult('💳 דרישת תשלום נשלחה לחייל', out.message); }
+          else { render(); toast(`💳 דרישת תשלום על ${fmtShekel(out.payment.amount)} נוספה לדף של ${out.payment.soldier_name}`); }
+        } catch (err) { toast(err.message, true); }
+      });
+    });
     $('#rf-line-form')?.addEventListener('submit', (e) => {
       e.preventDefault();
       const f = e.target;
@@ -1055,6 +1119,8 @@ async function refillDialog(id, after) {
       if (itemId !== l.item_id) body.item_id = itemId;
       if (f.name.value.trim() !== l.name || !itemId) body.name = f.name.value.trim();
       if (itemId && itemId !== l.item_id && f.name.value.trim() === l.name) delete body.name; // שם הפריט מהמלאי
+      const forId = f.for_soldier_id.value ? Number(f.for_soldier_id.value) : null;
+      if (forId !== (l.for_soldier_id ?? null)) body.for_soldier_id = forId;
       editing = null;
       call(`/refill-lines/${lineId}`, { method: 'PUT', body });
     });
@@ -1095,6 +1161,60 @@ function bindRefills(p, after) {
     tr.addEventListener('click', open);
     tr.addEventListener('keydown', (e) => { if (e.key === 'Enter') open(e); });
   });
+}
+
+// ---------- דרישות תשלום (ביט) ----------
+const PAY_STATUS = { open: ['⏳ ממתין לתשלום', 'open'], paid: ['✓ שולם', 'paid'], cancelled: ['בוטל', 'cancelled'] };
+/** פאנל "דרישות תשלום" בדף החייל: פריטים שנקנים עבורו (לא מהמלאי) והסכום להעברה בביט. */
+function paymentsPanel(s) {
+  const open = s.payments.filter((p) => p.status === 'open');
+  const total = open.reduce((t, p) => t + Number(p.amount), 0);
+  return html`<div class="panel pay-panel${open.length ? ' has-open' : ''}" id="soldier-payments" style="margin-top:16px">
+    <div class="actions" style="justify-content:space-between;align-items:center">
+      <h2 style="margin:0">💳 דרישות תשלום${open.length ? html` <span class="pay-total">לתשלום: ${fmtShekel(total)}</span>` : ''}</h2>
+      ${open.length && !READ_ONLY ? html`<button type="button" class="small edit-only" id="pay-remind" title="הודעה לחייל עם כל מה שפתוח והסכום להעברה בביט">📤 הודעת תשלום לחייל</button>` : ''}
+    </div>
+    <p class="sub">פריטים שאין במלאי ונקנים עבור ${s.first_name}, מתוך "מלא מחדש". החייל מעביר את הסכום בביט, ואז מסמנים "שולם".</p>
+    <table class="pay-table"><thead><tr><th>פריט</th><th class="num">כמות</th><th class="num">סכום</th><th>נדרש</th><th>מצב</th><th></th></tr></thead><tbody>
+      ${s.payments.map((p) => html`<tr class="pay-row ${p.status}">
+        <td data-label="פריט"><b>${p.item_name}</b>${p.note ? html`<div class="sub" style="margin:0">${p.note}</div>` : ''}
+          <div class="sub" style="margin:0">🔄 מלא מחדש · ${p.platoon_name ?? ''}${p.refill_created_at ? ` · ${fmtDate(p.refill_created_at)}` : ''}</div></td>
+        <td data-label="כמות" class="num">${p.quantity}</td>
+        <td data-label="סכום" class="num"><b>${fmtShekel(p.amount)}</b></td>
+        <td data-label="נדרש">${fmtDate(p.created_at)}${p.created_by_name ? html`<div class="sub" style="margin:0">ע"י ${p.created_by_name}</div>` : ''}</td>
+        <td data-label="מצב"><span class="pay-st ${PAY_STATUS[p.status][1]}">${PAY_STATUS[p.status][0]}</span>
+          ${p.paid_at ? html`<div class="sub" style="margin:0">${fmtDate(p.paid_at)}${p.paid_by_name ? ` · ${p.paid_by_name}` : ''}</div>` : ''}
+          ${p.cancelled_at ? html`<div class="sub" style="margin:0">${fmtDate(p.cancelled_at)}${p.cancelled_by_name ? ` · ${p.cancelled_by_name}` : ''}</div>` : ''}</td>
+        <td class="num row-actions edit-only">${p.status === 'open' ? html`<button type="button" class="small" data-pay-paid="${p.id}">✓ שולם</button>
+            <button type="button" class="small secondary danger-outline" data-pay-cancel="${p.id}">ביטול</button>`
+          : p.status === 'paid' ? html`<button type="button" class="small secondary" data-pay-unpaid="${p.id}" title="ביטול הסימון שולם">↩</button>` : ''}</td>
+      </tr>`)}
+    </tbody></table>
+  </div>`;
+}
+function bindPayments(s, after) {
+  const find = (id) => s.payments.find((p) => p.id === Number(id));
+  view.querySelectorAll('[data-pay-paid]').forEach((b) => b.addEventListener('click', () => guarded(b, async () => {
+    try { await api(`/payments/${b.dataset.payPaid}/paid`, { method: 'POST', body: { paid: true } }); toast('💳 סומן כשולם'); after(); } catch (err) { toast(err.message, true); }
+  })));
+  view.querySelectorAll('[data-pay-unpaid]').forEach((b) => b.addEventListener('click', async () => {
+    const p = find(b.dataset.payUnpaid);
+    if (!(await askConfirm(`לבטל את הסימון "שולם" על ${p.item_name} (${fmtShekel(p.amount)})?`, 'ביטול הסימון'))) return;
+    try { await api(`/payments/${p.id}/paid`, { method: 'POST', body: { paid: false } }); after(); } catch (err) { toast(err.message, true); }
+  }));
+  view.querySelectorAll('[data-pay-cancel]').forEach((b) => b.addEventListener('click', async () => {
+    const p = find(b.dataset.payCancel);
+    if (!(await askConfirm(`לבטל את דרישת התשלום על ${p.item_name} (${fmtShekel(p.amount)})? ההיסטוריה נשמרת.`, 'ביטול הדרישה'))) return;
+    try { await api(`/payments/${p.id}/cancel`, { method: 'POST' }); after(); } catch (err) { toast(err.message, true); }
+  }));
+  const remind = document.getElementById('pay-remind');
+  remind?.addEventListener('click', () => guarded(remind, async () => {
+    try {
+      const { message } = await api(`/soldiers/${s.id}/payment-message`, { method: 'POST' });
+      showMessageResult('💳 הודעת תשלום לחייל', message);
+      after();
+    } catch (err) { toast(err.message, true); }
+  }));
 }
 
 const LOSS_STATUS = {
@@ -1279,7 +1399,7 @@ async function renderPlatoon(platoonId) {
         ${p.soldiers.map((s) => html`
           <tr class="clickable${isGuardian(s) ? ' guardian-row' : ''}${s.items_lost ? ' lost-row' : ''}" data-href="#/soldier/${s.id}">
             <td class="num" data-confirm="${s.id}">${confirmMark(s)}</td>
-            <td>${isGuardian(s) ? raw(WINGS_SVG) : ''} ${s.first_name}${s.items_lost ? html` <span class="loss-mark" title="אובדן ציוד: ${s.items_lost} פריטים" aria-label="אובדן ציוד">🚫</span>` : ''}</td><td>${s.last_name}</td><td>${roleText(s)}</td>
+            <td>${isGuardian(s) ? raw(WINGS_SVG) : ''} ${s.first_name}${s.items_lost ? html` <span class="loss-mark" title="אובדן ציוד: ${s.items_lost} פריטים" aria-label="אובדן ציוד">🚫</span>` : ''}${s.payments_open ? html` <span class="pay-mark" title="${s.payments_open === 1 ? 'דרישת תשלום פתוחה' : `${s.payments_open} דרישות תשלום פתוחות`}" aria-label="דרישת תשלום פתוחה">💳</span>` : ''}</td><td>${s.last_name}</td><td>${roleText(s)}</td>
             <td class="mono">${s.personal_number ?? '—'}</td><td class="mono">${s.id_number ?? '—'}</td>
             <td class="mono">${fmtPhone(s.phone)}</td><td class="num">${s.items_signed}</td>
             <td class="num edit-only">${isGuardian(s) ? '' : html`<a class="btn small sign-link" href="#/soldier/${s.id}">החתמה / זיכוי</a>`}</td>
@@ -1641,6 +1761,7 @@ async function renderSoldier(soldierId) {
       </form>` : raw('<div class="empty">אין ציוד בחתימת החייל</div>')}
     </div>
 
+    ${s.payments.length ? paymentsPanel(s) : ''}
     ${s.losses.length ? html`<div class="panel losses-panel${s.losses.some((l) => l.active) ? ' has-losses' : ''}" id="soldier-losses" style="margin-top:16px">
       <h2>🚫 היסטוריית אובדן ציוד</h2>
       ${lossesTable(s.losses, { withSoldier: false })}
@@ -1934,6 +2055,7 @@ async function renderSoldier(soldierId) {
   });
 
   bindLossActions(() => renderSoldier(soldierId));
+  bindPayments(s, () => renderSoldier(soldierId));
   view.querySelector('[data-jump-soldier-losses]')?.addEventListener('click', (e) => {
     e.preventDefault();
     document.getElementById('soldier-losses').scrollIntoView({ behavior: 'smooth', block: 'start' });

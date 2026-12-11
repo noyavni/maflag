@@ -1,7 +1,7 @@
 // "שרת" שרץ בתוך הדפדפן: אותם נתיבי API כמו server/app.js, מעל אותה לוגיקה (store / auth).
 import { openDb } from '../server/db.js';
 import { seedDatabase } from '../server/seed.js';
-import { createStore, createAudit, buildEquipmentMessage, buildLossMessage, buildSummonMessage, buildRefillMessage, buildRefillUpdateMessage, noPhoneMessage, israelStamp, GUARDIAN_ROLE } from '../server/store.js';
+import { createStore, createAudit, buildEquipmentMessage, buildLossMessage, buildSummonMessage, buildRefillMessage, buildRefillUpdateMessage, buildPaymentMessage, noPhoneMessage, israelStamp, GUARDIAN_ROLE } from '../server/store.js';
 import { createAuth } from '../server/auth.js';
 import { ValidationError } from '../server/validate.js';
 import { whatsappLink } from '../server/notify.js';
@@ -171,7 +171,7 @@ export function createDemoApi({ confirmBase, shared = false, persistLocal = true
     if (!request.soldier_id) return [400, { error: 'החייל שקיבל את הבקשה כבר לא במערכת' }];
     const soldier = store.getSoldier(request.soldier_id);
     const kind = request.answered_at ? 'update' : 'request';
-    const body = kind === 'update' ? buildRefillUpdateMessage(request, refillUrl(request), { sender: ctx.user?.display_name })
+    const body = kind === 'update' ? buildRefillUpdateMessage(request, refillUrl(request), { sender: ctx.user?.display_name, payee: store.getBitPayee() })
       : buildRefillMessage(soldier, request.platoon_name, refillUrl(request), { sender: ctx.user?.display_name });
     const message = sendToSoldier(ctx, soldier, body);
     store.logRefillMessage(ctx.user, request.id, kind, message.status);
@@ -184,6 +184,26 @@ export function createDemoApi({ confirmBase, shared = false, persistLocal = true
   add('POST', '/refills/:id/close', (ctx, b, id) => store.closeRefill(ctx.user, id));
   add('PUT', '/refill-lines/:id', (ctx, b, id) => store.updateRefillLine(ctx.user, id, b ?? {}));
   add('DELETE', '/refill-lines/:id', (ctx, b, id) => store.deleteRefillLine(ctx.user, id));
+  // ---------- דרישות תשלום (ביט) ----------
+  const sendPaymentMessage = (ctx, soldierId) => {
+    const soldier = store.getSoldier(soldierId);
+    const open = soldier.payments.filter((p) => p.status === 'open');
+    if (!open.length) throw new ValidationError('אין לחייל דרישות תשלום פתוחות');
+    const message = sendToSoldier(ctx, soldier, buildPaymentMessage(soldier, open, store.getBitPayee(), { sender: ctx.user?.display_name }));
+    store.logPaymentMessage(ctx.user, soldier.id, open, message.status);
+    return message;
+  };
+  add('GET', '/bit-payee', () => store.getBitPayee());
+  add('PUT', '/bit-payee', (ctx, b) => store.setBitPayee(ctx.user, b ?? {}), { admin: true });
+  add('GET', '/payments', (ctx, b, id, qs) => store.listPayments({ open: qs.get('open') === '1' }));
+  add('POST', '/refill-lines/:id/payment', (ctx, b, id) => {
+    const out = store.createPayment(ctx.user, id, b ?? {});
+    const message = b?.notify ? sendPaymentMessage(ctx, out.soldier.id) : null;
+    return [201, { request: out.request, payment: out.payment, message }];
+  });
+  add('POST', '/payments/:id/paid', (ctx, b, id) => store.setPaymentPaid(ctx.user, id, b?.paid !== false));
+  add('POST', '/payments/:id/cancel', (ctx, b, id) => store.cancelPayment(ctx.user, id));
+  add('POST', '/soldiers/:id/payment-message', (ctx, b, id) => [201, { message: sendPaymentMessage(ctx, id) }]);
   add('POST', '/soldiers/:id/confirm', (ctx, b, id) => store.confirmByReply(ctx.user, id));
   add('POST', '/soldiers/:id/notify', (ctx, b, id) => [201, { message: notify(ctx.user, id, 'status', { transaction_id: null, lines: [] }) }]);
 

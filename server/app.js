@@ -1,7 +1,7 @@
 import express from 'express';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createStore, createAudit, buildEquipmentMessage, buildLossMessage, buildSummonMessage, buildRefillMessage, buildRefillUpdateMessage, noPhoneMessage, israelStamp, GUARDIAN_ROLE } from './store.js';
+import { createStore, createAudit, buildEquipmentMessage, buildLossMessage, buildSummonMessage, buildRefillMessage, buildRefillUpdateMessage, buildPaymentMessage, noPhoneMessage, israelStamp, GUARDIAN_ROLE } from './store.js';
 import { createAuth, parseCookies, SESSION_COOKIE } from './auth.js';
 import { whatsappLink } from './notify.js';
 import { ValidationError } from './validate.js';
@@ -270,7 +270,7 @@ export function createApp({ db, notifier, secureCookies = false, publicUrl = '',
     if (!request.soldier_id) return res.status(400).json({ error: 'החייל שקיבל את הבקשה כבר לא במערכת' });
     const soldier = store.getSoldier(request.soldier_id);
     const kind = request.answered_at ? 'update' : 'request';
-    const body = kind === 'update' ? buildRefillUpdateMessage(request, refillUrl(req, request), { sender: req.user?.display_name })
+    const body = kind === 'update' ? buildRefillUpdateMessage(request, refillUrl(req, request), { sender: req.user?.display_name, payee: store.getBitPayee() })
       : buildRefillMessage(soldier, request.platoon_name, refillUrl(req, request), { sender: req.user?.display_name });
     const message = await sendToSoldier(req, soldier, body);
     store.logRefillMessage(req.user, request.id, kind, message.status);
@@ -283,6 +283,27 @@ export function createApp({ db, notifier, secureCookies = false, publicUrl = '',
   api.post('/refills/:id/close', (req, res) => res.json(store.closeRefill(req.user, id(req))));
   api.put('/refill-lines/:id', (req, res) => res.json(store.updateRefillLine(req.user, id(req), req.body ?? {})));
   api.delete('/refill-lines/:id', (req, res) => res.json(store.deleteRefillLine(req.user, id(req))));
+  // ---------- דרישות תשלום (ביט) ----------
+  /** הודעת תשלום לחייל עם כל הדרישות הפתוחות שלו. */
+  async function sendPaymentMessage(req, soldierId) {
+    const soldier = store.getSoldier(soldierId);
+    const open = soldier.payments.filter((p) => p.status === 'open');
+    if (!open.length) throw new ValidationError('אין לחייל דרישות תשלום פתוחות');
+    const message = await sendToSoldier(req, soldier, buildPaymentMessage(soldier, open, store.getBitPayee(), { sender: req.user?.display_name }));
+    store.logPaymentMessage(req.user, soldier.id, open, message.status);
+    return message;
+  }
+  api.get('/bit-payee', (req, res) => res.json(store.getBitPayee()));
+  api.put('/bit-payee', adminOnly, (req, res) => res.json(store.setBitPayee(req.user, req.body ?? {})));
+  api.get('/payments', (req, res) => res.json(store.listPayments({ open: req.query.open === '1' })));
+  api.post('/refill-lines/:id/payment', async (req, res) => {
+    const out = store.createPayment(req.user, id(req), req.body ?? {});
+    const message = req.body?.notify ? await sendPaymentMessage(req, out.soldier.id) : null;
+    res.status(201).json({ request: out.request, payment: out.payment, message });
+  });
+  api.post('/payments/:id/paid', (req, res) => res.json(store.setPaymentPaid(req.user, id(req), req.body?.paid !== false)));
+  api.post('/payments/:id/cancel', (req, res) => res.json(store.cancelPayment(req.user, id(req))));
+  api.post('/soldiers/:id/payment-message', async (req, res) => res.status(201).json({ message: await sendPaymentMessage(req, id(req)) }));
   api.post('/soldiers/:id/confirm', (req, res) => res.json(store.confirmByReply(req.user, id(req))));
   api.get('/messages', (req, res) => res.json(store.listMessages(Math.min(Number(req.query.limit) || 100, 500))));
 

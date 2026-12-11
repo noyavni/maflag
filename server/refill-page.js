@@ -7,14 +7,15 @@ export function refillHtml(page, { sent = false } = {}) {
   let content;
   const form = (label, button) => `<form method="post">
       <label for="text">${label}</label>
-      <textarea id="text" name="text" rows="9" maxlength="4000" required placeholder="למשל:&#10;5 מחסניות&#10;2 שקי שינה&#10;אלונקה"></textarea>
+      <textarea id="text" name="text" rows="9" maxlength="4000" required placeholder="למשל:&#10;5 מחסניות&#10;2 שקי שינה&#10;אלונקה&#10;פנס ראש - יוסי כהן"></textarea>
+      <p class="hint">🛒 חייל רוצה שנקנה לו פריט שאין במלאי? רשמו את הפריט ואת <b>השם המלא של החייל</b>, למשל: <b>פנס ראש - יוסי כהן</b>. אם צריך לשלם, החייל יקבל הודעה עם הסכום להעברה בביט.</p>
       <button type="submit">${button}</button></form>`;
   if (!page) {
     content = '<h1>הקישור אינו תקף</h1><p>יש לפנות למפל"ג מסייעת.</p>';
   } else {
     const list = page.lines.length ? `<ul class="lines">${page.lines.map((l) => {
       const [t, c] = ST[l.decision] ?? ['⏳ בבדיקה', 'open'];
-      return `<li><span>${esc(l.name)}${l.quantity > 1 ? ` × ${l.quantity}` : ''}</span><b class="${c}">${t}</b></li>`;
+      return `<li><span>${esc(l.name)}${l.quantity > 1 ? ` × ${l.quantity}` : ''}${l.for_soldier_name ? `<small> · ל${esc(l.for_soldier_name)}</small>` : ''}${l.amount ? `<small> · 💳 ${esc(l.amount)} ₪</small>` : ''}</span><b class="${c}">${t}</b></li>`;
     }).join('')}</ul>` : '';
     if (page.state === 'open') {
       content = `<h1>דבר אליי, מה אתם צריכים? 🔄</h1>
@@ -37,6 +38,7 @@ main{max-width:480px;margin:0 auto;background:#fff;border:1px solid #d9ddd2;bord
 h1{font-size:1.35rem;margin:0 0 8px}label{display:block;font-weight:600;margin:14px 0 6px}
 textarea{width:100%;box-sizing:border-box;font:inherit;font-size:1.05rem;padding:10px;border:1px solid #c9cfbf;border-radius:8px;line-height:1.6}
 .muted{color:#5d6b5d;font-size:.9rem}
+.hint{background:#fff8e1;border:1px solid #f0d27a;border-radius:8px;padding:10px 12px;font-size:.92rem;line-height:1.5;margin:8px 0}
 button{width:100%;font:inherit;font-size:1.1rem;padding:14px;border:0;border-radius:8px;background:#4b5d3a;color:#fff;margin-top:12px}
 button:disabled{opacity:.6}
 .ok{background:#e8f3e3;border:1px solid #9cc28c;border-radius:8px;padding:14px;font-size:1.1rem;font-weight:600;text-align:center;margin-bottom:10px}

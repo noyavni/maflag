@@ -228,9 +228,34 @@ CREATE TABLE IF NOT EXISTS refill_lines (
   item_id         INTEGER,                     -- הפריט המתאים במלאי (אם נמצא)
   decision        TEXT,                        -- give: יקבל · later: לא לבינתיים · NULL: טרם הוחלט
   decided_at      TEXT,
-  decided_by      INTEGER
+  decided_by      INTEGER,
+  for_soldier_id  INTEGER,                     -- פריט שחייל רוצה שיקנו לו ("פנס ראש - יוסי כהן")
+  for_soldier_name TEXT
 );
 CREATE INDEX IF NOT EXISTS ix_refill_lines_request ON refill_lines(request_id);
+
+-- דרישת תשלום: פריט שאין במלאי ונקנה עבור חייל – החייל מעביר את הסכום בביט
+CREATE TABLE IF NOT EXISTS payment_requests (
+  id              INTEGER PRIMARY KEY,
+  soldier_id      INTEGER,                     -- NULL אם החייל נמחק מהמערכת
+  soldier_name    TEXT NOT NULL,
+  platoon_id      INTEGER,
+  platoon_name    TEXT,
+  refill_line_id  INTEGER,                     -- השורה ב"מלא מחדש" שממנה נוצרה הדרישה
+  refill_id       INTEGER,
+  item_name       TEXT NOT NULL,
+  quantity        INTEGER NOT NULL DEFAULT 1 CHECK (quantity > 0),
+  amount          REAL NOT NULL CHECK (amount > 0),   -- בשקלים
+  note            TEXT,
+  created_at      TEXT NOT NULL DEFAULT (strftime('%Y-%m-%d %H:%M:%f', 'now')),
+  created_by      INTEGER,
+  paid_at         TEXT,
+  paid_by         INTEGER,
+  cancelled_at    TEXT,
+  cancelled_by    INTEGER
+);
+CREATE INDEX IF NOT EXISTS ix_payments_soldier ON payment_requests(soldier_id);
+CREATE INDEX IF NOT EXISTS ix_payments_line ON payment_requests(refill_line_id);
 
 CREATE TABLE IF NOT EXISTS messages (
   id              INTEGER PRIMARY KEY,
@@ -301,6 +326,9 @@ function migrate(db) {
   if (!asgCols.includes('lost_note')) db.exec('ALTER TABLE assignments ADD COLUMN lost_note TEXT');
   // פריט שהוחתם כחלק מערכה מחלקתית – שם הערכה (לתצוגה ולזיכוי של כל הערכה)
   if (!asgCols.includes('kit_name')) db.exec('ALTER TABLE assignments ADD COLUMN kit_name TEXT');
+  const refillLineCols = db.prepare('PRAGMA table_info(refill_lines)').all().map((c) => c.name);
+  if (!refillLineCols.includes('for_soldier_id')) db.exec('ALTER TABLE refill_lines ADD COLUMN for_soldier_id INTEGER');
+  if (!refillLineCols.includes('for_soldier_name')) db.exec('ALTER TABLE refill_lines ADD COLUMN for_soldier_name TEXT');
   const platoonCols = db.prepare('PRAGMA table_info(platoons)').all().map((c) => c.name);
   // מפקד המחלקה (חייל מהמחלקה) – מקבל דיווחי אובדן ציוד בוואטסאפ
   if (!platoonCols.includes('commander_id')) db.exec('ALTER TABLE platoons ADD COLUMN commander_id INTEGER');

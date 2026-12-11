@@ -1137,3 +1137,50 @@ test('refill (מלא מחדש): message to the platoon sergeant, free text organ
   assert.equal(late.status, 409);
   assert.ok((await admin('/audit?category=refill')).data.some((a) => a.action === 'refill_answered' && !a.user_id));
 });
+
+test('refill payments: item for a soldier by full name, payment request on the soldier page, Bit message', async () => {
+  const platoon = (await admin('/platoons')).data[5];
+  const sgt = (await admin('/soldiers', { method: 'POST', body: { platoon_id: platoon.id, first_name: 'סמל', last_name: 'תשלום', personal_number: '7000982', phone: '0529998866', role: 'סמל מחלקה' } })).data;
+  const buyer = (await admin('/soldiers', { method: 'POST', body: { platoon_id: platoon.id, first_name: 'יוסי', last_name: 'קונה', personal_number: '7000983', phone: '0529998855' } })).data;
+  const r = (await operator(`/platoons/${platoon.id}/refill`, { method: 'POST', body: { soldier_id: sgt.id } })).data;
+  assert.ok(r.message.body.includes('השם המלא של החייל'), 'ההודעה לסמל מסבירה איך לרשום פריט לחייל');
+  let req = (await operator(`/refills/${r.request.id}/answer`, { method: 'POST', body: { text: 'פנס ראש טקטי - יוסי קונה\nכפפות טקטיות\nרצועה לנשק, יוסי קונה' } })).data;
+  const lamp = req.lines.find((l) => l.raw_text.startsWith('פנס ראש טקטי'));
+  const strap = req.lines.find((l) => l.raw_text.startsWith('רצועה לנשק'));
+  assert.equal(lamp.for_soldier_id, buyer.id);
+  assert.equal(strap.for_soldier_name, 'יוסי קונה');
+  assert.equal(req.lines.find((l) => l.name === 'כפפות טקטיות').for_soldier_id, null);
+  // בלי מספר ביט אי אפשר לדרוש תשלום; רק המנהל מגדיר אותו
+  assert.equal((await operator(`/refill-lines/${lamp.id}/payment`, { method: 'POST', body: { amount: 45 } })).status, 409);
+  assert.equal((await operator('/bit-payee', { method: 'PUT', body: { phone: '0521112233', name: 'נועה' } })).status, 403);
+  assert.equal((await admin('/bit-payee', { method: 'PUT', body: { phone: '052-111-2233', name: 'נועה' } })).data.phone, '0521112233');
+  // דרישת תשלום: עוברת לדף החייל, השורה מסומנת "יקבל", הודעה לחייל עם הסכום והביט
+  sent.length = 0;
+  const pay = await operator(`/refill-lines/${lamp.id}/payment`, { method: 'POST', body: { amount: '45', notify: true } });
+  assert.equal(pay.status, 201);
+  assert.equal(pay.data.payment.soldier_id, buyer.id);
+  assert.equal(pay.data.request.lines.find((l) => l.id === lamp.id).decision, 'give');
+  assert.ok(pay.data.message.body.includes('סה"כ לתשלום: 45 ₪') && pay.data.message.body.includes('052-1112233'));
+  assert.equal(sent[0].phone, '0529998855');
+  assert.equal((await operator(`/refill-lines/${lamp.id}/payment`, { method: 'POST', body: { amount: 45 } })).status, 409, 'אין שתי דרישות על אותה שורה');
+  await operator(`/refill-lines/${strap.id}/payment`, { method: 'POST', body: { amount: 19.9 } });
+  let soldier = (await operator(`/soldiers/${buyer.id}`)).data;
+  assert.deepEqual(soldier.payments.map((p) => [p.item_name, p.amount, p.status]), [[strap.name, 19.9, 'open'], [lamp.name, 45, 'open']]);
+  assert.ok((await operator(`/platoons/${platoon.id}`)).data.soldiers.find((s) => s.id === buyer.id).payments_open === 2);
+  // תזכורת עם כל הפתוחות
+  const remind = await operator(`/soldiers/${buyer.id}/payment-message`, { method: 'POST' });
+  assert.ok(remind.data.message.body.includes('סה"כ לתשלום: 64.90 ₪'));
+  // העדכון לסמל: מי צריך להעביר תשלום בביט ועל כמה
+  const upd = (await operator(`/refills/${req.id}/message`, { method: 'POST' })).data.message.body;
+  assert.ok(upd.includes('יוסי קונה – 64.90 ₪') && upd.includes('בביט ל-052-1112233 (נועה)'));
+  // שולם / ביטול
+  const lampPay = soldier.payments.find((p) => p.refill_line_id === lamp.id);
+  assert.equal((await operator(`/payments/${lampPay.id}/paid`, { method: 'POST', body: { paid: true } })).data.status, 'paid');
+  assert.equal((await operator(`/payments/${lampPay.id}/cancel`, { method: 'POST' })).status, 409);
+  const strapPay = soldier.payments.find((p) => p.refill_line_id === strap.id);
+  assert.equal((await operator(`/payments/${strapPay.id}/cancel`, { method: 'POST' })).data.status, 'cancelled');
+  assert.equal((await operator(`/refill-lines/${lamp.id}`, { method: 'DELETE' })).status, 409, 'לא מוחקים שורה עם דרישת תשלום');
+  soldier = (await operator(`/soldiers/${buyer.id}`)).data;
+  assert.deepEqual(soldier.payments.map((p) => p.status), ['cancelled', 'paid']);
+  assert.ok((await admin('/audit?category=payment')).data.some((a) => a.action === 'payment_paid'));
+});
