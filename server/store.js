@@ -29,7 +29,7 @@ export const AUDIT_CATEGORIES = [
   { key: 'sign', label: 'החתמות', actions: ['sign'] },
   { key: 'return', label: 'זיכויים', actions: ['return'] },
   { key: 'add', label: 'הוספות', actions: ['soldier_create', 'soldier_import', 'item_create', 'user_create', 'user_register', 'user_approve'] },
-  { key: 'update', label: 'עדכונים', actions: ['soldier_update', 'item_update', 'user_update', 'password_change', 'schedule_update', 'kit_update', 'platoon_update'] },
+  { key: 'update', label: 'עדכונים', actions: ['soldier_update', 'item_update', 'user_update', 'password_change', 'schedule_update', 'kit_update', 'platoon_update', 'platoon_kit'] },
   { key: 'loss', label: 'אובדן ציוד', actions: ['loss', 'loss_cancel', 'loss_judged', 'loss_received', 'loss_unreceived'] },
   { key: 'stock', label: 'עדכוני מלאי', actions: ['stock'] },
   { key: 'delete', label: 'מחיקות', actions: ['soldier_delete', 'item_delete', 'user_reject'] },
@@ -64,6 +64,40 @@ export function createAudit(db) {
 
 export function createStore(db) {
   const q = (sql) => db.prepare(sql);
+  /** שם הערכה המחלקתית שהשורה מוחתמת במסגרתה (אם יש). */
+  const kitName = (raw) => (String(raw?.kit_name ?? '').trim().slice(0, 80) || null);
+  const kitText = (lines) => lines.map((l) => (l.quantity > 1 ? `${l.name} × ${l.quantity}` : l.name)).join(', ') || 'ללא רכיבים';
+  /** ערכה לתצוגה: רכיבים עם שם, קטגוריה, זמינות; כמה ערכות שלמות זמינות כעת. */
+  const kitView = (k) => {
+    let raw = [];
+    try { raw = JSON.parse(k.items); } catch { raw = []; }
+    const items = raw.map((l) => {
+      const it = q('SELECT id FROM items WHERE id = ? AND deleted_at IS NULL').get(l.item_id);
+      return it ? { ...withAvailable(itemStock(it.id)), item_id: it.id, quantity: l.quantity } : null;
+    }).filter(Boolean);
+    const complete = items.length ? Math.min(...items.map((i) => Math.floor(i.available / i.quantity))) : 0;
+    return { id: k.id, platoon_id: k.platoon_id, name: k.name, items, complete_available: complete,
+      updated_at: k.updated_at, updated_by: k.updated_by_name ?? null };
+  };
+  /** בדיקת ערכה: שם (ייחודי במחלקה) ורכיבים – מהמלאי הכללי או מהציוד המחלקתי של אותה מחלקה. */
+  const validateKit = (platoon, input, selfId = null) => {
+    const name = String(input?.name ?? '').trim().slice(0, 80);
+    if (!name) throw new ValidationError('יש לתת שם לערכה');
+    if (q('SELECT 1 FROM platoon_kits WHERE platoon_id = ? AND name = ? AND id <> ?').get(platoon.id, name, selfId ?? 0))
+      throw new ValidationError(`כבר יש ב${platoon.name} ערכה בשם ${name}`, 409);
+    const raw = Array.isArray(input?.items) ? input.items : [];
+    const seen = new Set();
+    const lines = raw.map((l) => {
+      const item = requireItem(Number(l.item_id));
+      if (item.platoon_id && item.platoon_id !== platoon.id) throw new ValidationError(`${item.name} הוא ציוד ייעודי של ${item.platoon_name}`, 409);
+      const quantity = Number(l.quantity);
+      if (!Number.isInteger(quantity) || quantity < 1 || quantity > 999) throw new ValidationError(`כמות לא תקינה עבור ${item.name}`);
+      if (seen.has(item.id)) throw new ValidationError(`${item.name} מופיע בערכה פעמיים`);
+      seen.add(item.id);
+      return { item_id: item.id, quantity, name: item.name };
+    });
+    return { name, lines };
+  };
   /** פעולה נעולה: מאמתים את הסיסמה של המשתמש המחובר. */
   const requirePassword = (actor, password) => {
     const row = actor?.id ? q('SELECT password_hash FROM users WHERE id = ?').get(actor.id) : null;
@@ -195,7 +229,7 @@ export function createStore(db) {
         ? q(`SELECT ${SOLDIER_COLS} FROM soldiers s WHERE s.id = ? AND s.platoon_id = ?`).get(platoon.commander_id, platoon.id) ?? null : null;
       const byRole = chosen ? null : soldiers.find((x) => isCommanderRole(x.role)) ?? null;
       const commander = chosen ?? (byRole && { ...Object.fromEntries(Object.entries(byRole).filter(([k]) => !['confirm_status', 'confirmed_at', 'items_signed', 'items_lost'].includes(k))), by_role: true });
-      return { ...platoon, soldiers, equipment, losses: losses.filter((l) => !l.found_at), commander, loss_reset_at: lossResetAt() };
+      return { ...platoon, soldiers, equipment, kits: store.listPlatoonKits(platoon.id), losses: losses.filter((l) => !l.found_at), commander, loss_reset_at: lossResetAt() };
     },
 
     /** נתוני דו"ח הציוד של מחלקה: הציוד המחלקתי, וכל חייל עם הציוד שבחתימתו. */
@@ -215,6 +249,7 @@ export function createStore(db) {
         ...soldier,
         ...store.confirmationStatus(id),
         equipment: store.soldierEquipment(id),
+        kits: soldier.platoon_id ? store.listPlatoonKits(soldier.platoon_id) : [],
         losses: store.listLosses({ soldierId: id }),
         loss_reset_at: lossResetAt(),
         journal: q(`${journalSql} WHERE l.soldier_id = ? ORDER BY l.id DESC`).all(id),
@@ -226,7 +261,7 @@ export function createStore(db) {
     soldierEquipment(soldierId) {
       return q(`
         SELECT a.id AS assignment_id, a.item_id, i.name AS item_name, i.category, i.serialized,
-               a.quantity, u.serial, a.signed_at, a.lost_at, a.lost_note
+               a.quantity, u.serial, a.signed_at, a.lost_at, a.lost_note, a.kit_name
         FROM assignments a JOIN items i ON i.id = a.item_id
         LEFT JOIN item_units u ON u.id = a.unit_id
         WHERE a.soldier_id = ? ORDER BY i.category, i.name, u.serial`).all(soldierId)
@@ -626,19 +661,21 @@ export function createStore(db) {
             if (!unit) throw new ValidationError(`${item.name}: מספר סידורי ${serial} לא קיים במלאי`, 404);
             if (q('SELECT 1 FROM assignments WHERE unit_id = ?').get(unit.id))
               throw new ValidationError(`${item.name} מס' ${serial} כבר חתום על חייל אחר`, 409);
-            q('INSERT INTO assignments (soldier_id, item_id, unit_id, quantity, transaction_id) VALUES (?, ?, ?, 1, ?)')
-              .run(soldierId, item.id, unit.id, trx);
+            q('INSERT INTO assignments (soldier_id, item_id, unit_id, quantity, transaction_id, kit_name) VALUES (?, ?, ?, 1, ?, ?)')
+              .run(soldierId, item.id, unit.id, trx, kitName(raw));
             lineStmt.run(trx, item.id, 1, serial);
             signed.push({ item_name: item.name, quantity: 1, serial });
           } else {
             const qty = positiveInt(raw.quantity ?? 1, item.name);
             if (qty > item.available)
               throw new ValidationError(`${item.name}: במלאי זמינות רק ${item.available} יחידות`, 409);
-            const existing = q('SELECT id FROM assignments WHERE soldier_id = ? AND item_id = ? AND unit_id IS NULL')
-              .get(soldierId, item.id);
+            // אותו פריט כמותי מצטרף לשורה הקיימת – אם שתיהן מאותה ערכה (או בלי ערכה)
+            const kit = kitName(raw);
+            const existing = q('SELECT id FROM assignments WHERE soldier_id = ? AND item_id = ? AND unit_id IS NULL AND lost_at IS NULL AND COALESCE(kit_name, \'\') = ?')
+              .get(soldierId, item.id, kit ?? '');
             if (existing) q('UPDATE assignments SET quantity = quantity + ? WHERE id = ?').run(qty, existing.id);
-            else q('INSERT INTO assignments (soldier_id, item_id, quantity, transaction_id) VALUES (?, ?, ?, ?)')
-              .run(soldierId, item.id, qty, trx);
+            else q('INSERT INTO assignments (soldier_id, item_id, quantity, transaction_id, kit_name) VALUES (?, ?, ?, ?, ?)')
+              .run(soldierId, item.id, qty, trx, kit);
             lineStmt.run(trx, item.id, qty, null);
             signed.push({ item_name: item.name, quantity: qty, serial: null });
           }
@@ -1040,6 +1077,56 @@ export function createStore(db) {
 
     // ---------- ציוד לוחם מלא ----------
     /** רשימת הציוד שמוחתמת בלחיצה אחת. אם לא נשמרה רשימה – ברירת מחדל מתוך פריטי המלאי הקיימים. */
+    // ---------- ערכות מחלקתיות ----------
+    /** הערכות של מחלקה, עם פרטי כל רכיב וכמה ערכות שלמות אפשר להחתים עכשיו. */
+    listPlatoonKits(platoonId) {
+      return q(`SELECT k.*, u.display_name AS updated_by_name FROM platoon_kits k LEFT JOIN users u ON u.id = k.updated_by
+                WHERE k.platoon_id = ? ORDER BY k.id`).all(platoonId).map(kitView);
+    },
+
+    createPlatoonKit(actor, platoonId, input) {
+      const platoon = q('SELECT id, name FROM platoons WHERE id = ?').get(Number(platoonId));
+      if (!platoon) throw new ValidationError('מחלקה לא נמצאה', 404);
+      const { name, lines } = validateKit(platoon, input);
+      return tx(db, () => {
+        const id = Number(q('INSERT INTO platoon_kits (platoon_id, name, items, updated_by) VALUES (?, ?, ?, ?)')
+          .run(platoon.id, name, JSON.stringify(lines.map(({ item_id, quantity }) => ({ item_id, quantity }))), actor?.id ?? null).lastInsertRowid);
+        audit(actor, 'platoon_kit', { details: `ערכה חדשה ב${platoon.name}: ${name} – ${kitText(lines)}` });
+        return store.getPlatoonKit(id);
+      });
+    },
+
+    getPlatoonKit(id) {
+      const k = q(`SELECT k.*, u.display_name AS updated_by_name FROM platoon_kits k LEFT JOIN users u ON u.id = k.updated_by WHERE k.id = ?`).get(Number(id));
+      if (!k) throw new ValidationError('הערכה לא נמצאה', 404);
+      return kitView(k);
+    },
+
+    updatePlatoonKit(actor, id, input) {
+      const k = q('SELECT * FROM platoon_kits WHERE id = ?').get(Number(id));
+      if (!k) throw new ValidationError('הערכה לא נמצאה', 404);
+      const platoon = q('SELECT id, name FROM platoons WHERE id = ?').get(k.platoon_id);
+      const { name, lines } = validateKit(platoon, input, k.id);
+      return tx(db, () => {
+        q(`UPDATE platoon_kits SET name = ?, items = ?, updated_by = ?, updated_at = strftime('%Y-%m-%d %H:%M:%f', 'now') WHERE id = ?`)
+          .run(name, JSON.stringify(lines.map(({ item_id, quantity }) => ({ item_id, quantity }))), actor?.id ?? null, k.id);
+        // שינוי שם הערכה: גם הציוד שכבר חתום מתעדכן
+        if (name !== k.name) q('UPDATE assignments SET kit_name = ? WHERE kit_name = ? AND soldier_id IN (SELECT id FROM soldiers WHERE platoon_id = ?)').run(name, k.name, k.platoon_id);
+        audit(actor, 'platoon_kit', { details: `עדכון ${name !== k.name ? `${k.name} → ${name}` : name} (${platoon.name}): ${kitText(lines)}` });
+        return store.getPlatoonKit(k.id);
+      });
+    },
+
+    deletePlatoonKit(actor, id) {
+      const k = q('SELECT k.*, p.name AS platoon_name FROM platoon_kits k JOIN platoons p ON p.id = k.platoon_id WHERE k.id = ?').get(Number(id));
+      if (!k) throw new ValidationError('הערכה לא נמצאה', 404);
+      tx(db, () => {
+        // הציוד שכבר חתום נשאר אצל החיילים כפריטים רגילים
+        q('DELETE FROM platoon_kits WHERE id = ?').run(k.id);
+        audit(actor, 'platoon_kit', { details: `נמחקה ${k.name} (${k.platoon_name})` });
+      });
+    },
+
     getKit() {
       const row = q("SELECT s.value, s.updated_at, u.display_name AS updated_by FROM settings s LEFT JOIN users u ON u.id = s.updated_by WHERE s.key = 'fighter_kit'").get();
       let lines = [];

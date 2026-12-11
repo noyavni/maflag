@@ -160,6 +160,19 @@ CREATE TABLE IF NOT EXISTS losses (
 CREATE INDEX IF NOT EXISTS ix_losses_soldier ON losses(soldier_id);
 CREATE INDEX IF NOT EXISTS ix_losses_platoon ON losses(platoon_id);
 
+-- ערכות מחלקתיות: קבוצת פריטים שנחתמת כיחידה אחת (למשל "ערכת מרגמה").
+-- items: JSON של [{ item_id, quantity }]
+CREATE TABLE IF NOT EXISTS platoon_kits (
+  id          INTEGER PRIMARY KEY,
+  platoon_id  INTEGER NOT NULL REFERENCES platoons(id),
+  name        TEXT NOT NULL,
+  items       TEXT NOT NULL DEFAULT '[]',
+  created_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%d %H:%M:%f', 'now')),
+  updated_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%d %H:%M:%f', 'now')),
+  updated_by  INTEGER
+);
+CREATE INDEX IF NOT EXISTS ix_platoon_kits_platoon ON platoon_kits(platoon_id);
+
 CREATE TABLE IF NOT EXISTS messages (
   id              INTEGER PRIMARY KEY,
   soldier_id      INTEGER NOT NULL REFERENCES soldiers(id),
@@ -227,6 +240,8 @@ function migrate(db) {
   if (!asgCols.includes('lost_at')) db.exec('ALTER TABLE assignments ADD COLUMN lost_at TEXT');
   if (!asgCols.includes('lost_by')) db.exec('ALTER TABLE assignments ADD COLUMN lost_by INTEGER');
   if (!asgCols.includes('lost_note')) db.exec('ALTER TABLE assignments ADD COLUMN lost_note TEXT');
+  // פריט שהוחתם כחלק מערכה מחלקתית – שם הערכה (לתצוגה ולזיכוי של כל הערכה)
+  if (!asgCols.includes('kit_name')) db.exec('ALTER TABLE assignments ADD COLUMN kit_name TEXT');
   const platoonCols = db.prepare('PRAGMA table_info(platoons)').all().map((c) => c.name);
   // מפקד המחלקה (חייל מהמחלקה) – מקבל דיווחי אובדן ציוד בוואטסאפ
   if (!platoonCols.includes('commander_id')) db.exec('ALTER TABLE platoons ADD COLUMN commander_id INTEGER');
@@ -247,8 +262,35 @@ function migrate(db) {
   if (!userCols.includes('must_change_password')) db.exec('ALTER TABLE users ADD COLUMN must_change_password INTEGER NOT NULL DEFAULT 0');
   // שינוי שם: מחלקת "האמרים" נקראת מעכשיו פת"ן
   db.prepare('UPDATE platoons SET name = ? WHERE name = ?').run('פת"ן', 'האמרים');
+  seedPlatoonKits(db);
   db.exec('CREATE INDEX IF NOT EXISTS ix_audit_user ON audit_log(user_id, id)');
   db.exec('CREATE UNIQUE INDEX IF NOT EXISTS ux_transactions_token ON transactions(confirm_token) WHERE confirm_token IS NOT NULL');
+}
+
+/** שם ברירת המחדל לערכה הייעודית של כל מחלקה. */
+export function defaultKitName(platoonName) {
+  const n = String(platoonName ?? '');
+  if (n.includes('מרגמ')) return 'ערכת מרגמה';
+  if (n.includes('רחפ')) return 'ערכת רחפן';
+  if (n.includes('צלפ')) return 'ערכת צלף';
+  return `ערכת ${n}`;
+}
+
+/**
+ * פעם אחת: לכל מחלקה ערכה ייעודית משלה, עם הציוד המחלקתי שלה (אם יש). אפשר לערוך ולמחוק –
+ * ההגדרה platoon_kits_seeded מבטיחה שלא תיווצר מחדש.
+ */
+export function seedPlatoonKits(db) {
+  if (db.prepare("SELECT 1 FROM settings WHERE key = 'platoon_kits_seeded'").get()) return;
+  const platoons = db.prepare("SELECT id, name FROM platoons WHERE name <> 'לא משובץ' ORDER BY id").all();
+  if (!platoons.length) return; // מאגר חדש – המחלקות עוד לא נוצרו
+  for (const p of platoons) {
+    if (db.prepare('SELECT 1 FROM platoon_kits WHERE platoon_id = ?').get(p.id)) continue;
+    const items = db.prepare('SELECT id FROM items WHERE platoon_id = ? AND deleted_at IS NULL ORDER BY id').all(p.id)
+      .map((i) => ({ item_id: i.id, quantity: 1 }));
+    db.prepare('INSERT INTO platoon_kits (platoon_id, name, items) VALUES (?, ?, ?)').run(p.id, defaultKitName(p.name), JSON.stringify(items));
+  }
+  db.prepare("INSERT INTO settings (key, value) VALUES ('platoon_kits_seeded', '1')").run();
 }
 
 /** מריץ פונקציה בתוך טרנזקציה: הכל או כלום. */

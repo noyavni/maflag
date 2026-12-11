@@ -949,3 +949,47 @@ test('lost items: judged / received, reminders to contact the סמג"ד, and rec
   assert.equal(rep.data.item.serialized, true);
   assert.equal((await operator('/losses/999999/report')).status, 404);
 });
+
+test('platoon kits: each platoon gets its own kit; edit/create/delete; signed as one unit, returned item by item', async () => {
+  const platoons = (await admin('/platoons')).data;
+  const mortar = platoons.find((p) => p.name.includes('מרגמ')) ?? platoons[0];
+  let p = (await admin('/platoons/' + mortar.id)).data;
+  assert.ok(p.kits.length >= 1, 'ערכה ייעודית נוצרה למחלקה');
+  const kit = p.kits[0];
+  // רכיב מחלקתי חדש + רכיב מהמלאי הכללי
+  const barrel = (await admin('/items', { method: 'POST', body: { name: 'קנה מרגמה בדיקה', category: 'מרגמה', serialized: true, serials: ['MB-1', 'MB-2'], platoon_id: mortar.id } })).data;
+  const general = (await admin('/items')).data.find((i) => !i.platoon_id && !i.serialized && i.available >= 5);
+  const other = platoons.find((x) => x.id !== mortar.id);
+  const foreign = (await admin('/items', { method: 'POST', body: { name: 'ציוד זר בדיקה', category: 'x', quantity: 2, platoon_id: other.id } })).data;
+  assert.equal((await admin('/kits/' + kit.id, { method: 'PUT', body: { name: kit.name, items: [{ item_id: foreign.id, quantity: 1 }] } })).status, 409);
+  assert.equal((await admin('/kits/' + kit.id, { method: 'PUT', body: { name: '', items: [] } })).status, 400);
+  const upd = await operator('/kits/' + kit.id, { method: 'PUT', body: { name: 'ערכת מרגמה', items: [{ item_id: barrel.id, quantity: 1 }, { item_id: general.id, quantity: 2 }] } });
+  assert.equal(upd.status, 200);
+  assert.equal(upd.data.items.length, 2);
+  assert.equal(upd.data.complete_available, 2);
+  // ערכה נוספת, שם כפול נחסם, מחיקה
+  const extra = await operator(`/platoons/${mortar.id}/kits`, { method: 'POST', body: { name: 'ערכת תצפית', items: [{ item_id: general.id, quantity: 1 }] } });
+  assert.equal(extra.status, 201);
+  assert.equal((await operator(`/platoons/${mortar.id}/kits`, { method: 'POST', body: { name: 'ערכת תצפית', items: [] } })).status, 409);
+  assert.equal((await operator('/kits/' + extra.data.id, { method: 'DELETE' })).status, 204);
+  // החתמה כיחידה אחת: השורות מסומנות בשם הערכה, ועוד פריט רגיל באותה חתימה
+  const soldier = (await admin('/soldiers', { method: 'POST', body: { platoon_id: mortar.id, first_name: 'ערכה', last_name: 'בדיקה', personal_number: '7000901' } })).data;
+  const r = await operator(`/soldiers/${soldier.id}/sign`, { method: 'POST', body: { notify: false, lines: [
+    { item_id: barrel.id, serial: 'MB-1', kit_name: 'ערכת מרגמה' }, { item_id: general.id, quantity: 2, kit_name: 'ערכת מרגמה' }, { item_id: general.id, quantity: 1 }] } });
+  assert.equal(r.status, 201);
+  let eq = (await admin('/soldiers/' + soldier.id)).data.equipment;
+  assert.equal(eq.filter((e) => e.kit_name === 'ערכת מרגמה').length, 2);
+  assert.equal(eq.find((e) => e.item_id === general.id && !e.kit_name).quantity, 1);
+  assert.equal((await admin('/soldiers/' + soldier.id)).data.kits[0].name, 'ערכת מרגמה');
+  // שינוי שם הערכה מעדכן גם את מה שכבר חתום
+  await operator('/kits/' + kit.id, { method: 'PUT', body: { name: 'ערכת מרגמה 81', items: upd.data.items.map((i) => ({ item_id: i.item_id, quantity: i.quantity })) } });
+  eq = (await admin('/soldiers/' + soldier.id)).data.equipment;
+  assert.equal(eq.filter((e) => e.kit_name === 'ערכת מרגמה 81').length, 2);
+  // זיכוי פריט אחד מתוך הערכה
+  const one = eq.find((e) => e.item_id === barrel.id);
+  assert.equal((await operator(`/soldiers/${soldier.id}/return`, { method: 'POST', body: { lines: [{ assignment_id: one.assignment_id }], notify: false } })).status, 201);
+  eq = (await admin('/soldiers/' + soldier.id)).data.equipment;
+  assert.ok(!eq.some((e) => e.item_id === barrel.id));
+  assert.equal(eq.filter((e) => e.kit_name).length, 1);
+  assert.ok((await admin('/audit?category=update')).data.some((a) => a.action === 'platoon_kit'));
+});

@@ -157,7 +157,7 @@ const ACTION_LABEL = {
   sign: ['חתימה', 'sign'], return: ['זיכוי', 'return'], stock: ['עדכון מלאי', 'stock'],
   soldier_create: ['הוספת חייל', ''], soldier_update: ['עדכון פרטים', ''], soldier_delete: ['מחיקת חייל', 'low'],
   item_create: ['פריט חדש', 'stock'], item_update: ['עריכת פריט', 'stock'], item_delete: ['מחיקת פריט', 'low'],
-  schedule_update: ['יום גיוס/שחרור', 'confirm'], loss: ['אובדן ציוד', 'low'], loss_cancel: ['ביטול אובדן', ''], loss_judged: ['נשפט / לא נשפט', ''], loss_received: ['פריט שאבד התקבל', 'confirm'], loss_unreceived: ['ביטול קבלה', 'low'],
+  schedule_update: ['יום גיוס/שחרור', 'confirm'], loss: ['אובדן ציוד', 'low'], loss_cancel: ['ביטול אובדן', ''], loss_judged: ['נשפט / לא נשפט', ''], loss_received: ['פריט שאבד התקבל', 'confirm'], loss_unreceived: ['ביטול קבלה', 'low'], platoon_kit: ['ערכה מחלקתית', ''],
   platoon_update: ['עדכון מחלקה', ''], kit_update: ['ציוד לוחם מלא', 'stock'], broadcast: ['הודעה כללית', 'sign'],
   message: ['הודעה', ''], login: ['כניסה', ''], logout: ['יציאה', ''],
   confirm: ['אישור החייל', 'confirm'],
@@ -949,6 +949,29 @@ async function renderPlatoon(platoonId) {
       ${p.losses.some((l) => !l.active) ? html`<details class="past-losses"><summary>היסטוריה מתקופות קודמות (${p.losses.filter((l) => !l.active).length})</summary>
         ${lossesTable(p.losses.filter((l) => !l.active))}</details>` : ''}
     </div>
+    <div class="panel kits-panel" id="kits" style="margin-top:16px">
+      <div class="actions" style="justify-content:space-between">
+        <h2>🧰 ערכות מחלקתיות של ${p.name}</h2>
+        <button type="button" class="secondary small edit-only" id="new-kit">+ ערכה חדשה</button>
+      </div>
+      <p class="sub" style="margin:0 0 12px">ערכה = קבוצת פריטים שנחתמת כיחידה אחת. אחרי ההחתמה אפשר להוסיף פריטים, ולזכות על כל פריט בנפרד או על הערכה כולה.</p>
+      ${p.kits.length ? html`<div class="kit-cards">${p.kits.map((k) => html`
+        <div class="kit-card">
+          <div class="kit-card-head">
+            <b>🧰 ${k.name}</b>
+            <span class="badge ${k.items.length ? (k.complete_available ? 'sent' : 'failed') : ''}">${k.items.length
+              ? (k.complete_available ? `${k.complete_available} ערכות שלמות זמינות` : 'אין ערכה שלמה במלאי') : 'אין רכיבים'}</span>
+          </div>
+          ${k.items.length ? html`<ul class="kit-parts">${k.items.map((i) => html`<li><span>${i.name}${i.quantity > 1 ? ` × ${i.quantity}` : ''}</span>
+            <span class="sub" style="margin:0">${i.platoon_id ? 'מחלקתי' : 'מלאי כללי'} · ${stockCell(i)}</span></li>`)}</ul>`
+            : raw('<p class="empty" style="padding:8px 0">עדיין אין רכיבים בערכה – לחצו "עריכה" כדי להוסיף.</p>')}
+          <div class="actions edit-only">
+            <button type="button" class="small" data-kit-sign="${k.id}" ${k.items.length && p.soldiers.length ? '' : raw('disabled')}>החתמה</button>
+            <button type="button" class="small secondary" data-kit-edit="${k.id}">עריכה</button>
+            <button type="button" class="small secondary danger-outline" data-kit-del="${k.id}">מחיקה</button>
+          </div>
+        </div>`)}</div>` : raw('<div class="empty">אין עדיין ערכות למחלקה</div>')}
+    </div>
     <div class="panel" style="margin-top:16px">
       <h2>ציוד מחלקתי של ${p.name}</h2>
       <p class="sub" style="margin-bottom:12px">ציוד ששייך ל${p.name} בלבד: רק חיילי היחידה יכולים לחתום עליו. לחצו "החתמה" כדי להחתים פריט על חייל מהיחידה.</p>
@@ -1008,6 +1031,37 @@ async function renderPlatoon(platoonId) {
   });
   view.querySelectorAll('[data-edit-item]').forEach((b) => b.addEventListener('click', () =>
     editItemDialog(p.equipment.find((i) => i.id === Number(b.dataset.editItem)), () => renderPlatoon(platoonId)).catch((err) => toast(err.message, true))));
+  const reload = () => renderPlatoon(platoonId);
+  document.getElementById('new-kit').addEventListener('click', () => platoonKitDialog(p, null, reload).catch((err) => toast(err.message, true)));
+  view.querySelectorAll('[data-kit-edit]').forEach((b) => b.addEventListener('click', () =>
+    platoonKitDialog(p, p.kits.find((k) => k.id === Number(b.dataset.kitEdit)), reload).catch((err) => toast(err.message, true))));
+  view.querySelectorAll('[data-kit-del]').forEach((b) => b.addEventListener('click', async () => {
+    const k = p.kits.find((x) => x.id === Number(b.dataset.kitDel));
+    if (!await askConfirm(`למחוק את ${k.name}? ציוד שכבר הוחתם במסגרת הערכה נשאר אצל החיילים.`, 'מחיקת הערכה')) return;
+    try { await api('/kits/' + k.id, { method: 'DELETE' }); toast(`${k.name} נמחקה`); reload(); } catch (err) { toast(err.message, true); }
+  }));
+  view.querySelectorAll('[data-kit-sign]').forEach((b) => b.addEventListener('click', () => {
+    const k = p.kits.find((x) => x.id === Number(b.dataset.kitSign));
+    const soldiers = p.soldiers.filter((x) => !isGuardian(x));
+    openModal(html`<h2>החתמת ${k.name}</h2>
+      <p>בחרו חייל מ${p.name}. הערכה תיכנס לרשימת ההחתמה שלו (עם מספרים סידוריים שנבחרו אוטומטית), ושם אפשר להוסיף פריטים או להסיר לפני החתימה.</p>
+      <form id="kit-sign-form" class="stack">
+        <label>חייל<select name="soldier" required><option value="">בחרו חייל…</option>
+          ${soldiers.map((x) => html`<option value="${x.id}">${x.first_name} ${x.last_name}${x.role ? ` · ${x.role}` : ''}</option>`)}</select></label>
+        <div class="actions"><button type="submit">המשך להחתמה</button><button type="button" class="secondary" data-close>ביטול</button></div>
+      </form>`);
+    document.getElementById('kit-sign-form').addEventListener('submit', (e) => {
+      e.preventDefault();
+      const sid = e.target.soldier.value;
+      sessionStorage.setItem('maflag-pending-kit', `${sid}:${k.id}`);
+      modal.close();
+      location.hash = '#/soldier/' + sid;
+    });
+  }));
+  if (sessionStorage.getItem('maflag-scroll') === 'kits') {
+    sessionStorage.removeItem('maflag-scroll');
+    document.getElementById('kits').scrollIntoView({ block: 'start' });
+  }
   view.querySelectorAll('[data-del-unit-item]').forEach((b) => b.addEventListener('click', () =>
     deleteItemFlow(p.equipment.find((i) => i.id === Number(b.dataset.delUnitItem)), () => renderPlatoon(platoonId))));
   view.querySelectorAll('[data-sign-item]').forEach((b) => b.addEventListener('click', () =>
@@ -1024,6 +1078,87 @@ async function renderPlatoon(platoonId) {
 }
 
 // ---------- ציוד לוחם מלא: עריכת הרשימה ----------
+/**
+ * עריכת ערכה מחלקתית (או יצירת חדשה): שם, רכיבים מהמלאי הכללי / מהציוד המחלקתי וכמויות,
+ * והוספת רכיב חדש שלא קיים עדיין במלאי (נוצר כציוד מחלקתי של המחלקה).
+ */
+async function platoonKitDialog(p, kit, after) {
+  let allItems = await api('/items');
+  let name = kit?.name ?? '';
+  const lines = (kit?.items ?? []).map((i) => ({ item_id: i.item_id, name: i.name, serialized: i.serialized, quantity: i.quantity }));
+  const choosable = () => allItems.filter((i) => !i.platoon_id || i.platoon_id === p.id);
+  const draw = () => {
+    const used = new Set(lines.map((l) => l.item_id));
+    const opts = choosable().filter((i) => !used.has(i.id));
+    const own = opts.filter((i) => i.platoon_id), general = opts.filter((i) => !i.platoon_id);
+    openModal(html`<h2>🧰 ${kit ? `עריכת ${kit.name}` : `ערכה חדשה ל${p.name}`}</h2>
+      <label>שם הערכה<input id="pk-name" maxlength="80" value="${name}" placeholder="לדוגמה: ערכת מרגמה" required></label>
+      <h3 style="margin:14px 0 6px">רכיבים (${lines.length})</h3>
+      <table class="kit-edit"><tbody>
+      ${lines.length ? lines.map((l, k) => html`<tr><td>${l.name}${l.serialized ? html` <span class="badge">מס' סידורי</span>` : ''}</td>
+        <td class="num"><input type="number" min="1" max="999" value="${l.quantity}" data-pq="${k}" style="width:70px" aria-label="כמות"></td>
+        <td class="num"><button type="button" class="secondary small" data-pdel="${k}">הסר</button></td></tr>`)
+        : raw('<tr><td class="empty">עדיין אין רכיבים</td></tr>')}
+      </tbody></table>
+      <label style="margin-top:10px">הוספת רכיב קיים<select id="pk-add"><option value="">בחרו פריט…</option>
+        ${own.length ? html`<optgroup label="ציוד מחלקתי של ${p.name}">${own.map((i) => html`<option value="${i.id}">${i.name} · ${i.category}</option>`)}</optgroup>` : ''}
+        ${general.length ? html`<optgroup label="מלאי כללי">${general.map((i) => html`<option value="${i.id}">${i.name} · ${i.category}</option>`)}</optgroup>` : ''}
+      </select></label>
+      <details class="pk-new" style="margin-top:10px"><summary class="link-btn">+ רכיב חדש שלא קיים במלאי</summary>
+        <div class="stack" style="margin-top:8px">
+          <div class="row"><label style="flex:2">שם הרכיב<input id="pk-new-name" maxlength="80" placeholder="לדוגמה: קנה מרגמה"></label>
+            <label>קטגוריה<input id="pk-new-cat" maxlength="40" value="${p.name}"></label></div>
+          <div class="row"><label class="check"><input type="checkbox" id="pk-new-ser"> לפי מספר סידורי</label>
+            <label id="pk-new-qty-wrap">כמות במלאי<input id="pk-new-qty" type="number" min="0" value="0"></label>
+            <label id="pk-new-ser-wrap" hidden>מספרים סידוריים (מופרדים בפסיק)<input id="pk-new-serials" dir="ltr"></label></div>
+          <div><button type="button" class="secondary small" id="pk-new-add">יצירת הרכיב והוספה לערכה</button>
+            <span class="sub" style="margin:0">ייווצר כציוד מחלקתי של ${p.name}</span></div>
+        </div></details>
+      ${kit?.updated_at ? html`<p class="kit-note">עודכן לאחרונה ${fmtDate(kit.updated_at)}${kit.updated_by ? ` ע"י ${kit.updated_by}` : ''}</p>` : ''}
+      <div class="actions" style="margin-top:12px"><button id="pk-save">שמירת הערכה</button><button class="secondary" data-close>ביטול</button></div>`);
+    const nameInp = modalBody.querySelector('#pk-name');
+    nameInp.addEventListener('input', () => { name = nameInp.value; });
+    modalBody.querySelectorAll('[data-pq]').forEach((inp) => inp.addEventListener('change', () => { lines[Number(inp.dataset.pq)].quantity = Number(inp.value); }));
+    modalBody.querySelectorAll('[data-pdel]').forEach((b) => b.addEventListener('click', () => { lines.splice(Number(b.dataset.pdel), 1); draw(); }));
+    modalBody.querySelector('#pk-add').addEventListener('change', (e) => {
+      const it = allItems.find((i) => i.id === Number(e.target.value));
+      if (it) { lines.push({ item_id: it.id, name: it.name, serialized: it.serialized, quantity: 1 }); draw(); }
+    });
+    const ser = modalBody.querySelector('#pk-new-ser');
+    ser.addEventListener('change', () => {
+      modalBody.querySelector('#pk-new-qty-wrap').hidden = ser.checked;
+      modalBody.querySelector('#pk-new-ser-wrap').hidden = !ser.checked;
+    });
+    modalBody.querySelector('#pk-new-add').addEventListener('click', async (e) => {
+      const nm = modalBody.querySelector('#pk-new-name').value.trim();
+      if (!nm) return toast('יש לכתוב שם לרכיב', true);
+      e.target.disabled = true;
+      try {
+        const body = { name: nm, category: modalBody.querySelector('#pk-new-cat').value.trim() || p.name, serialized: ser.checked, platoon_id: p.id };
+        if (ser.checked) body.serials = modalBody.querySelector('#pk-new-serials').value.split(/[,\n]/).map((x) => x.trim()).filter(Boolean);
+        else body.quantity = Number(modalBody.querySelector('#pk-new-qty').value) || 0;
+        const it = await api('/items', { method: 'POST', body });
+        allItems = await api('/items');
+        lines.push({ item_id: it.id, name: it.name, serialized: it.serialized, quantity: 1 });
+        toast(`${it.name} נוסף לציוד המחלקתי ולערכה`);
+        draw();
+      } catch (err) { toast(err.message, true); e.target.disabled = false; }
+    });
+    modalBody.querySelector('#pk-save').addEventListener('click', async (e) => {
+      if (!name.trim()) return toast('יש לתת שם לערכה', true);
+      e.target.disabled = true;
+      try {
+        const body = { name: name.trim(), items: lines.map(({ item_id, quantity }) => ({ item_id, quantity })) };
+        await api(kit ? `/kits/${kit.id}` : `/platoons/${p.id}/kits`, { method: kit ? 'PUT' : 'POST', body });
+        modal.close();
+        toast(`${body.name} נשמרה`);
+        after();
+      } catch (err) { toast(err.message, true); e.target.disabled = false; }
+    });
+  };
+  draw();
+}
+
 async function kitDialog(allItems) {
   const kit = await api('/kit');
   const lines = kit.items.map((k) => ({ item_id: k.item_id, name: k.name, serialized: k.serialized, quantity: k.quantity }));
@@ -1097,6 +1232,10 @@ async function renderSoldier(soldierId) {
           <button type="button" id="add-kit" class="kit-btn">🎖️ ציוד לוחם מלא</button>
           <button type="button" id="edit-kit" class="link-btn">עריכת הרשימה</button>
         </div>
+        ${s.kits?.length ? html`<div class="kit-bar pkit-bar">
+          ${s.kits.map((k) => html`<button type="button" class="kit-btn pkit-btn" data-pkit="${k.id}" ${k.items.length ? '' : raw('disabled title="אין רכיבים בערכה – הוסיפו בעמוד המחלקה"')}>🧰 ${k.name}${k.items.length ? html` <span class="pkit-n">${k.items.length} רכיבים</span>` : ''}</button>`)}
+          <a class="link-btn" href="#/platoon/${s.platoon_id}" data-jump-kits>עריכת הערכות</a>
+        </div>` : ''}
         <form id="add-line" class="stack">
           <div class="row">
             <label style="flex:2">פריט
@@ -1129,7 +1268,7 @@ async function renderSoldier(soldierId) {
           ${s.equipment.map((e) => html`
             <tr class="${e.lost_at ? 'lost-item' : ''}">
               <td class="edit-only"><input type="checkbox" name="ret" value="${e.assignment_id}" ${e.lost_at ? raw('title="אבד – בזיכוי לא יחזור למחסן אלא ייגרע מהמלאי"') : ''}></td>
-              <td>${e.item_name}${e.lost_at ? html` <span class="lost-badge" title="${e.lost_note ?? ''}">אבד · ${fmtDate(e.lost_at)}</span> <span class="sub" style="margin:0">בזיכוי ייגרע מהמלאי</span>` : ''}</td><td>${e.category}</td>
+              <td>${e.item_name}${e.kit_name ? html` <span class="kit-tag" title="הוחתם כחלק מ${e.kit_name}">🧰 ${e.kit_name}</span>` : ''}${e.lost_at ? html` <span class="lost-badge" title="${e.lost_note ?? ''}">אבד · ${fmtDate(e.lost_at)}</span> <span class="sub" style="margin:0">בזיכוי ייגרע מהמלאי</span>` : ''}</td><td>${e.category}</td>
               <td class="mono">${e.serial ?? '—'}</td><td class="num">${e.quantity}</td>
               <td>${fmtDate(e.signed_at)}</td>
               <td class="num edit-only">${e.lost_at ? e.quantity : e.serialized || e.quantity === 1 ? '1' : raw(`<input type="number" name="q-${e.assignment_id}" min="1" max="${e.quantity}" value="${e.quantity}" style="width:70px">`)}</td>
@@ -1138,6 +1277,7 @@ async function renderSoldier(soldierId) {
         </table>
         <div class="actions edit-only" style="margin-top:12px">
           <button type="button" class="secondary small" id="select-all">סמן הכל</button>
+          ${[...new Set(s.equipment.filter((e) => e.kit_name && !e.lost_at).map((e) => e.kit_name))].map((n) => html`<button type="button" class="secondary small" data-select-kit="${n}">סמן את ${n}</button>`)}
           <button type="submit">זיכוי הפריטים המסומנים</button>
           <button type="button" class="secondary danger-outline" id="return-all">זיכוי כל הציוד</button>
           <button type="button" class="secondary" id="resend">שלח שוב הודעה עם רשימת הציוד</button>
@@ -1304,7 +1444,7 @@ async function renderSoldier(soldierId) {
 
   function drawCart() {
     document.getElementById('cart').innerHTML = cart.map((c, i) => html`
-      <tr><td>${c.name}${c.serial ? (serialLists[c.item_id] ? html` <label class="inline-serial">צ' <select data-serial-of="${i}">${raw(serialChoices(c, i))}</select></label>` : ` (צ' ${c.serial})`) : ''}</td><td class="num">${c.quantity}</td>
+      <tr><td>${c.name}${c.kit_name ? html` <span class="kit-tag">🧰 ${c.kit_name}</span>` : ''}${c.serial ? (serialLists[c.item_id] ? html` <label class="inline-serial">צ' <select data-serial-of="${i}">${raw(serialChoices(c, i))}</select></label>` : ` (צ' ${c.serial})`) : ''}</td><td class="num">${c.quantity}</td>
       <td class="num"><button type="button" class="secondary small" data-remove="${i}">הסר</button></td></tr>`).join('');
     document.querySelectorAll('[data-remove]').forEach((b) => b.addEventListener('click', () => {
       cart.splice(Number(b.dataset.remove), 1);
@@ -1327,48 +1467,75 @@ async function renderSoldier(soldierId) {
       .map((sn) => `<option ${sn === c.serial ? 'selected' : ''}>${esc(sn)}</option>`).join('');
   }
 
+  /**
+   * מוסיף רשימת פריטים (ציוד לוחם מלא / ערכה מחלקתית) לרשימת ההחתמה. מה שכבר בחתימה לא נוסף שוב.
+   * kitName: לערכה מחלקתית – השורות מסומנות בשמה, ו"כבר בחתימה" נספר רק מתוך אותה ערכה.
+   */
+  async function addListToCart(list, { kitName = null, label }) {
+    const held = {};
+    for (const eq of s.equipment) if (!kitName || eq.kit_name === kitName) held[eq.item_id] = (held[eq.item_id] ?? 0) + eq.quantity;
+    let added = 0;
+    const short = [];
+    const already = [];
+    for (const k of list) {
+      const item = itemById[k.item_id];
+      if (!item || (item.platoon_id && item.platoon_id !== s.platoon_id)) continue;
+      const mine = (c) => c.item_id === item.id && (c.kit_name ?? null) === kitName;
+      const inCart = cart.filter(mine).reduce((n, c) => n + c.quantity, 0);
+      const inCartAll = cart.filter((c) => c.item_id === item.id).reduce((n, c) => n + c.quantity, 0);
+      const need = k.quantity - (held[item.id] ?? 0) - inCart;
+      if (need <= 0) { if (held[item.id]) already.push(item.name); continue; }
+      if (item.serialized) {
+        serialLists[item.id] = await serialsOf(item.id);
+        const taken = new Set(cart.filter((c) => c.item_id === item.id).map((c) => c.serial));
+        const free = serialLists[item.id].filter((sn) => !taken.has(sn)).slice(0, need);
+        free.forEach((serial) => cart.push({ item_id: item.id, name: item.name, serial, quantity: 1, kit_name: kitName }));
+        added += free.length;
+        if (free.length < need) short.push(`${item.name} (חסרים ${need - free.length})`);
+      } else {
+        const qty = Math.min(need, item.available - inCartAll);
+        if (qty > 0) {
+          const existing = cart.find((c) => mine(c) && !c.serial);
+          if (existing) existing.quantity += qty;
+          else cart.push({ item_id: item.id, name: item.name, quantity: qty, kit_name: kitName });
+          added += qty;
+        }
+        if (qty < need) short.push(`${item.name} (חסרים ${need - Math.max(qty, 0)})`);
+      }
+    }
+    drawCart();
+    itemSelect.dispatchEvent(new Event('change'));
+    if (short.length) toast(`נוספו ${added} פריטים. אין מספיק במלאי: ${short.join(', ')}`, true);
+    else if (added) toast(`${label} נוסף לרשימה (${added} פריטים)${already.length ? ' · מה שכבר בחתימה לא נוסף שוב' : ''}${cart.some((c) => c.serial) ? '. מספרים סידוריים נבחרו – אפשר להחליף ברשימה' : ''}`);
+    else toast(`כל ${label} כבר בחתימת החייל או ברשימת ההחתמה`);
+  }
+
   // --- ציוד לוחם מלא: כל הרשימה נכנסת לרשימת ההחתמה בלחיצה אחת ---
   document.getElementById('add-kit').addEventListener('click', async (e) => {
     e.target.disabled = true;
     try {
       const kit = await api('/kit');
       if (!kit.items.length) return toast('רשימת "ציוד לוחם מלא" ריקה – לחצו "עריכת הרשימה"', true);
-      const held = {};
-      for (const eq of s.equipment) held[eq.item_id] = (held[eq.item_id] ?? 0) + eq.quantity;
-      let added = 0;
-      const short = [];
-      const already = [];
-      for (const k of kit.items) {
-        const item = itemById[k.item_id];
-        if (!item || (item.platoon_id && item.platoon_id !== s.platoon_id)) continue;
-        const inCart = cart.filter((c) => c.item_id === item.id).reduce((n, c) => n + c.quantity, 0);
-        const need = k.quantity - (held[item.id] ?? 0) - inCart;
-        if (need <= 0) { if (held[item.id]) already.push(item.name); continue; }
-        if (item.serialized) {
-          serialLists[item.id] = await serialsOf(item.id);
-          const taken = new Set(cart.filter((c) => c.item_id === item.id).map((c) => c.serial));
-          const free = serialLists[item.id].filter((sn) => !taken.has(sn)).slice(0, need);
-          free.forEach((serial) => cart.push({ item_id: item.id, name: item.name, serial, quantity: 1 }));
-          added += free.length;
-          if (free.length < need) short.push(`${item.name} (חסרים ${need - free.length})`);
-        } else {
-          const qty = Math.min(need, item.available - inCart);
-          if (qty > 0) {
-            const existing = cart.find((c) => c.item_id === item.id);
-            if (existing) existing.quantity += qty;
-            else cart.push({ item_id: item.id, name: item.name, quantity: qty });
-            added += qty;
-          }
-          if (qty < need) short.push(`${item.name} (חסרים ${need - Math.max(qty, 0)})`);
-        }
-      }
-      drawCart();
-      itemSelect.dispatchEvent(new Event('change'));
-      if (short.length) toast(`נוספו ${added} פריטים. אין מספיק במלאי: ${short.join(', ')}`, true);
-      else if (added) toast(`ציוד לוחם מלא נוסף לרשימה (${added} פריטים)${already.length ? ' · מה שכבר בחתימה לא נוסף שוב' : ''}. מספרים סידוריים נבחרו – אפשר להחליף ברשימה`);
-      else toast('כל הציוד ברשימה כבר בחתימת החייל או ברשימת ההחתמה');
+      await addListToCart(kit.items, { label: 'ציוד לוחם מלא' });
     } catch (err) { toast(err.message, true); } finally { e.target.disabled = false; }
   });
+
+  // --- ערכות מחלקתיות: הערכה כולה נכנסת לרשימת ההחתמה כיחידה אחת; אפשר להוסיף עוד פריטים או להסיר ---
+  const addPlatoonKit = async (kitId, btn) => {
+    const kit = s.kits.find((k) => k.id === Number(kitId));
+    if (!kit) return;
+    if (btn) btn.disabled = true;
+    try { await addListToCart(kit.items, { kitName: kit.name, label: kit.name }); } catch (err) { toast(err.message, true); } finally { if (btn) btn.disabled = false; }
+  };
+  view.querySelectorAll('[data-pkit]').forEach((b) => b.addEventListener('click', () => addPlatoonKit(b.dataset.pkit, b)));
+  view.querySelector('[data-jump-kits]')?.addEventListener('click', () => sessionStorage.setItem('maflag-scroll', 'kits'));
+  // הגיעו מכפתור "החתמה" של ערכה בעמוד המחלקה
+  const pendingKit = sessionStorage.getItem('maflag-pending-kit');
+  if (pendingKit) {
+    sessionStorage.removeItem('maflag-pending-kit');
+    const [sid, kid] = pendingKit.split(':');
+    if (Number(sid) === s.id) addPlatoonKit(kid).then(() => document.getElementById('cart')?.scrollIntoView({ behavior: 'smooth', block: 'center' }));
+  }
   document.getElementById('edit-kit').addEventListener('click', () => kitDialog(items));
 
   lineForm.addEventListener('submit', (e) => {
@@ -1401,7 +1568,7 @@ async function renderSoldier(soldierId) {
     try {
       const result = await api(`/soldiers/${soldierId}/sign`, {
         method: 'POST',
-        body: { lines: cart.map((c) => (c.serial ? { item_id: c.item_id, serial: c.serial } : { item_id: c.item_id, quantity: c.quantity })) },
+        body: { lines: cart.map((c) => ({ ...(c.serial ? { item_id: c.item_id, serial: c.serial } : { item_id: c.item_id, quantity: c.quantity }), kit_name: c.kit_name })) },
       });
       showMessageResult('החתימה בוצעה והמלאי עודכן', result.message);
       renderSoldier(soldierId);
@@ -1425,6 +1592,13 @@ async function renderSoldier(soldierId) {
       const all = [...boxes].every((b) => b.checked);
       boxes.forEach((b) => (b.checked = !all));
     });
+    // סימון כל הפריטים של ערכה מחלקתית – לזיכוי הערכה כולה (או לבטל סימון ולזכות אחד אחד)
+    view.querySelectorAll('[data-select-kit]').forEach((btn) => btn.addEventListener('click', () => {
+      const boxes = [...returnForm.querySelectorAll('input[name=ret]')]
+        .filter((b) => s.equipment.find((e) => e.assignment_id === Number(b.value))?.kit_name === btn.dataset.selectKit && !b.disabled);
+      const all = boxes.every((b) => b.checked);
+      boxes.forEach((b) => (b.checked = !all));
+    }));
     const doReturn = async (lines, title) => {
       try {
         const result = await api(`/soldiers/${soldierId}/return`, { method: 'POST', body: { lines } });

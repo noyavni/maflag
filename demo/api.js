@@ -126,6 +126,9 @@ export function createDemoApi({ confirmBase, shared = false, persistLocal = true
     }
     return [201, { ...result, commander: c, message, soldier: store.getSoldier(id) }];
   });
+  add('POST', '/platoons/:id/kits', (ctx, b, id) => [201, store.createPlatoonKit(ctx.user, id, b ?? {})]);
+  add('PUT', '/kits/:id', (ctx, b, id) => store.updatePlatoonKit(ctx.user, id, b ?? {}));
+  add('DELETE', '/kits/:id', (ctx, b, id) => { store.deletePlatoonKit(ctx.user, id); return [204, null]; });
   add('GET', '/losses/:id/report', (ctx, b, id) => store.lossReport(id));
   add('PUT', '/losses/:id', (ctx, b, id) => store.setLossJudged(ctx.user, id, b.judged, b.password));
   add('POST', '/losses/:id/received', (ctx, b, id) => store.markLossReceived(ctx.user, id, b ?? {}));

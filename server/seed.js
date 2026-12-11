@@ -1,4 +1,5 @@
 import { israeliIdCheckDigit } from './validate.js';
+import { seedPlatoonKits } from './db.js';
 
 const FIRST_NAMES = [
   'נועם', 'איתי', 'יונתן', 'עומר', 'אורי', 'דניאל', 'אריאל', 'יהונתן', 'עידו', 'רועי',
@@ -132,5 +133,6 @@ export function seedDatabase(db, { platoons = PLATOON_NAMES, soldiersPerPlatoon 
     db.exec('ROLLBACK');
     throw err;
   }
+  seedPlatoonKits(db);
   return true;
 }
