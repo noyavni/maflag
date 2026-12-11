@@ -1,7 +1,7 @@
 // "שרת" שרץ בתוך הדפדפן: אותם נתיבי API כמו server/app.js, מעל אותה לוגיקה (store / auth).
 import { openDb } from '../server/db.js';
 import { seedDatabase } from '../server/seed.js';
-import { createStore, createAudit, buildEquipmentMessage, buildLossMessage, noPhoneMessage, israelStamp } from '../server/store.js';
+import { createStore, createAudit, buildEquipmentMessage, buildLossMessage, buildSummonMessage, noPhoneMessage, israelStamp, GUARDIAN_ROLE } from '../server/store.js';
 import { createAuth } from '../server/auth.js';
 import { ValidationError } from '../server/validate.js';
 import { whatsappLink } from '../server/notify.js';
@@ -135,6 +135,19 @@ export function createDemoApi({ confirmBase, shared = false, persistLocal = true
   add('POST', '/losses/:id/unreceive', (ctx, b, id) => store.unmarkLossReceived(ctx.user, id, b?.password));
   add('POST', '/losses/:id/found', (ctx, b, id) => store.cancelLoss(ctx.user, id));
   add('PUT', '/platoons/:id/commander', (ctx, b, id) => store.setCommander(ctx.user, id, b.soldier_id));
+  add('POST', '/soldiers/:id/summon', (ctx, b, id) => {
+    const soldier = store.getSoldier(id);
+    if (soldier.role === GUARDIAN_ROLE) return [400, { error: 'לא ניתן לזמן מלאך שומר' }];
+    const body = buildSummonMessage(soldier, b ?? {}, { sender: ctx.user?.display_name });
+    let message;
+    if (!soldier.phone) message = noPhoneMessage(soldier, body);
+    else {
+      const m = store.logMessage(ctx.user, { soldier_id: id, transaction_id: null, phone: soldier.phone, body, channel: 'simulated', status: 'simulated', quiet: true });
+      message = { ...m, whatsapp_url: shared ? whatsappLink(soldier.phone, body) : '#' };
+    }
+    store.auditSummon(ctx.user, id, b ?? {}, message.status);
+    return [201, { message }];
+  });
   add('POST', '/soldiers/:id/confirm', (ctx, b, id) => store.confirmByReply(ctx.user, id));
   add('POST', '/soldiers/:id/notify', (ctx, b, id) => [201, { message: notify(ctx.user, id, 'status', { transaction_id: null, lines: [] }) }]);
 

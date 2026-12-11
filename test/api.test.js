@@ -993,3 +993,22 @@ test('platoon kits: each platoon gets its own kit; edit/create/delete; signed as
   assert.equal(eq.filter((e) => e.kit_name).length, 1);
   assert.ok((await admin('/audit?category=update')).data.some((a) => a.action === 'platoon_kit'));
 });
+
+test('summon a soldier to come sign equipment: WhatsApp message with when / where / items / note, journaled', async () => {
+  const platoon = (await admin('/platoons')).data[1];
+  const soldier = (await admin('/soldiers', { method: 'POST', body: { platoon_id: platoon.id, first_name: 'זימון', last_name: 'בדיקה', personal_number: '7000951', phone: '0521234567' } })).data;
+  const r = await operator(`/soldiers/${soldier.id}/summon`, { method: 'POST', body: { when: 'מחר 15.12 בשעה 18:00', place: 'מחסן מפל"ג', items: ['ציוד לוחם מלא', 'ערכת מרגמה'], note: 'להביא חוגר' } });
+  assert.equal(r.status, 201);
+  const body = r.data.message.body;
+  for (const part of ['זימון לחתימה על ציוד', 'זימון בדיקה', '🕒 מתי: מחר 15.12 בשעה 18:00', '📍 איפה: מחסן מפל"ג', '• ערכת מרגמה', '📝 להביא חוגר']) assert.ok(body.includes(part), part);
+  assert.ok(r.data.message.whatsapp_url);
+  assert.ok((await admin(`/soldiers/${soldier.id}`)).data.messages.some((m) => m.body.includes('זימון לחתימה')));
+  const log = (await admin('/audit?category=message')).data;
+  assert.ok(log.some((a) => a.action === 'summon' && a.details.includes('זימון בדיקה')));
+  // בלי טלפון: לא נשלח, אבל ההודעה מוחזרת להעתקה
+  const noPhone = (await admin('/soldiers', { method: 'POST', body: { platoon_id: platoon.id, first_name: 'בלי', last_name: 'טלפון', personal_number: '7000952' } })).data;
+  const r2 = await operator(`/soldiers/${noPhone.id}/summon`, { method: 'POST', body: {} });
+  assert.equal(r2.status, 201);
+  assert.equal(r2.data.message.status, 'no_phone');
+  assert.ok(r2.data.message.body.includes('יש להגיע'));
+});

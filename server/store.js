@@ -34,7 +34,7 @@ export const AUDIT_CATEGORIES = [
   { key: 'stock', label: 'עדכוני מלאי', actions: ['stock'] },
   { key: 'delete', label: 'מחיקות', actions: ['soldier_delete', 'item_delete', 'user_reject'] },
   { key: 'confirm', label: 'אישורי חיילים', actions: ['confirm'] },
-  { key: 'message', label: 'הודעות', actions: ['message', 'broadcast'] },
+  { key: 'message', label: 'הודעות', actions: ['message', 'broadcast', 'summon'] },
   { key: 'session', label: 'כניסות ויציאות', actions: ['login', 'logout'] },
 ];
 /** ברירת המחדל של "ציוד לוחם מלא" (לפי שמות פריטים במלאי). */
@@ -1017,6 +1017,14 @@ export function createStore(db) {
       return { categories: AUDIT_CATEGORIES.map(({ key, label }) => ({ key, label })), users, soldiers };
     },
 
+    /** תיעוד זימון לחתימה ביומן (ההודעה עצמה נרשמת ב-logMessage). */
+    auditSummon(actor, soldierId, { when, items } = {}, status) {
+      const soldier = requireSoldier(soldierId);
+      const list = (Array.isArray(items) ? items : []).filter(Boolean);
+      audit(actor, 'summon', { soldier_id: soldier.id,
+        details: `זימון לחתימה: ${soldierText(soldier)}${when ? ` – ${String(when).slice(0, 80)}` : ''}${list.length ? ` (${list.slice(0, 10).join(', ')})` : ''}${status === 'no_phone' ? ' – אין טלפון, לא נשלח' : ''}` });
+    },
+
     logMessage(actor, { soldier_id, transaction_id, phone, body, channel, status, error, quiet = false }) {
       const id = Number(q(`INSERT INTO messages (soldier_id, transaction_id, phone, body, channel, status, error, user_id)
                            VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
@@ -1234,6 +1242,24 @@ function normalizeSerials(value) {
  *  replyConfirm: כשאין קישור אישור, החייל מאשר בתשובה "מאשר" בוואטסאפ.
  *  sender: השם המלא של המשתמש ששולח – ההודעה נפתחת ונחתמת בשמו הפרטי. */
 /** תשובה במקום הודעה, כשלחייל אין טלפון במערכת: ההודעה לא נשלחה ולא נרשמה. */
+/**
+ * זימון חייל להגיע לחתום על ציוד. input: { when, place, items: [שמות], note } – הכל לא חובה.
+ */
+export function buildSummonMessage(soldier, { when, place, items, note } = {}, { sender = null } = {}) {
+  const clean = (v, n = 200) => String(v ?? '').trim().slice(0, n);
+  const list = (Array.isArray(items) ? items : []).map((x) => clean(x, 80)).filter(Boolean).slice(0, 30);
+  const w = clean(when, 80), pl = clean(place, 80), nt = clean(note, 400);
+  return `${GREETING}\n(${soldier.first_name} ${soldier.last_name}${soldier.personal_number ? `, מ.א. ${soldier.personal_number}` : ''})\n\n`
+    + '📣 זימון לחתימה על ציוד\n'
+    + 'יש להגיע למפל"ג מסייעת כדי לחתום על ציוד.'
+    + (w ? `\n🕒 מתי: ${w}` : '')
+    + (pl ? `\n📍 איפה: ${pl}` : '')
+    + (list.length ? `\n\n📦 הציוד:\n${list.map((x) => `• ${x}`).join('\n')}` : '')
+    + (nt ? `\n\n📝 ${nt}` : '')
+    + '\n\nנא לאשר הגעה בהודעה חוזרת 🙏'
+    + `\n\n${senderSignature(sender)}`;
+}
+
 export const noPhoneMessage = (soldier, body) => ({
   status: 'no_phone', phone: null, body, soldier_id: soldier.id, soldier_name: `${soldier.first_name} ${soldier.last_name}`,
 });

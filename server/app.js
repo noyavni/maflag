@@ -1,7 +1,7 @@
 import express from 'express';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createStore, createAudit, buildEquipmentMessage, buildLossMessage, noPhoneMessage, israelStamp } from './store.js';
+import { createStore, createAudit, buildEquipmentMessage, buildLossMessage, buildSummonMessage, noPhoneMessage, israelStamp, GUARDIAN_ROLE } from './store.js';
 import { createAuth, parseCookies, SESSION_COOKIE } from './auth.js';
 import { whatsappLink } from './notify.js';
 import { ValidationError } from './validate.js';
@@ -222,6 +222,24 @@ export function createApp({ db, notifier, secureCookies = false, publicUrl = '',
   api.post('/soldiers/:id/notify', async (req, res) => {
     const soldierId = id(req);
     const message = await notifySoldier(req, soldierId, 'status', { transaction_id: null, lines: [] });
+    res.status(201).json({ message });
+  });
+  // זימון החייל להגיע לחתום על ציוד – הודעת וואטסאפ / SMS
+  api.post('/soldiers/:id/summon', async (req, res) => {
+    const soldierId = id(req);
+    const soldier = store.getSoldier(soldierId);
+    if (soldier.role === GUARDIAN_ROLE) return res.status(400).json({ error: 'לא ניתן לזמן מלאך שומר' });
+    const body = buildSummonMessage(soldier, req.body ?? {}, { sender: req.user?.display_name });
+    let message;
+    if (!soldier.phone) message = noPhoneMessage(soldier, body);
+    else {
+      let outcome;
+      try { outcome = await notifier.send(soldier.phone, body); } catch (err) { outcome = { status: 'failed', error: String(err.message || err) }; }
+      const m = store.logMessage(req.user, { soldier_id: soldierId, transaction_id: null, phone: soldier.phone, body,
+        channel: notifier.channel, status: outcome.status, error: outcome.error, quiet: true });
+      message = { ...m, whatsapp_url: whatsappLink(soldier.phone, body) };
+    }
+    store.auditSummon(req.user, soldierId, req.body ?? {}, message.status);
     res.status(201).json({ message });
   });
   api.post('/soldiers/:id/confirm', (req, res) => res.json(store.confirmByReply(req.user, id(req))));
