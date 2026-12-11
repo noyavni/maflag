@@ -654,3 +654,12 @@ dialog.wide { width: min(860px, 96vw); }
   .refill-table tr.rf-arrived { background: #dff0d8; border-color: #9cc98f; box-shadow: inset -4px 0 0 #2e7d32; }
   .refill-table tr.rf-arrived td { background: transparent; box-shadow: none; }
 }
+/* בקשה שלא סופקה במלואה – כל השורה בצהוב */
+.rf-ship.partial { background: #fff1b8; color: #7a5c00; }
+.refill-table tr.rf-partial td { background: #fff7d1; color: #4d3d00; }
+.refill-table tr.rf-partial:hover td { background: #fff0b3; }
+.refill-table tr.rf-partial td:first-child { box-shadow: inset -4px 0 0 #e0a800; }
+@media (max-width: 700px) {
+  .refill-table tr.rf-partial { background: #fff7d1; border-color: #f0d36b; box-shadow: inset -4px 0 0 #e0a800; }
+  .refill-table tr.rf-partial td { background: transparent; box-shadow: none; }
+}
