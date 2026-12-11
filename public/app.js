@@ -787,38 +787,83 @@ function wearTable(list, { withItem = true } = {}) {
         ${((d, by) => (d ? html`<div class="sub" style="margin:2px 0 0">${fmtDate(d)}${by ? ` · ${by}` : ''}</div>` : ''))(
           w.replaced_at ?? w.written_off_at ?? w.sent_at, w.replaced_by_name ?? w.written_off_by_name ?? w.sent_by_name)}</td>
       <td class="num row-actions lc-actions edit-only${w.pending ? '' : ' lc-hide'}">${w.pending ? html`
-        ${w.status === 'pending' ? html`<button type="button" class="small secondary" data-wear-sent="${w.id}" title="תיעוד: הפריט נשלח להחלפה (לא חובה)">נשלח להחלפה</button>` : ''}
-        <button type="button" class="small" data-wear-replaced="${w.id}" data-serialized="${w.serialized ? '1' : ''}" data-name="${itemLabel(w)}" title="הגיע פריט חדש – נכנס למלאי">הוחלף</button>
-        <button type="button" class="small secondary danger-outline" data-wear-off="${w.id}" data-name="${itemLabel(w)}" title="לא תהיה החלפה – הפריט יורד סופית מהמלאי">נגרע</button>` : ''}</td>
+        ${w.status === 'pending' ? html`<button type="button" class="small secondary" data-wear-sent="${w.id}" data-qty="${w.serialized ? 1 : w.quantity}" data-name="${itemLabel(w)}" title="תיעוד: הפריט נשלח להחלפה (לא חובה)">נשלח להחלפה</button>` : ''}
+        <button type="button" class="small" data-wear-replaced="${w.id}" data-serialized="${w.serialized ? '1' : ''}" data-qty="${w.serialized ? 1 : w.quantity}" data-name="${itemLabel(w)}" title="הגיע פריט חדש – נכנס למלאי">הוחלף</button>
+        <button type="button" class="small secondary danger-outline" data-wear-off="${w.id}" data-qty="${w.serialized ? 1 : w.quantity}" data-name="${itemLabel(w)}" title="לא תהיה החלפה – הפריט יורד סופית מהמלאי">נגרע</button>` : ''}</td>
     </tr>`)}
     </tbody></table>`;
 }
-/** כפתורי הפעולה בטבלאות הבלאי: נשלח להחלפה / הוחלף / נגרע. */
+/**
+ * כמה מתוך הבלאי מטפלים עכשיו (לא תמיד מחליפים את הכל). max=1 – בלי שאלה.
+ * מחזיר מספר, או null בביטול.
+ */
+function askWearQty(title, text, max, okLabel, danger = false) {
+  return new Promise((resolve) => {
+    openModal(html`<h2>${title}</h2><p class="sub" style="margin-top:0">${text}</p>
+      <form id="wear-qty-form" class="stack">
+        <label>כמה מתוך ${max}?<div class="qty-pick">
+          <button type="button" class="secondary" data-q="-1" aria-label="פחות">−</button>
+          <input name="quantity" type="number" min="1" max="${max}" value="${max}" required inputmode="numeric">
+          <button type="button" class="secondary" data-q="1" aria-label="יותר">+</button>
+          <button type="button" class="small secondary" data-q="all">הכל (${max})</button></div></label>
+        <p class="sub" data-rest style="margin:0"></p>
+        <div class="actions"><button type="submit" class="${danger ? 'danger' : ''}">${okLabel}</button><button type="button" class="secondary" data-cancel>ביטול</button></div>
+      </form>`);
+    const f = document.getElementById('wear-qty-form');
+    const input = f.quantity;
+    const rest = () => { const n = Number(input.value); f.querySelector('[data-rest]').textContent = n > 0 && n < max ? `${max - n} יישארו ברשימת הבלאי (ממתינים).` : ''; };
+    f.querySelectorAll('[data-q]').forEach((x) => x.addEventListener('click', () => {
+      input.value = x.dataset.q === 'all' ? max : Math.min(max, Math.max(1, Number(input.value || 0) + Number(x.dataset.q)));
+      rest();
+    }));
+    input.addEventListener('input', rest);
+    let answered = false;
+    const done = (v) => { answered = true; modal.close(); resolve(v); };
+    f.querySelector('[data-cancel]').onclick = () => done(null);
+    f.addEventListener('submit', (e) => { e.preventDefault(); done(Math.min(max, Math.max(1, Number(input.value)))); });
+    modal.addEventListener('close', () => { if (!answered) resolve(null); }, { once: true });
+  });
+}
+/** כפתורי הפעולה בטבלאות הבלאי: נשלח להחלפה / הוחלף / נגרע. בכמות של יותר מ-1 – בוחרים כמה. */
 function bindWearActions(after) {
+  const qtyBody = (n, max) => (n < max ? { quantity: n } : {});
   view.querySelectorAll('[data-wear-sent]').forEach((b) => b.addEventListener('click', () => guarded(b, async () => {
+    const max = Number(b.dataset.qty) || 1;
+    const n = max > 1 ? await askWearQty(`🔧 ${b.dataset.name} – נשלח להחלפה`, 'כמה יחידות נשלחו להחלפה?', max, 'נשלח להחלפה') : 1;
+    if (n == null) return;
     try {
-      await api(`/wear/${b.dataset.wearSent}/sent`, { method: 'POST', body: {} });
-      toast('סומן: נשלח להחלפה');
+      await api(`/wear/${b.dataset.wearSent}/sent`, { method: 'POST', body: qtyBody(n, max) });
+      toast(n < max ? `סומן: ${n} מתוך ${max} נשלחו להחלפה` : 'סומן: נשלח להחלפה');
       await after();
     } catch (err) { toast(err.message, true); }
   })));
   view.querySelectorAll('[data-wear-replaced]').forEach((b) => b.addEventListener('click', () => guarded(b, async () => {
     let serial;
+    const max = Number(b.dataset.qty) || 1;
+    let n = 1;
     if (b.dataset.serialized) {
       serial = await askText(`🔧 ${b.dataset.name} הוחלף`, 'המספר הסידורי של הפריט החדש שנכנס למלאי');
       if (serial == null || !serial.trim()) return;
+    } else if (max > 1) {
+      n = await askWearQty(`🔧 ${b.dataset.name} – הוחלף`, 'כמה יחידות הוחלפו? הפריטים השחוקים יוצאים, החדשים נכנסים למלאי וחוזרים להיות זמינים.', max, 'הוחלף');
+      if (n == null) return;
     } else if (!await askConfirm(`${b.dataset.name} הוחלף? הפריט השחוק יוצא, פריט חדש נכנס למלאי וחוזר להיות זמין.`, 'הוחלף')) return;
     try {
-      await api(`/wear/${b.dataset.wearReplaced}/replaced`, { method: 'POST', body: serial ? { serial: serial.trim() } : {} });
-      toast('הבלאי הוחלף – הפריט החדש נכנס למלאי');
+      await api(`/wear/${b.dataset.wearReplaced}/replaced`, { method: 'POST', body: serial ? { serial: serial.trim() } : qtyBody(n, max) });
+      toast(n < max ? `הוחלפו ${n} מתוך ${max} – ${max - n} עדיין ממתינים` : 'הבלאי הוחלף – הפריט החדש נכנס למלאי');
       await after();
     } catch (err) { toast(err.message, true); }
   })));
   view.querySelectorAll('[data-wear-off]').forEach((b) => b.addEventListener('click', () => guarded(b, async () => {
-    if (!await askConfirm(`לגרוע את ${b.dataset.name} סופית מהמלאי? לא תהיה החלפה, והפריט יורד מסה"כ המלאי.`, 'נגרע')) return;
+    const max = Number(b.dataset.qty) || 1;
+    let n = 1;
+    if (max > 1) {
+      n = await askWearQty(`🔧 ${b.dataset.name} – נגרע`, 'כמה יחידות לגרוע סופית מהמלאי? לא תהיה להן החלפה, והן יורדות מסה"כ המלאי.', max, 'נגרע', true);
+      if (n == null) return;
+    } else if (!await askConfirm(`לגרוע את ${b.dataset.name} סופית מהמלאי? לא תהיה החלפה, והפריט יורד מסה"כ המלאי.`, 'נגרע')) return;
     try {
-      await api(`/wear/${b.dataset.wearOff}/written-off`, { method: 'POST', body: {} });
-      toast('הפריט נגרע מהמלאי');
+      await api(`/wear/${b.dataset.wearOff}/written-off`, { method: 'POST', body: qtyBody(n, max) });
+      toast(n < max ? `נגרעו ${n} מתוך ${max}` : 'הפריט נגרע מהמלאי');
       await after();
     } catch (err) { toast(err.message, true); }
   })));

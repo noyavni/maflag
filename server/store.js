@@ -1217,24 +1217,45 @@ export function createStore(db) {
       return w;
     },
 
-    /** נשלח להחלפה (לגדוד / לטכני). לא חובה – רק לתיעוד. */
-    markWearSent(actor, id, { note } = {}) {
-      const w = store._pendingWear(id);
-      if (w.sent_at) throw new ValidationError('כבר סומן שנשלח להחלפה', 409);
+    /**
+     * טיפול בחלק מהכמות (לא תמיד מחליפים את כל הבלאי): הרשומה מתפצלת – הכמות שטופלה עוברת לרשומה חדשה,
+     * והשאר נשאר ברשומה המקורית במצב הקודם. מחזיר את הרשומה שבה מטפלים עכשיו.
+     */
+    _splitWear(w, quantity) {
+      if (quantity === undefined || quantity === null || quantity === '') return w;
+      const n = Number(quantity);
+      if (!Number.isInteger(n) || n < 1 || n > w.quantity) throw new ValidationError(`כמות לא תקינה – אפשר 1 עד ${w.quantity}`);
+      if (n === w.quantity) return w;
+      q('UPDATE wear SET quantity = quantity - ? WHERE id = ?').run(n, w.id);
+      const id = Number(q(`INSERT INTO wear (item_id, item_name, unit_id, serial, quantity, note, source, soldier_id, soldier_name, platoon_id, platoon_name,
+                                             reported_at, reported_by, sent_at, sent_by, sent_note)
+                           SELECT item_id, item_name, unit_id, serial, ?, note, source, soldier_id, soldier_name, platoon_id, platoon_name,
+                                  reported_at, reported_by, sent_at, sent_by, sent_note FROM wear WHERE id = ?`).run(n, w.id).lastInsertRowid);
+      return q('SELECT * FROM wear WHERE id = ?').get(id);
+    },
+
+    /** נשלח להחלפה (לגדוד / לטכני). לא חובה – רק לתיעוד. quantity: חלק מהכמות. */
+    markWearSent(actor, id, { note, quantity } = {}) {
+      const orig = store._pendingWear(id);
+      if (orig.sent_at) throw new ValidationError('כבר סומן שנשלח להחלפה', 409);
       const text = String(note ?? '').trim().slice(0, 200) || null;
+      let w = orig;
       tx(db, () => {
+        w = store._splitWear(orig, quantity);
         q(`UPDATE wear SET sent_at = strftime('%Y-%m-%d %H:%M:%f', 'now'), sent_by = ?, sent_note = ? WHERE id = ?`).run(actor?.id ?? null, text, w.id);
         audit(actor, 'wear_sent', { item_id: w.item_id, soldier_id: w.soldier_id,
-          details: `נשלח להחלפה: ${lineText(w)}${text ? ` – ${text}` : ''}` });
+          details: `נשלח להחלפה: ${lineText(w)}${w.id !== orig.id ? ` (${w.quantity} מתוך ${orig.quantity} – השאר ממתין)` : ''}${text ? ` – ${text}` : ''}` });
       });
       return store.getWear(w.id);
     },
 
     /** הוחלף: הפריט השחוק יוצא, פריט חדש נכנס למלאי. סדרתי – מספר סידורי חדש (כמו "התקבל" באובדן). */
-    markWearReplaced(actor, id, { serial } = {}) {
-      const w = store._pendingWear(id);
-      const item = requireItem(w.item_id);
+    markWearReplaced(actor, id, { serial, quantity } = {}) {
+      const orig = store._pendingWear(id);
+      const item = requireItem(orig.item_id);
       return tx(db, () => {
+        const w = store._splitWear(orig, quantity);
+        const part = w.id !== orig.id ? ` (${w.quantity} מתוך ${orig.quantity} – השאר ממתין להחלפה)` : '';
         let newSerial = null;
         if (item.serialized) {
           newSerial = String(serial ?? '').trim();
@@ -1246,23 +1267,25 @@ export function createStore(db) {
         q(`UPDATE wear SET replaced_at = strftime('%Y-%m-%d %H:%M:%f', 'now'), replaced_by = ?, new_serial = ?, unit_id = NULL WHERE id = ?`)
           .run(actor?.id ?? null, newSerial, w.id);
         audit(actor, 'wear_replaced', { item_id: w.item_id,
-          details: `בלאי הוחלף – פריט חדש נכנס למלאי: ${lineText(w)}${newSerial ? ` → צ' ${newSerial}` : ''}` });
+          details: `בלאי הוחלף – פריט חדש נכנס למלאי: ${lineText(w)}${newSerial ? ` → צ' ${newSerial}` : ''}${part}` });
         checkStock(actor);
         return store.getWear(w.id);
       });
     },
 
     /** נגרע: לא תהיה החלפה – הפריט יורד סופית מהמלאי. */
-    writeOffWear(actor, id, { note } = {}) {
-      const w = store._pendingWear(id);
+    writeOffWear(actor, id, { note, quantity } = {}) {
+      const orig = store._pendingWear(id);
       const text = String(note ?? '').trim().slice(0, 200) || null;
       return tx(db, () => {
+        const w = store._splitWear(orig, quantity);
+        const part = w.id !== orig.id ? ` (${w.quantity} מתוך ${orig.quantity} – השאר ממתין)` : '';
         if (w.unit_id) q('DELETE FROM item_units WHERE id = ?').run(w.unit_id);
         else q('UPDATE items SET total_qty = MAX(total_qty - ?, 0) WHERE id = ?').run(w.quantity, w.item_id);
         q(`UPDATE wear SET written_off_at = strftime('%Y-%m-%d %H:%M:%f', 'now'), written_off_by = ?, unit_id = NULL,
              note = COALESCE(?, note) WHERE id = ?`).run(actor?.id ?? null, text, w.id);
         audit(actor, 'wear_written_off', { item_id: w.item_id,
-          details: `בלאי נגרע סופית מהמלאי: ${lineText(w)}${text ? ` – ${text}` : ''}` });
+          details: `בלאי נגרע סופית מהמלאי: ${lineText(w)}${part}${text ? ` – ${text}` : ''}` });
         checkStock(actor);
         return store.getWear(w.id);
       });

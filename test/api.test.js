@@ -1086,6 +1086,32 @@ test('wear (בלאי): separate from losses; return as worn, stock "worn" count,
   assert.equal((await admin('/wear')).data.items.filter((w) => [bulk.id, ser.id].includes(w.item_id)).length, 1);
   const log = (await admin('/audit?category=wear')).data.map((a) => a.action);
   for (const a of ['wear', 'wear_sent', 'wear_replaced', 'wear_written_off']) assert.ok(log.includes(a), a);
+  // חלק מהכמות: לא תמיד מחליפים את כל הבלאי – הרשומה מתפצלת, והשאר נשאר ממתין
+  const big = (await operator(`/items/${bulk.id}/wear`, { method: 'POST', body: { quantity: 5 } })).data;
+  b = (await admin(`/items/${bulk.id}`)).data;
+  assert.deepEqual([b.total, b.worn, b.available], [8, 5, 2]);
+  assert.equal((await operator(`/wear/${big.id}/replaced`, { method: 'POST', body: { quantity: 6 } })).status, 400);
+  assert.equal((await operator(`/wear/${big.id}/replaced`, { method: 'POST', body: { quantity: 0 } })).status, 400);
+  const sentPart = (await operator(`/wear/${big.id}/sent`, { method: 'POST', body: { quantity: 3 } })).data;
+  assert.equal(sentPart.quantity, 3);
+  assert.equal(sentPart.status, 'sent');
+  const repPart = (await operator(`/wear/${sentPart.id}/replaced`, { method: 'POST', body: { quantity: 2 } })).data;
+  assert.deepEqual([repPart.quantity, repPart.status], [2, 'replaced']);
+  assert.ok(repPart.sent_at, 'החלק שהוחלף שומר את תאריך המשלוח');
+  b = (await admin(`/items/${bulk.id}`)).data;
+  assert.deepEqual([b.total, b.worn, b.available], [8, 3, 4]);
+  const pend = (await admin('/wear')).data.items.filter((w) => w.item_id === bulk.id).map((w) => [w.quantity, w.status]).sort();
+  assert.deepEqual(pend, [[1, 'sent'], [2, 'pending']]);
+  const offPart = (await operator(`/wear/${big.id}/written-off`, { method: 'POST', body: { quantity: 1 } })).data;
+  assert.deepEqual([offPart.quantity, offPart.status], [1, 'written_off']);
+  b = (await admin(`/items/${bulk.id}`)).data;
+  assert.deepEqual([b.total, b.worn, b.available], [7, 2, 4]); // יחידה שחוקה נגרעה – הזמין לא משתנה
+  // כשבוחרים את כל מה שנשאר – הרשומה עצמה מטופלת, בלי פיצול
+  const last = (await operator(`/wear/${big.id}/replaced`, { method: 'POST', body: { quantity: 1 } })).data;
+  assert.deepEqual([last.id, last.status], [big.id, 'replaced']);
+  assert.equal((await operator(`/wear/${sentPart.id}/replaced`, { method: 'POST', body: {} })).data.status, 'replaced');
+  assert.equal((await admin('/wear')).data.items.filter((w) => w.item_id === bulk.id).length, 0);
+  assert.ok((await admin('/audit?category=wear')).data.some((a) => a.details.includes('2 מתוך 3')));
 });
 
 test('refill (מלא מחדש): message to the platoon sergeant, free text organized into lines, give / later, history on the platoon page', async () => {
