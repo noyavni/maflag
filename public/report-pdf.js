@@ -547,3 +547,187 @@ export async function wearReportPdf(data, opts) {
   for (const canvas of pages) jpegs.push(await toJpeg(canvas));
   return buildPdf(jpegs);
 }
+
+/**
+ * דו"ח "מלא מחדש" של מחלקה: סיכום, סיכום לפי פריט, ופירוט כל בקשה – מה ביקשו, מה הוחלט, מה יצא ומה הסמל אישר שהגיע.
+ * data: { platoon_name, refills } (כמו בעמוד המחלקה). opts: כמו בשאר הדו"חות.
+ */
+export async function refillReportPdf(data, opts) {
+  try { await Promise.all([document.fonts.load(`24px ${FONT}`), document.fonts.load(`bold 24px ${FONT}`)]); } catch { /* גופן ברירת מחדל */ }
+  const logo = await loadImage(opts.logoUrl);
+  const BLUE = '#1f4a73', BLUE_LIGHT = '#e8f0f8', GREEN = '#2e6b2e', GREEN_LIGHT = '#dff0d8', YELLOW = '#7a5c00', YELLOW_LIGHT = '#fff7d1';
+  const pages = [];
+  let ctx, y;
+  const text = (s, x, yy, { size = 22, weight = 'normal', color = C.ink, align = 'right', maxWidth } = {}) => {
+    ctx.font = `${weight} ${size}px ${FONT}`;
+    ctx.fillStyle = color;
+    ctx.textAlign = align;
+    let str = String(s ?? '');
+    if (maxWidth && ctx.measureText(str).width > maxWidth) {
+      while (str.length > 1 && ctx.measureText(str + '…').width > maxWidth) str = str.slice(0, -1);
+      str += '…';
+    }
+    ctx.fillText(str, x, yy);
+  };
+  const rect = (x, yy, w, h, fill, stroke) => {
+    if (fill) { ctx.fillStyle = fill; ctx.fillRect(x, yy, w, h); }
+    if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = 1.5; ctx.strokeRect(x + 0.5, yy + 0.5, w - 1, h - 1); }
+  };
+  const title = `🔄 מלא מחדש – ${data.platoon_name}`;
+  const newPage = () => {
+    const canvas = document.createElement('canvas');
+    canvas.width = W; canvas.height = H;
+    ctx = canvas.getContext('2d');
+    ctx.direction = 'rtl';
+    rect(0, 0, W, H, '#fff');
+    const first = pages.length === 0;
+    const logoSize = first ? 130 : 84;
+    if (logo) ctx.drawImage(logo, RIGHT - logoSize, M - 20, logoSize, logoSize);
+    const tx = RIGHT - logoSize - 24;
+    text(opts.unitTitle, tx, M + (first ? 18 : 10), { size: first ? 24 : 20, color: C.muted });
+    text(title, tx, M + (first ? 66 : 48), { size: first ? 44 : 30, weight: 'bold', color: BLUE });
+    if (first) text(`הופק ${opts.nowText}${opts.user ? ` ע"י ${opts.user}` : ''}`, tx, M + 104, { size: 20, color: C.muted });
+    ctx.fillStyle = BLUE; ctx.fillRect(LEFT, first ? 205 : 170, CONTENT_W, 4);
+    pages.push(canvas);
+    y = first ? 250 : 210;
+  };
+  const ensure = (h) => { if (y + h > BOTTOM) { newPage(); return true; } return false; };
+  const table = (cols, rows, { rowH = 42, fill } = {}) => {
+    const scale = CONTENT_W / cols.reduce((n, c) => n + c.w, 0);
+    const xs = [];
+    let x = RIGHT;
+    for (const c of cols) { xs.push(x); x -= c.w * scale; }
+    const cell = (c, k, value, yy, opt) => {
+      const w = c.w * scale;
+      const ax = c.align === 'center' ? xs[k] - w / 2 : xs[k] - 12;
+      text(value, ax, yy, { align: c.align === 'center' ? 'center' : 'right', maxWidth: w - 24, ...opt });
+    };
+    const header = () => {
+      rect(LEFT, y, CONTENT_W, rowH, BLUE_LIGHT, C.line);
+      cols.forEach((c, k) => cell(c, k, c.title, y + rowH - 13, { size: 18, weight: 'bold', color: BLUE }));
+      y += rowH;
+    };
+    header();
+    rows.forEach((r, i) => {
+      if (ensure(rowH)) header();
+      rect(LEFT, y, CONTENT_W, rowH, fill?.(r) ?? (i % 2 ? '#fbfaf7' : '#fff'));
+      ctx.fillStyle = C.line; ctx.fillRect(LEFT, y + rowH - 1, CONTENT_W, 1);
+      cols.forEach((c, k) => cell(c, k, c.get(r, i), y + rowH - 13, { size: 20, ...(c.style?.(r) ?? {}) }));
+      y += rowH;
+    });
+  };
+  const when = (s) => (s ? opts.fmtDate(s).slice(0, -3) : '—');
+  const refills = data.refills ?? [];
+  const supply = (r) => {
+    const ships = r.shipments ?? [];
+    if (!ships.length) return null;
+    const shipped = r.lines.filter((l) => l.shipment_id).length;
+    if (shipped < r.lines.length) return 'partial';
+    return ships.every((s) => s.received_at) ? 'full' : 'transit';
+  };
+  const SUP = { full: ['✓ סופק במלואו – הסמל אישר', GREEN, GREEN_LIGHT], partial: ['⚠ סופק חלקית', YELLOW, YELLOW_LIGHT], transit: ['🚚 בדרך – ממתין לאישור הסמל', C.warn, '#fff4e0'] };
+  const STATUS = { waiting: 'ממתין שהסמל ימלא', answered: 'התקבלו דרישות', closed: 'טופל ונסגר', cancelled: 'בוטל' };
+  const lineState = (r, l) => {
+    const s = l.shipment_id ? r.shipments.find((x) => x.id === l.shipment_id) : null;
+    if (s) return s.received_at ? ['✓ הגיע', GREEN] : ['🚚 בדרך', C.warn];
+    if (l.decision === 'give') return [l.payment && !l.payment.purchased_at ? 'יקבל · ממתין לקנייה' : 'יקבל · טרם יצא', C.ink];
+    if (l.decision === 'later') return ['⏸ לא לבינתיים', C.muted];
+    return ['⏳ טרם הוחלט', C.muted];
+  };
+
+  newPage();
+  // סיכום
+  const allLines = refills.flatMap((r) => r.lines.map((l) => ({ r, l })));
+  const n = (f) => allLines.filter(f).length;
+  const sups = refills.map(supply);
+  const stats = [
+    ['בקשות', refills.length], ['פריטים שהתבקשו', allLines.length],
+    ['✓ יקבלו', n(({ l }) => l.decision === 'give')], ['⏸ לא לבינתיים', n(({ l }) => l.decision === 'later')],
+    ['🚚 יצאו למחלקה', n(({ l }) => l.shipment_id)], ['✓ הגיעו (אישור הסמל)', n(({ r, l }) => l.shipment_id && r.shipments.find((s) => s.id === l.shipment_id)?.received_at)],
+    ['בקשות שסופקו במלואן', sups.filter((s) => s === 'full').length], ['בקשות שסופקו חלקית', sups.filter((s) => s === 'partial').length],
+  ];
+  const boxW = (CONTENT_W - 3 * 16) / 4, boxH = 92;
+  stats.forEach(([label, value], i) => {
+    const col = i % 4, row = Math.floor(i / 4);
+    const x = RIGHT - (col + 1) * boxW - col * 16, yy = y + row * (boxH + 14);
+    rect(x, yy, boxW, boxH, i === 6 ? GREEN_LIGHT : i === 7 ? YELLOW_LIGHT : C.head, C.line);
+    text(value, x + boxW - 18, yy + 46, { size: 34, weight: 'bold', color: i === 6 ? GREEN : i === 7 ? YELLOW : BLUE });
+    text(label, x + boxW - 18, yy + 78, { size: 18, color: C.muted, maxWidth: boxW - 30 });
+  });
+  y += 2 * (boxH + 14) + 30;
+
+  if (!refills.length) {
+    text('עדיין לא נשלחו בקשות "מלא מחדש" למחלקה.', RIGHT, y + 26, { color: C.muted });
+  } else {
+    // סיכום לפי פריט
+    text('סיכום לפי פריט', RIGHT, y + 30, { size: 30, weight: 'bold', color: BLUE });
+    y += 52;
+    const byItem = new Map();
+    for (const { r, l } of allLines) {
+      const k = l.name;
+      const e = byItem.get(k) ?? { name: k, asked: 0, give: 0, later: 0, shipped: 0, arrived: 0 };
+      e.asked += l.quantity;
+      if (l.decision === 'give') e.give += l.quantity;
+      if (l.decision === 'later') e.later += l.quantity;
+      if (l.shipment_id) {
+        e.shipped += l.quantity;
+        if (r.shipments.find((s) => s.id === l.shipment_id)?.received_at) e.arrived += l.quantity;
+      }
+      byItem.set(k, e);
+    }
+    table([
+      { title: 'פריט', w: 36, get: (e) => e.name, style: () => ({ weight: 'bold' }) },
+      { title: 'התבקש', w: 12, align: 'center', get: (e) => e.asked },
+      { title: 'יקבלו', w: 12, align: 'center', get: (e) => e.give || '—' },
+      { title: 'לא לבינתיים', w: 14, align: 'center', get: (e) => e.later || '—' },
+      { title: 'יצא', w: 12, align: 'center', get: (e) => e.shipped || '—' },
+      { title: 'הגיע', w: 12, align: 'center', get: (e) => e.arrived || '—', style: (e) => (e.arrived ? { color: GREEN, weight: 'bold' } : {}) },
+    ], [...byItem.values()].sort((a, b) => b.asked - a.asked || a.name.localeCompare(b.name, 'he')));
+    y += 40;
+
+    // פירוט כל בקשה
+    ensure(160);
+    text('פירוט הבקשות', RIGHT, y + 30, { size: 30, weight: 'bold', color: BLUE });
+    y += 56;
+    for (const r of refills) {
+      ensure(200);
+      const sup = supply(r);
+      const [supText, supColor, supFill] = SUP[sup] ?? [STATUS[r.status], C.ink, C.head];
+      rect(LEFT, y, CONTENT_W, 92, supFill, C.line);
+      ctx.fillStyle = supColor; ctx.fillRect(RIGHT - 6, y, 6, 92);
+      text(`נשלחה ${when(r.created_at)} · ל${r.soldier_name ?? '—'}${r.created_by_name ? ` · ע"י ${r.created_by_name}` : ''}`, RIGHT - 20, y + 36, { size: 22, weight: 'bold', maxWidth: CONTENT_W - 360 });
+      text(`${r.kind === 'operational' ? '🔴 מבצעי' : r.kind === 'logistic' ? '📦 לוגיסטי' : ''}${r.answered_at ? ` · הסמל מילא ${when(r.answered_at)}${r.answered_by_name ? ` (הוזן ע"י ${r.answered_by_name})` : ''}` : ' · טרם מולא'}`,
+        RIGHT - 20, y + 72, { size: 19, color: C.muted, maxWidth: CONTENT_W - 360 });
+      text(supText, LEFT + 20, y + 36, { size: 20, weight: 'bold', color: supColor, align: 'left' });
+      text(STATUS[r.status], LEFT + 20, y + 72, { size: 18, color: C.muted, align: 'left' });
+      y += 104;
+      if (r.lines.length) {
+        table([
+          { title: 'פריט', w: 30, get: (l) => l.name, style: () => ({ weight: 'bold' }) },
+          { title: 'כמות', w: 8, align: 'center', get: (l) => l.quantity },
+          { title: 'עבור', w: 18, get: (l) => l.for_soldier_name ?? 'המחלקה' },
+          { title: 'תשלום', w: 12, align: 'center', get: (l) => (l.payment ? `${Number(l.payment.amount)} ₪` : '—') },
+          { title: 'מצב', w: 32, get: (l) => lineState(r, l)[0], style: (l) => ({ color: lineState(r, l)[1], weight: 'bold' }) },
+        ], r.lines, { rowH: 40 });
+      }
+      for (const s of r.shipments ?? []) {
+        ensure(34);
+        text(`🚚 יצא ${when(s.created_at)}${s.created_by_name ? ` ע"י ${s.created_by_name}` : ''} – ${s.received_at ? `✓ הסמל אישר הגעה ${when(s.received_at)}` : 'ממתין לאישור הסמל'}`,
+          RIGHT - 12, y + 28, { size: 18, color: s.received_at ? GREEN : C.warn, maxWidth: CONTENT_W - 24 });
+        y += 34;
+      }
+      y += 26;
+    }
+  }
+
+  pages.forEach((canvas, k) => {
+    ctx = canvas.getContext('2d');
+    ctx.direction = 'rtl';
+    ctx.fillStyle = C.line; ctx.fillRect(LEFT, H - 70, CONTENT_W, 1);
+    text(`עמוד ${k + 1} מתוך ${pages.length}`, LEFT, H - 40, { size: 18, color: C.muted, align: 'left' });
+    text(`${opts.unitTitle} · מלא מחדש – ${data.platoon_name}`, RIGHT, H - 40, { size: 18, color: C.muted });
+  });
+  const jpegs = [];
+  for (const canvas of pages) jpegs.push(await toJpeg(canvas));
+  return buildPdf(jpegs);
+}

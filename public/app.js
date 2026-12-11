@@ -866,6 +866,55 @@ function exportWearCsv(items) {
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
+/** מצב שורה ב"מלא מחדש" לדו"ח: יצא / הגיע / יקבל / לא לבינתיים. */
+function refillLineState(r, l) {
+  const s = l.shipment_id ? r.shipments.find((x) => x.id === l.shipment_id) : null;
+  if (s) return s.received_at ? 'הגיע (אישור הסמל)' : 'בדרך';
+  if (l.decision === 'give') return l.payment && !l.payment.purchased_at ? 'יקבל – ממתין לקנייה' : 'יקבל – טרם יצא';
+  return l.decision === 'later' ? 'לא לבינתיים' : 'טרם הוחלט';
+}
+/** דו"ח "מלא מחדש" של המחלקה לאקסל (CSV עם BOM לעברית): שורה לכל פריט בכל בקשה. */
+function exportRefillCsv(p) {
+  const cell = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+  const lines = [['תאריך הבקשה', 'נשלחה אל', 'נשלחה ע"י', 'סוג', 'הסמל מילא', 'מצב הבקשה', 'פריט', 'כמות', 'עבור', 'דרישת תשלום (₪)', 'מצב הפריט', 'יצא למחלקה', 'הסמל אישר הגעה']
+    .map(cell).join(',')];
+  for (const r of p.refills) {
+    const rows = r.lines.length ? r.lines : [null];
+    for (const l of rows) {
+      const s = l?.shipment_id ? r.shipments.find((x) => x.id === l.shipment_id) : null;
+      lines.push([fmtDate(r.created_at), r.soldier_name, r.created_by_name, r.kind === 'operational' ? 'מבצעי' : r.kind === 'logistic' ? 'לוגיסטי' : '',
+        r.answered_at ? fmtDate(r.answered_at) : '', REFILL_STATUS[r.status][0].replace(/^\S+\s/, ''),
+        l?.name ?? '', l?.quantity ?? '', l ? (l.for_soldier_name ?? 'המחלקה') : '', l?.payment ? Number(l.payment.amount) : '',
+        l ? refillLineState(r, l) : '', s ? fmtDate(s.created_at) : '', s?.received_at ? fmtDate(s.received_at) : ''].map(cell).join(','));
+    }
+  }
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob(['\ufeff' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' }));
+  a.download = `refill-${p.id}-${new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Jerusalem' })}.csv`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+/** דו"ח "מלא מחדש" של המחלקה כקובץ PDF. */
+async function exportRefillPdf(p, btn) {
+  const label = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = 'מכין דו"ח...';
+  try {
+    const { refillReportPdf } = await import('./report-pdf.js');
+    const nowUtc = new Date().toISOString().slice(0, 19).replace('T', ' ');
+    const blob = await refillReportPdf({ platoon_name: p.name, refills: p.refills }, {
+      user: currentUser?.display_name, logoUrl: 'logo.png', fmtDate, nowText: fmtDate(nowUtc).slice(0, -3), unitTitle: 'ימ"ח מסייעת · פלוגה מסייעת',
+    });
+    const day = fmtDate(nowUtc).replace(/[, ].*$/, '');
+    showPdfModal(blob, `דוח מלא מחדש ${p.name.replace(/["'״׳]/g, '')} ${day}.pdf`, `maflag-refill-${p.id}-${nowUtc.slice(0, 10)}.pdf`);
+  } catch (err) {
+    console.error(err);
+    toast(err.message || 'לא ניתן להפיק את הדו"ח', true);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = label;
+  }
+}
 /** דו"ח PDF של הבלאי הממתין להחלפה. */
 async function exportWearPdf(btn) {
   const label = btn.textContent;
@@ -933,7 +982,11 @@ function refillHistory(p) {
   return html`<div class="panel refill-panel" id="refills" style="margin-top:16px">
     <div class="actions" style="justify-content:space-between;align-items:center">
       <h2 style="margin:0">🔄 מלא מחדש – תיעוד (${p.refills.length})</h2>
-      <button class="small edit-only" data-refill-new>🔄 מלא מחדש</button>
+      <div class="actions">
+        ${p.refills.length ? html`<button class="small secondary" data-refill-pdf>📄 דו"ח מלא מחדש (PDF)</button>
+          <button class="small secondary" data-refill-csv>📊 לאקסל</button>` : ''}
+        <button class="small edit-only" data-refill-new>🔄 מלא מחדש</button>
+      </div>
     </div>
     <p class="sub">כל בקשה שנשלחה ל${p.name}: מתי נשלחה ההודעה מהמערכת ומתי הסמל מילא את הדרישות. לחצו על שורה לפירוט.</p>
     ${p.refills.length ? html`<table class="refill-table">
@@ -1211,6 +1264,8 @@ async function refillDialog(id, after) {
 /** מחבר את כפתורי "מלא מחדש" ואת שורות התיעוד בעמוד. */
 function bindRefills(p, after) {
   view.querySelectorAll('[data-refill-new]').forEach((b) => b.addEventListener('click', () => refillSendDialog(p, after)));
+  view.querySelector('[data-refill-pdf]')?.addEventListener('click', (e) => exportRefillPdf(p, e.currentTarget));
+  view.querySelector('[data-refill-csv]')?.addEventListener('click', () => exportRefillCsv(p));
   view.querySelectorAll('tr[data-refill]').forEach((tr) => {
     const open = (e) => { e.stopPropagation(); refillDialog(Number(tr.dataset.refill), after); };
     tr.addEventListener('click', open);
