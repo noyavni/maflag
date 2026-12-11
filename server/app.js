@@ -262,7 +262,7 @@ export function createApp({ db, notifier, secureCookies = false, publicUrl = '',
   const refillUrl = (req, r) => `${baseUrl(req)}/r/${r.token}`;
   api.post('/platoons/:id/refill', async (req, res) => {
     const { request, soldier } = store.createRefill(req.user, id(req), req.body ?? {});
-    const message = await sendToSoldier(req, soldier, buildRefillMessage(soldier, request.platoon_name, refillUrl(req, request), { sender: req.user?.display_name, deadline: request.logistic_deadline }));
+    const message = await sendToSoldier(req, soldier, buildRefillMessage(soldier, request.platoon_name, refillUrl(req, request), { sender: req.user?.display_name }));
     res.status(201).json({ request, message: { ...message, refill_url: refillUrl(req, request) } });
   });
   api.post('/refills/:id/message', async (req, res) => {
@@ -271,7 +271,7 @@ export function createApp({ db, notifier, secureCookies = false, publicUrl = '',
     const soldier = store.getSoldier(request.soldier_id);
     const kind = request.answered_at ? 'update' : 'request';
     const body = kind === 'update' ? buildRefillUpdateMessage(request, refillUrl(req, request), { sender: req.user?.display_name, payee: store.getBitPayee() })
-      : buildRefillMessage(soldier, request.platoon_name, refillUrl(req, request), { sender: req.user?.display_name, deadline: request.logistic_deadline });
+      : buildRefillMessage(soldier, request.platoon_name, refillUrl(req, request), { sender: req.user?.display_name });
     const message = await sendToSoldier(req, soldier, body);
     store.logRefillMessage(req.user, request.id, kind, message.status);
     res.status(201).json({ message: { ...message, refill_url: refillUrl(req, request) } });

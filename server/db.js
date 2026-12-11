@@ -219,7 +219,7 @@ CREATE TABLE IF NOT EXISTS refill_requests (
   answered_by     INTEGER,                     -- הוזן ידנית ע"י משתמש (NULL = הסמל בקישור)
   closed_at       TEXT,
   closed_by       INTEGER,
-  kind            TEXT                         -- operational: מבצעי (24/7, התראה לכל המשתמשים) · logistic: לוגיסטי (עד 16:00)
+  kind            TEXT                         -- operational: מבצעי (24/7, התראה לכל המשתמשים) · logistic: לוגיסטי (ננעל כל יום ב-16:00)
 );
 CREATE INDEX IF NOT EXISTS ix_refill_platoon ON refill_requests(platoon_id);
 CREATE TABLE IF NOT EXISTS refill_lines (

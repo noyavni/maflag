@@ -163,7 +163,7 @@ export function createDemoApi({ confirmBase, shared = false, persistLocal = true
   };
   add('POST', '/platoons/:id/refill', (ctx, b, id) => {
     const { request, soldier } = store.createRefill(ctx.user, id, b ?? {});
-    const message = sendToSoldier(ctx, soldier, buildRefillMessage(soldier, request.platoon_name, refillUrl(request), { sender: ctx.user?.display_name, deadline: request.logistic_deadline }));
+    const message = sendToSoldier(ctx, soldier, buildRefillMessage(soldier, request.platoon_name, refillUrl(request), { sender: ctx.user?.display_name }));
     return [201, { request, message: { ...message, refill_url: refillUrl(request) } }];
   });
   add('POST', '/refills/:id/message', (ctx, b, id) => {
@@ -172,7 +172,7 @@ export function createDemoApi({ confirmBase, shared = false, persistLocal = true
     const soldier = store.getSoldier(request.soldier_id);
     const kind = request.answered_at ? 'update' : 'request';
     const body = kind === 'update' ? buildRefillUpdateMessage(request, refillUrl(request), { sender: ctx.user?.display_name, payee: store.getBitPayee() })
-      : buildRefillMessage(soldier, request.platoon_name, refillUrl(request), { sender: ctx.user?.display_name, deadline: request.logistic_deadline });
+      : buildRefillMessage(soldier, request.platoon_name, refillUrl(request), { sender: ctx.user?.display_name });
     const message = sendToSoldier(ctx, soldier, body);
     store.logRefillMessage(ctx.user, request.id, kind, message.status);
     return [201, { message: { ...message, refill_url: refillUrl(request) } }];

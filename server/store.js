@@ -50,6 +50,8 @@ const DEFAULT_KIT = [
 export const LOW_STOCK = 5;
 /** "מלא מחדש" לוגיסטי – עד השעה הזו (שעון ישראל). מבצעי – בכל שעה. */
 export const REFILL_LOGISTIC_HOUR = '16:00';
+/** השעון של חלון הלוגיסטי (בבדיקות אפשר לקבוע זמן דרך globalThis.__maflagNow). */
+const refillNow = () => globalThis.__maflagNow ?? Date.now();
 export const stockLevel = (available) => (available <= 0 ? 'out' : available <= LOW_STOCK ? 'low' : 'ok');
 const LEVEL_RANK = { ok: 0, low: 1, out: 2 };
 
@@ -116,18 +118,15 @@ export function createStore(db) {
   const utcStamp = (d) => d.toISOString().replace('T', ' ').replace('Z', '');
 
   /**
-   * "מלא מחדש" לוגיסטי: עד 16:00 (שעון ישראל) ביום שבו נשלחה הבקשה. בקשה שנשלחה אחרי 16:00 – עד 16:00 למחרת.
-   * מבצעי: בכל שעה. createdAt: חותמת UTC מהמסד.
+   * "מלא מחדש" לוגיסטי ננעל כל יום ב-16:00 (שעון ישראל) ונפתח שוב ב-00:00. מבצעי – בכל שעה.
+   * בקשת "מלא מחדש" אפשר לשלוח בכל שעה; אחרי 16:00 אפשר לדרוש בה רק פריטים מבצעיים.
    */
-  function logisticDeadline(createdAt) {
-    const sent = new Date(String(createdAt).replace(' ', 'T') + 'Z');
-    const day = sent.toLocaleDateString('en-CA', { timeZone: 'Asia/Jerusalem' });
-    let deadline = israelLocalToDate(day, REFILL_LOGISTIC_HOUR);
-    if (sent >= deadline) {
-      const next = new Date(Date.UTC(+day.slice(0, 4), +day.slice(5, 7) - 1, +day.slice(8, 10) + 1)).toISOString().slice(0, 10);
-      deadline = israelLocalToDate(next, REFILL_LOGISTIC_HOUR);
-    }
-    return deadline;
+  function logisticWindow() {
+    const now = refillNow();
+    const day = new Date(now).toLocaleDateString('en-CA', { timeZone: 'Asia/Jerusalem' });
+    const close = israelLocalToDate(day, REFILL_LOGISTIC_HOUR);
+    const next = new Date(Date.UTC(+day.slice(0, 4), +day.slice(5, 7) - 1, +day.slice(8, 10) + 1)).toISOString().slice(0, 10);
+    return { close, open: now < close.getTime(), reopens: israelLocalToDate(next, '00:00') };
   }
 
   /** סימוני אובדן ציוד מתאפסים יום אחרי יום השחרור (00:00 שעון ישראל). ההיסטוריה נשמרת. */
@@ -1321,9 +1320,9 @@ export function createStore(db) {
       const users = (uid) => (uid ? q('SELECT display_name FROM users WHERE id = ?').get(uid)?.display_name ?? null : null);
       const counts = { give: 0, later: 0, open: 0 };
       for (const l of lines) counts[l.decision ?? 'open'] += 1;
-      const deadline = logisticDeadline(r.created_at);
+      const win = logisticWindow();
       return { ...r, lines, counts,
-        logistic_deadline: utcStamp(deadline), logistic_open: Date.now() < deadline.getTime(),
+        logistic_deadline: utcStamp(win.close), logistic_open: win.open, logistic_reopens: utcStamp(win.reopens),
         status: r.closed_at ? (r.answered_at ? 'closed' : 'cancelled') : r.answered_at ? 'answered' : 'waiting',
         created_by_name: users(r.created_by), answered_by_name: users(r.answered_by), closed_by_name: users(r.closed_by) };
     },
@@ -1355,11 +1354,10 @@ export function createStore(db) {
     answerRefill(actor, id, text, kindInput = null) {
       const r = store._refillRow(id);
       if (r.closed_at) throw new ValidationError('הבקשה כבר נסגרה', 409);
-      // מבצעי – בכל שעה, והתראה לכל המשתמשים. לוגיסטי – הסמל ממלא עד 16:00 (משתמש במערכת יכול להזין גם אחר כך)
+      // מבצעי – בכל שעה, והתראה לכל המשתמשים. לוגיסטי – רק עד 16:00 (לכולם: בקישור ובהזנה ידנית)
       const kind = kindInput === 'operational' ? 'operational' : 'logistic';
-      const deadline = logisticDeadline(r.created_at);
-      if (!actor && kind === 'logistic' && Date.now() >= deadline.getTime()) {
-        throw new ValidationError(`הזמן למלא מחדש לוגיסטי הסתיים ב-${REFILL_LOGISTIC_HOUR} (${deadline.toLocaleDateString('he-IL', { timeZone: 'Asia/Jerusalem', day: 'numeric', month: 'numeric' })}). דרישה מבצעית אפשר לשלוח בכל שעה.`, 409);
+      if (kind === 'logistic' && !logisticWindow().open) {
+        throw new ValidationError(`אחרי ${REFILL_LOGISTIC_HOUR} אי אפשר לדרוש פריטים לוגיסטיים – אפשר שוב מחר עד ${REFILL_LOGISTIC_HOUR}. דרישה מבצעית אפשר לשלוח בכל שעה.`, 409);
       }
       const clean = String(text ?? '').trim().slice(0, 4000);
       if (!clean) throw new ValidationError('לא נכתבו דרישות');
@@ -1842,12 +1840,10 @@ export function buildSummonMessage(soldier, { sender = null } = {}) {
 }
 
 /** הודעת "מלא מחדש" לסמל המחלקה: דבר אליי, מה אתם צריכים? url: קישור אישי למילוי (או null – משיבים בוואטסאפ). */
-export function buildRefillMessage(soldier, platoonName, url, { sender = null, deadline = null } = {}) {
-  const until = deadline ? new Date(String(deadline).replace(' ', 'T') + 'Z')
-    .toLocaleDateString('he-IL', { timeZone: 'Asia/Jerusalem', weekday: 'short', day: 'numeric', month: 'numeric' }) : null;
+export function buildRefillMessage(soldier, platoonName, url, { sender = null } = {}) {
   return `${GREETING}\n(${soldier.first_name} ${soldier.last_name}, ${platoonName})\n\n`
     + `🔄 מלא מחדש – ${platoonName}\n*דבר אליי, מה אתם צריכים?*\n`
-    + `📦 *לוגיסטי* – עד ${REFILL_LOGISTIC_HOUR}${until ? ` (${until})` : ''}\n🔴 *מבצעי* – בכל שעה, עם התראה מיידית למחסן\n`
+    + `📦 *לוגיסטי* – עד ${REFILL_LOGISTIC_HOUR} בכל יום (אחרי ${REFILL_LOGISTIC_HOUR} – רק מבצעי)\n🔴 *מבצעי* – בכל שעה, עם התראה מיידית למחסן\n`
     + (url ? `כתבו בחופשיות כל מה שחסר למחלקה (פריט וכמות), ואנחנו נסדר את זה:\n${url}`
       : 'השיבו להודעה הזו בחופשיות עם כל מה שחסר למחלקה (פריט וכמות), ואנחנו נסדר את זה.')
     + `\n\n🛒 ${REFILL_FOR_SOLDIER_HINT}`

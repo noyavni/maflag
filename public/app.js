@@ -1069,7 +1069,7 @@ async function refillDialog(id, after) {
     modal.classList.add('wide');
     openModal(html`
       <h2>🔄 מלא מחדש – ${r.platoon_name} ${refillKind(r.kind)}</h2>
-      ${r.answered_at ? '' : html`<p class="sub" style="margin-top:0">📦 לוגיסטי – הסמל יכול למלא עד ${fmtDate(r.logistic_deadline).slice(0, -3)}${r.logistic_open ? '' : ' (הזמן הסתיים)'} · 🔴 מבצעי – בכל שעה</p>`}
+      ${r.closed_at ? '' : html`<p class="sub" style="margin-top:0">📦 לוגיסטי – עד 16:00 בכל יום${r.logistic_open ? '' : ' (נעול עכשיו – נפתח שוב מחר)'} · 🔴 מבצעי – בכל שעה</p>`}
       <div class="rf-times">
         <div><span class="sub" style="margin:0">ההודעה נשלחה</span><b>${fmtDate(r.created_at)}</b><span class="sub" style="margin:0">ל${r.soldier_name ?? '—'}${r.created_by_name ? ` · ע"י ${r.created_by_name}` : ''}</span></div>
         <div><span class="sub" style="margin:0">הסמל מילא</span>${r.answered_at ? html`<b>${fmtDate(r.answered_at)}</b><span class="sub" style="margin:0">${r.answered_by_name ? `הוזן ידנית ע"י ${r.answered_by_name}` : 'בקישור'}</span>` : html`<b>טרם מולא</b>`}</div>
@@ -1089,7 +1089,8 @@ async function refillDialog(id, after) {
         <details class="rf-text"><summary>מה הסמל כתב (המקור)</summary><div class="msg-preview">${r.request_text ?? ''}</div></details>`
       : html`<p class="sub">${r.closed_at ? 'הבקשה בוטלה לפני שהסמל מילא.' : 'הסמל עדיין לא מילא את הדרישות. אם הוא השיב בוואטסאפ במקום בקישור – הזינו את התשובה ידנית.'}</p>`}
       ${locked ? '' : html`<form id="rf-answer" class="stack" hidden style="margin-top:12px">
-        <label>סוג הדרישה<select name="kind"><option value="logistic">📦 לוגיסטי</option><option value="operational">🔴 מבצעי (התראה לכל המשתמשים)</option></select></label>
+        <label>סוג הדרישה<select name="kind">${r.logistic_open ? raw('<option value="logistic">📦 לוגיסטי</option><option value="operational">🔴 מבצעי (התראה לכל המשתמשים)</option>')
+          : raw('<option value="logistic" disabled>📦 לוגיסטי (נעול אחרי 16:00)</option><option value="operational" selected>🔴 מבצעי (התראה לכל המשתמשים)</option>')}</select></label>
         <label>${r.answered_at ? 'דרישות נוספות' : 'התשובה של הסמל'} (טקסט חופשי, שורה לכל פריט)<textarea name="text" rows="6" required maxlength="4000"></textarea></label>
         <div class="actions"><button type="submit" class="small">הוספה וסידור</button><button type="button" class="small secondary" data-rf-answer-cancel>ביטול</button></div>
       </form>`}

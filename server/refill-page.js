@@ -19,14 +19,12 @@ function paymentsBlock(payments) {
 
 export function refillHtml(page, { sent = false, paid = false } = {}) {
   let content;
-  const until = page?.logistic_deadline ? new Date(String(page.logistic_deadline).replace(' ', 'T') + 'Z')
-    .toLocaleString('he-IL', { timeZone: 'Asia/Jerusalem', weekday: 'short', day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false }) : '';
-  // מבצעי / לוגיסטי: לוגיסטי עד 16:00, מבצעי בכל שעה (והמחסן מקבל התראה מיידית)
+  // מבצעי / לוגיסטי: לוגיסטי עד 16:00 בכל יום, מבצעי בכל שעה (והמחסן מקבל התראה מיידית)
   const kindPick = () => `<fieldset class="kind"><legend>סוג הדרישה</legend>
       <label class="k op"><input type="radio" name="kind" value="operational" required><span>🔴 <b>מבצעי</b><small>בכל שעה · התראה מיידית למחסן</small></span></label>
-      <label class="k lo${page?.logistic_open === false ? ' closed' : ''}"><input type="radio" name="kind" value="logistic" required${page?.logistic_open === false ? ' disabled' : ''}><span>📦 <b>לוגיסטי</b><small>${page?.logistic_open === false ? `הזמן הסתיים (${esc(until)})` : `עד ${esc(until)}`}</small></span></label>
+      <label class="k lo${page?.logistic_open === false ? ' closed' : ''}"><input type="radio" name="kind" value="logistic" required${page?.logistic_open === false ? ' disabled' : ''}><span>📦 <b>לוגיסטי</b><small>${page?.logistic_open === false ? 'נעול אחרי 16:00 · נפתח שוב מחר' : 'עד 16:00 היום'}</small></span></label>
     </fieldset>
-    ${page?.logistic_open === false ? '<p class="late">⏰ הזמן למלא מחדש לוגיסטי הסתיים ב-16:00. דרישה מבצעית אפשר לשלוח בכל שעה.</p>' : ''}`;
+    ${page?.logistic_open === false ? '<p class="late">⏰ אחרי 16:00 אי אפשר לדרוש פריטים לוגיסטיים – אפשר שוב מחר עד 16:00. דרישה מבצעית אפשר לשלוח בכל שעה.</p>' : ''}`;
   const form = (label, button) => `<form method="post">
       ${kindPick()}
       <label for="text">${label}</label>

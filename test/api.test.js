@@ -1,3 +1,4 @@
+import { israelLocalToDate } from '../public/calendar.js';
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { openDb } from '../server/db.js';
@@ -9,7 +10,10 @@ let server, base, testDb;
 const sent = [];
 const notifier = { channel: 'sms', async send(phone, body) { sent.push({ phone, body }); return { status: 'sent' }; } };
 
+// חלון הלוגיסטי של "מלא מחדש" (עד 16:00) – הבדיקות רצות בשעון קבוע של 10:00 בבוקר, לא בשעה האמיתית
+const MORNING = israelLocalToDate(new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Jerusalem' }), '10:00').getTime();
 before(async () => {
+  globalThis.__maflagNow = MORNING;
   const db = openDb(':memory:');
   seedDatabase(db);
   testDb = db;
@@ -1241,17 +1245,19 @@ test('payment feedback: the sergeant confirms in his link that the soldier paid;
   assert.ok(audit.some((a) => a.action === 'payment_purchased') && audit.some((a) => a.action === 'payment_delivered'));
 });
 
-test('refill kind: logistic until 16:00 (Israel) on the day it was sent, operational 24/7 with an alert to every user', async () => {
+test('refill kind: logistic locked daily from 16:00 (Israel), operational 24/7 with an alert to every user', async () => {
+  const at = (day, hm) => israelLocalToDate(day, hm).getTime();
+  globalThis.__maflagNow = at('2026-12-10', '09:30');
+  try {
   const platoon = (await admin('/platoons')).data[6];
   const sgt = (await admin('/soldiers', { method: 'POST', body: { platoon_id: platoon.id, first_name: 'סמל', last_name: 'שעון', personal_number: '7000995', phone: '0529998822', role: 'סמל מחלקה' } })).data;
   sent.length = 0;
   const r = (await operator(`/platoons/${platoon.id}/refill`, { method: 'POST', body: { soldier_id: sgt.id } })).data.request;
   const url = sent[0].body.match(/http\S+\/r\/\S+/)[0];
   assert.ok(sent[0].body.includes('לוגיסטי') && sent[0].body.includes('עד 16:00') && sent[0].body.includes('מבצעי'));
-  // מועד הסיום: 16:00 שעון ישראל, בעתיד
-  const dl = new Date(r.logistic_deadline.replace(' ', 'T') + 'Z');
-  assert.equal(dl.toLocaleTimeString('en-GB', { timeZone: 'Asia/Jerusalem', hour: '2-digit', minute: '2-digit' }), '16:00');
-  assert.ok(dl > new Date() && r.logistic_open);
+  // 09:30 – לוגיסטי פתוח עד 16:00 של היום
+  assert.equal(r.logistic_deadline.slice(0, 16), new Date(at('2026-12-10', '16:00')).toISOString().replace('T', ' ').slice(0, 16));
+  assert.ok(r.logistic_open);
   const post = (body) => fetch(url, { method: 'POST', redirect: 'manual', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(body) });
   let page = await (await fetch(url)).text();
   assert.match(page, /value="operational" required/);
@@ -1260,13 +1266,13 @@ test('refill kind: logistic until 16:00 (Israel) on the day it was sent, operati
   let req = (await admin(`/refills/${r.id}`)).data;
   assert.equal(req.kind, 'logistic');
   assert.ok(!(await operator('/alerts/status')).data.urgent.some((n) => n.refill_id === r.id), 'לוגיסטי – בלי התראה דחופה');
-  // הבקשה נשלחה לפני יומיים: לוגיסטי סגור, מבצעי פתוח
-  testDb.prepare("UPDATE refill_requests SET created_at = strftime('%Y-%m-%d %H:%M:%f', 'now', '-2 days') WHERE id = ?").run(r.id);
+  // 16:00 בדיוק – לוגיסטי ננעל, מבצעי פתוח
+  globalThis.__maflagNow = at('2026-12-10', '16:00');
   req = (await admin(`/refills/${r.id}`)).data;
   assert.equal(req.logistic_open, false);
   page = await (await fetch(url)).text();
   assert.match(page, /value="logistic" required disabled/);
-  assert.match(page, /הזמן למלא מחדש לוגיסטי הסתיים/);
+  assert.match(page, /אחרי 16:00 אי אפשר לדרוש פריטים לוגיסטיים/);
   const late = await post({ text: 'מימייה', kind: 'logistic' });
   assert.equal(late.status, 409);
   assert.match(await late.text(), /16:00/);
@@ -1284,10 +1290,21 @@ test('refill kind: logistic until 16:00 (Israel) on the day it was sent, operati
   await operator('/alerts/seen', { method: 'POST' });
   assert.equal((await operator('/alerts/status')).data.urgent.length, 0);
   assert.ok((await admin('/alerts/status')).data.urgent.length > 0, 'כל משתמש רואה בנפרד');
-  // משתמש במערכת יכול להזין לוגיסטי גם אחרי 16:00
-  assert.equal((await operator(`/refills/${r.id}/answer`, { method: 'POST', body: { text: 'שק שינה', kind: 'logistic' } })).status, 200);
+  // גם משתמש במערכת לא יכול להזין לוגיסטי אחרי 16:00; בקשה חדשה אפשר לשלוח בכל שעה
+  assert.equal((await operator(`/refills/${r.id}/answer`, { method: 'POST', body: { text: 'שק שינה', kind: 'logistic' } })).status, 409);
+  globalThis.__maflagNow = at('2026-12-10', '23:10');
+  const p2 = (await admin('/platoons')).data[5];
+  const s2 = (await admin('/soldiers', { method: 'POST', body: { platoon_id: p2.id, first_name: 'סמל', last_name: 'לילה', personal_number: '7000996', phone: '0529998823', role: 'סמל מחלקה' } })).data;
+  const r2 = (await operator(`/platoons/${p2.id}/refill`, { method: 'POST', body: { soldier_id: s2.id } }));
+  assert.equal(r2.status, 201);
+  assert.equal(r2.data.request.logistic_open, false);
+  // למחרת בבוקר – לוגיסטי נפתח שוב (גם לבקשה מאתמול)
+  globalThis.__maflagNow = at('2026-12-11', '00:05');
+  assert.equal((await admin(`/refills/${r.id}`)).data.logistic_open, true);
+  assert.equal((await post({ text: 'מימייה', kind: 'logistic' })).status, 303);
   // אחרי החלטה על הדרישה המבצעית – הפס האדום יורד
   const op = req.lines.find((l) => l.kind === 'operational');
   await operator(`/refill-lines/${op.id}`, { method: 'PUT', body: { decision: 'give' } });
   assert.ok(!(await operator('/alerts/status')).data.urgent_open.some((x) => x.id === r.id));
+  } finally { globalThis.__maflagNow = MORNING; }
 });
