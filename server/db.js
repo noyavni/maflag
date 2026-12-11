@@ -201,6 +201,37 @@ CREATE TABLE IF NOT EXISTS wear (
 );
 CREATE INDEX IF NOT EXISTS ix_wear_item ON wear(item_id);
 
+-- "מלא מחדש": בקשה לסמל המחלקה לכתוב בחופשיות מה המחלקה צריכה, ופירוק התשובה לשורות שאפשר לאשר
+CREATE TABLE IF NOT EXISTS refill_requests (
+  id              INTEGER PRIMARY KEY,
+  platoon_id      INTEGER NOT NULL,
+  platoon_name    TEXT NOT NULL,
+  soldier_id      INTEGER,                     -- מי קיבל את הבקשה (סמל המחלקה)
+  soldier_name    TEXT,
+  token           TEXT NOT NULL UNIQUE,        -- הקישור האישי שנשלח בוואטסאפ
+  created_at      TEXT NOT NULL DEFAULT (strftime('%Y-%m-%d %H:%M:%f', 'now')),
+  created_by      INTEGER,
+  request_text    TEXT,                        -- מה שהסמל כתב, כמו שהוא
+  answered_at     TEXT,
+  answered_by     INTEGER,                     -- הוזן ידנית ע"י משתמש (NULL = הסמל בקישור)
+  closed_at       TEXT,
+  closed_by       INTEGER
+);
+CREATE INDEX IF NOT EXISTS ix_refill_platoon ON refill_requests(platoon_id);
+CREATE TABLE IF NOT EXISTS refill_lines (
+  id              INTEGER PRIMARY KEY,
+  request_id      INTEGER NOT NULL,
+  position        INTEGER NOT NULL DEFAULT 0,
+  raw_text        TEXT NOT NULL,               -- השורה המקורית
+  name            TEXT NOT NULL,               -- שם הפריט אחרי ניקוי
+  quantity        INTEGER NOT NULL DEFAULT 1 CHECK (quantity > 0),
+  item_id         INTEGER,                     -- הפריט המתאים במלאי (אם נמצא)
+  decision        TEXT,                        -- give: יקבל · later: לא לבינתיים · NULL: טרם הוחלט
+  decided_at      TEXT,
+  decided_by      INTEGER
+);
+CREATE INDEX IF NOT EXISTS ix_refill_lines_request ON refill_lines(request_id);
+
 CREATE TABLE IF NOT EXISTS messages (
   id              INTEGER PRIMARY KEY,
   soldier_id      INTEGER NOT NULL REFERENCES soldiers(id),

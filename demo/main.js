@@ -3,6 +3,7 @@ import './shims/buffer.js';
 import initSqlJs from 'sql.js/dist/sql-asm-memory-growth.js';
 import { createDemoApi, loadSavedDb, resetDemo, READ_ONLY_ERROR } from './api.js';
 import { confirmationHtml } from '../server/confirm-page.js';
+import { refillHtml } from '../server/refill-page.js';
 import { connectSharedDb, createSync } from './shared.js';
 import { connectSupabase } from './supabase-db.js';
 import { SUPABASE_CONFIG } from './supabase-config.js';
@@ -173,7 +174,25 @@ function setupPhone(api) {
   const shadow = screen.attachShadow({ mode: 'open' });
   overlay.querySelector('.phone-back').addEventListener('click', () => { location.hash = lastHash; });
 
-  function render() {
+  function render(sent = false) {
+    const r = location.hash.match(/^#\/r\/([\w-]+)$/);
+    if (r) { // "מלא מחדש": העמוד שסמל המחלקה רואה
+      const doc = new DOMParser().parseFromString(refillHtml(api.refillPage(r[1]), { sent }), 'text/html');
+      const style = doc.querySelector('style').textContent.replace(/\bbody\b/g, ':host > .body');
+      shadow.innerHTML = `<style>${style} :host > .body{padding:40px 12px 20px;min-height:100%}</style><div class="body" dir="rtl">${doc.querySelector('main').outerHTML}</div>`;
+      shadow.querySelector('form')?.addEventListener('submit', (e) => {
+        e.preventDefault();
+        try { api.submitRefill(r[1], e.target.text.value); render(true); } catch (err) { alert(err.message); }
+      });
+      const [p1, p2] = overlay.querySelectorAll('.phone-side p');
+      p1.textContent = 'כך סמל המחלקה רואה את הקישור שקיבל בוואטסאפ, בטלפון שלו.';
+      p2.textContent = 'אחרי השליחה, חזרו למערכת: הדרישות יופיעו מסודרות בעמוד המחלקה.';
+      overlay.hidden = false;
+      return;
+    }
+    const [p1, p2] = overlay.querySelectorAll('.phone-side p');
+    p1.textContent = 'כך החייל רואה את הקישור שקיבל בוואטסאפ, בטלפון שלו.';
+    p2.textContent = 'אחרי האישור, חזרו למערכת: ליד שם החייל יופיע כוכב צהוב.';
     const m = location.hash.match(/^#\/c\/([\w-]+)$/);
     if (!m) {
       lastHash = location.hash || '#/';
@@ -191,7 +210,7 @@ function setupPhone(api) {
     });
     overlay.hidden = false;
   }
-  window.addEventListener('hashchange', render);
+  window.addEventListener('hashchange', () => render());
   render();
 }
 
@@ -230,6 +249,12 @@ async function startShared(db, { confirmLinks }) {
   }
 
   // החייל פתח את קישור האישור שקיבל בוואטסאפ: מציגים רק את עמוד האישור, בלי התחברות
+  // סמל המחלקה פתח את הקישור של "מלא מחדש": רק עמוד הדרישות, בלי התחברות
+  const refillMatch = location.hash.match(/^#\/r\/([\w-]+)$/);
+  if (refillMatch && !readOnly) return refillPublicPage(refillMatch[1], () => api, (token, text) => sync.mutate(make, async () => {
+    const result = api.submitRefill(token, text);
+    return { result, bytes: exportBytes() };
+  }));
   const confirmMatch = location.hash.match(/^#\/c\/([\w-]+)$/);
   if (confirmMatch && !readOnly) return soldierConfirmPage(confirmMatch[1], () => api, (token) => sync.mutate(make, async () => {
     const result = api.confirm(token);
@@ -324,6 +349,38 @@ function soldierConfirmPage(token, getApi, confirm) {
         return;
       }
       render();
+    });
+  };
+  render();
+}
+
+/** העמוד של סמל המחלקה ב"מלא מחדש" (כמו /r/<token> בשרת), במסך מלא. */
+function refillPublicPage(token, getApi, submit) {
+  document.querySelectorAll('link[rel=stylesheet][href^="style.css"], header, .sync-pill').forEach((el) => el.remove());
+  const render = (sent = false, error = '') => {
+    const doc = new DOMParser().parseFromString(refillHtml(getApi().refillPage(token), { sent }), 'text/html');
+    document.title = doc.title;
+    document.head.querySelector('style[data-confirm]')?.remove();
+    const style = document.createElement('style');
+    style.dataset.confirm = '';
+    style.textContent = doc.querySelector('style').textContent;
+    document.head.appendChild(style);
+    document.body.replaceChildren(doc.querySelector('main'));
+    if (error) document.querySelector('form')?.insertAdjacentHTML('afterbegin', `<p style="color:#b3261e">${error.replace(/</g, '&lt;')}</p>`);
+    document.querySelector('form')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const btn = e.target.querySelector('button');
+      const text = e.target.text.value;
+      btn.disabled = true;
+      btn.textContent = 'שולח…';
+      try { await submit(token, text); } catch (err) {
+        console.error(err);
+        btn.disabled = false;
+        btn.textContent = 'לא הצלחנו לשמור, נסו שוב';
+        if (err?.status && err.message) { render(false, err.message); document.querySelector('textarea').value = text; }
+        return;
+      }
+      render(true);
     });
   };
   render();

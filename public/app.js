@@ -101,13 +101,15 @@ function wrapTables(root) {
     box.appendChild(t);
   });
 }
+// באנר "מלא מחדש": מגיעים ישר לתיעוד בעמוד המחלקה
+document.addEventListener('click', (e) => { if (e.target.closest?.('[data-scroll-refills]')) sessionStorage.setItem('maflag-scroll', 'refills'); });
 const tableObserver = new MutationObserver(() => { wrapTables(view); wrapTables(modalBody); });
 tableObserver.observe(view, { childList: true, subtree: true });
 tableObserver.observe(modalBody, { childList: true, subtree: true });
 
 function openModal(content) {
   modalBody.innerHTML = content;
-  modal.showModal();
+  if (!modal.open) modal.showModal(); // חלון שכבר פתוח – רק מחליפים את התוכן
   modalBody.querySelectorAll('[data-close]').forEach((b) => b.addEventListener('click', () => modal.close()));
 }
 
@@ -158,6 +160,7 @@ const ACTION_LABEL = {
   soldier_create: ['הוספת חייל', ''], soldier_update: ['עדכון פרטים', ''], soldier_delete: ['מחיקת חייל', 'low'],
   item_create: ['פריט חדש', 'stock'], item_update: ['עריכת פריט', 'stock'], item_delete: ['מחיקת פריט', 'low'],
   schedule_update: ['יום גיוס/שחרור', 'confirm'], loss: ['אובדן ציוד', 'low'], loss_cancel: ['ביטול אובדן', ''], loss_judged: ['נשפט / לא נשפט', ''], loss_received: ['פריט שאבד התקבל', 'confirm'], loss_unreceived: ['ביטול קבלה', 'low'], platoon_kit: ['ערכה מחלקתית', ''], summon: ['זימון לחתימה', 'confirm'],
+  refill_sent: ['🔄 מלא מחדש – נשלח', 'refill'], refill_answered: ['🔄 הסמל מילא', 'refill'], refill_decision: ['🔄 החלטה', 'refill'], refill_closed: ['🔄 מלא מחדש – נסגר', 'refill'],
   wear: ['🔧 בלאי', 'wear'], wear_sent: ['🔧 נשלח להחלפה', 'wear'], wear_replaced: ['🔧 בלאי הוחלף', 'wear'], wear_written_off: ['🔧 בלאי נגרע', 'wear'],
   platoon_update: ['עדכון מחלקה', ''], kit_update: ['ציוד לוחם מלא', 'stock'], broadcast: ['הודעה כללית', 'sign'],
   message: ['הודעה', ''], login: ['כניסה', ''], logout: ['יציאה', ''],
@@ -879,6 +882,221 @@ async function exportWearPdf(btn) {
 /** סיכום הבלאי לפי פריט: "4 קסדות · 2 שקי שינה". */
 const wearSummaryChips = (summary) => html`<div class="wear-summary">${summary.map((r) => html`<a class="wear-chip" href="#/item/${r.item_id}">${r.item_name} × ${r.quantity}</a>`)}</div>`;
 
+// ---------- מלא מחדש ----------
+const REFILL_STATUS = {
+  waiting: ['⏳ ממתין שהסמל ימלא', 'rf-st waiting'], answered: ['📝 התקבלו דרישות', 'rf-st answered'],
+  closed: ['✓ טופל ונסגר', 'rf-st closed'], cancelled: ['בוטל', 'rf-st cancelled'],
+};
+const refillCounts = (r) => (r.answered_at ? html`<span class="rf-counts">
+  ${r.counts.give ? html`<span class="rf-c give">✓ ${r.counts.give} יקבלו</span>` : ''}
+  ${r.counts.later ? html`<span class="rf-c later">⏸ ${r.counts.later} לא לבינתיים</span>` : ''}
+  ${r.counts.open ? html`<span class="rf-c open">${r.counts.open} ממתינים להחלטה</span>` : ''}</span>` : '');
+/** ברירת המחדל למקבל הבקשה: סמל המחלקה (לפי התפקיד), אחרת מפקד המחלקה. */
+function refillDefaultRecipient(p) {
+  const plain = (r) => String(r ?? '').replace(/["'״׳\s]/g, '');
+  return p.soldiers.find((s) => /^סמל/.test(plain(s.role)) && !/^סמפ/.test(plain(s.role)))
+    ?? (p.commander && p.soldiers.find((s) => s.id === p.commander.id)) ?? null;
+}
+
+/** תיעוד "מלא מחדש" בעמוד המחלקה: מתי נשלחה ההודעה ומתי הסמל מילא. הפירוט – רק בלחיצה. */
+function refillHistory(p) {
+  return html`<div class="panel refill-panel" id="refills" style="margin-top:16px">
+    <div class="actions" style="justify-content:space-between;align-items:center">
+      <h2 style="margin:0">🔄 מלא מחדש – תיעוד (${p.refills.length})</h2>
+      <button class="small edit-only" data-refill-new>🔄 מלא מחדש</button>
+    </div>
+    <p class="sub">כל בקשה שנשלחה ל${p.name}: מתי נשלחה ההודעה מהמערכת ומתי הסמל מילא את הדרישות. לחצו על שורה לפירוט.</p>
+    ${p.refills.length ? html`<table class="refill-table">
+      <thead><tr><th>נשלחה ההודעה</th><th>נשלחה אל</th><th>הסמל מילא</th><th>מצב</th><th></th></tr></thead>
+      <tbody>${p.refills.map((r) => html`<tr class="clickable${r.closed_at ? ' rf-done' : ''}" data-refill="${r.id}" tabindex="0">
+        <td data-label="נשלחה ההודעה"><b>${fmtDate(r.created_at)}</b>${r.created_by_name ? html`<div class="sub" style="margin:0">ע"י ${r.created_by_name}</div>` : ''}</td>
+        <td data-label="נשלחה אל">${r.soldier_name ?? '—'}</td>
+        <td data-label="הסמל מילא">${r.answered_at ? html`<b>${fmtDate(r.answered_at)}</b>${r.answered_by_name ? html`<div class="sub" style="margin:0">הוזן ידנית ע"י ${r.answered_by_name}</div>` : ''}` : html`<span class="sub" style="margin:0">טרם מולא</span>`}</td>
+        <td data-label="מצב"><span class="${REFILL_STATUS[r.status][1]}">${REFILL_STATUS[r.status][0]}</span> ${refillCounts(r)}</td>
+        <td class="num"><button type="button" class="small secondary" data-refill="${r.id}">פירוט ›</button></td>
+      </tr>`)}</tbody></table>` : raw('<div class="empty">עדיין לא נשלחו בקשות "מלא מחדש" למחלקה</div>')}
+  </div>`;
+}
+
+/** שליחת "מלא מחדש" לסמל המחלקה. */
+function refillSendDialog(p, after) {
+  const people = p.soldiers.filter((s) => !isGuardian(s));
+  if (!people.length) return toast('אין חיילים במחלקה', true);
+  const def = refillDefaultRecipient(p);
+  const open = p.refills.find((r) => !r.closed_at);
+  openModal(html`<h2>🔄 מלא מחדש – ${p.name}</h2>
+    <p>לסמל המחלקה תישלח הודעה: <b>"דבר אליי, מה אתם צריכים?"</b> עם קישור שבו הוא כותב בחופשיות מה חסר.
+      כשהדרישות יתקבלו, הן יסודרו כאן לפי פריט וקטגוריה, ותוכלו לסמן מה יקבלו ומה לא לבינתיים.</p>
+    ${open ? html`<p class="warn-box">יש כבר בקשה פתוחה מ-${fmtDate(open.created_at)} (${REFILL_STATUS[open.status][0]}). אפשר לשלוח בקשה חדשה בכל זאת.</p>` : ''}
+    <form id="refill-send" class="stack">
+      <label>למי לשלוח (סמל המחלקה)
+        <select name="soldier_id" required>
+          ${def ? '' : html`<option value="">בחרו חייל…</option>`}
+          ${people.map((s) => html`<option value="${s.id}" ${def?.id === s.id ? 'selected' : ''}>${fullName(s)}${s.role ? ` · ${s.role}` : ''}${s.phone ? '' : ' (אין טלפון)'}</option>`)}
+        </select></label>
+      <div class="actions"><button type="submit">🔄 שליחת הבקשה</button><button type="button" class="secondary" data-close>ביטול</button></div>
+    </form>`);
+  const form = document.getElementById('refill-send');
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const btn = form.querySelector('[type=submit]');
+    if (btn.disabled) return;
+    btn.disabled = true;
+    try {
+      const { message } = await api(`/platoons/${p.id}/refill`, { method: 'POST', body: { soldier_id: Number(form.soldier_id.value) } });
+      showMessageResult('🔄 מלא מחדש – הבקשה נשלחה', message);
+      after?.();
+    } catch (err) { toast(err.message, true); btn.disabled = false; }
+  });
+}
+
+/** פירוט בקשה: מה הסמל כתב, מסודר לפי קטגוריה, עם סימון יקבל / לא לבינתיים. */
+async function refillDialog(id, after) {
+  let r;
+  let editing = null;
+  let items = null; // פריטים לבחירה בעריכת שורה (נטען בפעם הראשונה)
+  const done = () => after?.();
+  const call = async (path, opts) => {
+    try { r = await api(path, opts); render(); done(); } catch (err) { toast(err.message, true); }
+  };
+  const lineRow = (l) => {
+    const locked = READ_ONLY || r.closed_at;
+    if (editing === l.id) return html`<tr class="rf-edit"><td colspan="5">
+      <form id="rf-line-form" class="rf-line-form">
+        <label>פריט במלאי<select name="item_id"><option value="">— לא מהמלאי (שם חופשי) —</option>
+          ${(items ?? []).map((i) => html`<option value="${i.id}" ${i.id === l.item_id ? 'selected' : ''}>${i.name} · ${i.category} (זמין ${i.available})</option>`)}</select></label>
+        <label>שם<input name="name" value="${l.name}" maxlength="120"></label>
+        <label>כמות<input name="quantity" type="number" min="1" max="999" value="${l.quantity}" style="width:80px"></label>
+        <div class="actions"><button type="submit" class="small">שמירה</button><button type="button" class="small secondary" data-rf-cancel>ביטול</button></div>
+      </form></td></tr>`;
+    return html`<tr class="rf-line ${l.decision ?? 'open'}">
+      <td data-label="פריט"><b>${l.item_id ? html`<a href="#/item/${l.item_id}" data-close>${l.name}</a>` : l.name}</b>
+        ${l.item_id ? '' : html` <span class="rf-tag">לא נמצא במלאי</span>`}
+        ${l.raw_text !== l.name ? html`<div class="sub rf-raw" style="margin:0">נכתב: "${l.raw_text}"</div>` : ''}</td>
+      <td data-label="כמות" class="num"><b>${l.quantity}</b></td>
+      <td data-label="זמין במלאי" class="num">${l.item_id ? html`<span class="${l.available < l.quantity ? 'rf-short' : ''}">${l.available}</span>` : '—'}</td>
+      <td data-label="החלטה"><div class="rf-dec" role="group" aria-label="החלטה">
+        <button type="button" class="g${l.decision === 'give' ? ' on' : ''}" data-rf-dec="${l.id}" data-v="give" ${locked ? raw('disabled') : ''} aria-pressed="${l.decision === 'give'}">✓ יקבל</button>
+        <button type="button" class="l${l.decision === 'later' ? ' on' : ''}" data-rf-dec="${l.id}" data-v="later" ${locked ? raw('disabled') : ''} aria-pressed="${l.decision === 'later'}">⏸ לא לבינתיים</button>
+      </div></td>
+      <td class="num row-actions">${locked ? '' : html`<button type="button" class="small secondary" data-rf-edit="${l.id}" title="תיקון פריט / שם / כמות">✎</button>
+        <button type="button" class="small secondary danger-outline" data-rf-del="${l.id}" title="הסרת השורה">✕</button>`}</td>
+    </tr>`;
+  };
+  const groups = () => {
+    const map = new Map();
+    for (const l of r.lines) {
+      const key = l.item_id ? l.category ?? 'אחר' : '❓ לא נמצא במלאי – לבדיקה';
+      if (!map.has(key)) map.set(key, []);
+      map.get(key).push(l);
+    }
+    return [...map.entries()];
+  };
+  function render() {
+    const locked = READ_ONLY || r.closed_at;
+    modal.classList.add('wide');
+    openModal(html`
+      <h2>🔄 מלא מחדש – ${r.platoon_name}</h2>
+      <div class="rf-times">
+        <div><span class="sub" style="margin:0">ההודעה נשלחה</span><b>${fmtDate(r.created_at)}</b><span class="sub" style="margin:0">ל${r.soldier_name ?? '—'}${r.created_by_name ? ` · ע"י ${r.created_by_name}` : ''}</span></div>
+        <div><span class="sub" style="margin:0">הסמל מילא</span>${r.answered_at ? html`<b>${fmtDate(r.answered_at)}</b><span class="sub" style="margin:0">${r.answered_by_name ? `הוזן ידנית ע"י ${r.answered_by_name}` : 'בקישור'}</span>` : html`<b>טרם מולא</b>`}</div>
+        <div><span class="sub" style="margin:0">מצב</span><span class="${REFILL_STATUS[r.status][1]}">${REFILL_STATUS[r.status][0]}</span>${r.closed_at ? html`<span class="sub" style="margin:0">${fmtDate(r.closed_at)}${r.closed_by_name ? ` · ${r.closed_by_name}` : ''}</span>` : ''}</div>
+      </div>
+      ${r.answered_at ? html`
+        <div class="actions" style="justify-content:space-between;align-items:center;margin:10px 0 6px">
+          ${refillCounts(r)}
+          ${!locked && r.counts.open ? html`<div class="actions"><button type="button" class="small secondary" data-rf-all="give">✓ כל השאר יקבלו</button>
+            <button type="button" class="small secondary" data-rf-all="later">⏸ כל השאר לא לבינתיים</button></div>` : ''}
+        </div>
+        ${r.lines.length ? html`<table class="refill-lines">
+          <thead><tr><th>פריט</th><th class="num">כמות</th><th class="num">זמין במלאי</th><th>החלטה</th><th></th></tr></thead>
+          ${groups().map(([cat, list]) => html`<tbody><tr class="rf-cat"><th colspan="5">${cat} <span class="sub" style="margin:0">(${list.length})</span></th></tr>
+            ${list.map(lineRow)}</tbody>`)}
+        </table>` : raw('<div class="empty">אין שורות</div>')}
+        <details class="rf-text"><summary>מה הסמל כתב (המקור)</summary><div class="msg-preview">${r.request_text ?? ''}</div></details>`
+      : html`<p class="sub">${r.closed_at ? 'הבקשה בוטלה לפני שהסמל מילא.' : 'הסמל עדיין לא מילא את הדרישות. אם הוא השיב בוואטסאפ במקום בקישור – הזינו את התשובה ידנית.'}</p>`}
+      ${locked ? '' : html`<form id="rf-answer" class="stack" hidden style="margin-top:12px">
+        <label>${r.answered_at ? 'דרישות נוספות' : 'התשובה של הסמל'} (טקסט חופשי, שורה לכל פריט)<textarea name="text" rows="6" required maxlength="4000"></textarea></label>
+        <div class="actions"><button type="submit" class="small">הוספה וסידור</button><button type="button" class="small secondary" data-rf-answer-cancel>ביטול</button></div>
+      </form>`}
+      <div class="actions" style="margin-top:14px">
+        ${locked ? '' : html`
+          ${r.soldier_id ? html`<button type="button" data-rf-msg>${r.answered_at ? '📤 עדכון לסמל: מה יקבלו' : '📤 שליחה שוב'}</button>` : ''}
+          <button type="button" class="secondary" data-rf-answer>📝 ${r.answered_at ? 'הוספת דרישות' : 'הזנת התשובה ידנית'}</button>
+          <button type="button" class="secondary danger-outline" data-rf-close>${r.answered_at ? 'סגירת הבקשה (טופלה)' : 'ביטול הבקשה'}</button>`}
+        <button type="button" class="secondary" data-close>סגירה</button>
+      </div>`);
+    const $ = (sel) => modalBody.querySelector(sel);
+    const all = (sel) => modalBody.querySelectorAll(sel);
+    all('[data-rf-dec]').forEach((b) => b.addEventListener('click', () => guarded(b, () => {
+      const l = r.lines.find((x) => x.id === Number(b.dataset.rfDec));
+      return call(`/refill-lines/${l.id}`, { method: 'PUT', body: { decision: l.decision === b.dataset.v ? null : b.dataset.v } });
+    })));
+    all('[data-rf-all]').forEach((b) => b.addEventListener('click', () => guarded(b, () =>
+      call(`/refills/${r.id}/decide-all`, { method: 'POST', body: { decision: b.dataset.rfAll } }))));
+    all('[data-rf-edit]').forEach((b) => b.addEventListener('click', async () => {
+      if (!items) {
+        try {
+          const p = await api('/platoons/' + r.platoon_id);
+          items = (await api('/items')).filter((i) => !i.platoon_id || i.platoon_id === p.id);
+        } catch (err) { return toast(err.message, true); }
+      }
+      editing = Number(b.dataset.rfEdit);
+      render();
+    }));
+    $('[data-rf-cancel]')?.addEventListener('click', () => { editing = null; render(); });
+    $('#rf-line-form')?.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const f = e.target;
+      const lineId = editing;
+      const l = r.lines.find((x) => x.id === lineId);
+      const body = { quantity: Number(f.quantity.value) };
+      const itemId = f.item_id.value ? Number(f.item_id.value) : null;
+      if (itemId !== l.item_id) body.item_id = itemId;
+      if (f.name.value.trim() !== l.name || !itemId) body.name = f.name.value.trim();
+      if (itemId && itemId !== l.item_id && f.name.value.trim() === l.name) delete body.name; // שם הפריט מהמלאי
+      editing = null;
+      call(`/refill-lines/${lineId}`, { method: 'PUT', body });
+    });
+    all('[data-rf-del]').forEach((b) => b.addEventListener('click', () => guarded(b, () =>
+      call(`/refill-lines/${b.dataset.rfDel}`, { method: 'DELETE' }))));
+    $('[data-rf-answer]')?.addEventListener('click', () => { $('#rf-answer').hidden = false; $('#rf-answer textarea').focus(); });
+    $('[data-rf-answer-cancel]')?.addEventListener('click', () => { $('#rf-answer').hidden = true; });
+    $('#rf-answer')?.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const btn = e.target.querySelector('[type=submit]');
+      guarded(btn, () => call(`/refills/${r.id}/answer`, { method: 'POST', body: { text: e.target.text.value } }));
+    });
+    $('[data-rf-msg]')?.addEventListener('click', (e) => guarded(e.currentTarget, async () => {
+      try {
+        const { message } = await api(`/refills/${r.id}/message`, { method: 'POST' });
+        modal.classList.remove('wide');
+        showMessageResult(r.answered_at ? '📤 עדכון לסמל' : '🔄 מלא מחדש – נשלח שוב', message);
+        done();
+      } catch (err) { toast(err.message, true); }
+    }));
+    $('[data-rf-close]')?.addEventListener('click', async () => {
+      const ok = await askConfirm(r.answered_at
+        ? `לסגור את הבקשה של ${r.platoon_name}? ${r.counts.open ? `${r.counts.open} שורות עדיין בלי החלטה. ` : ''}אחרי הסגירה הסמל לא יוכל להוסיף דרישות בקישור.`
+        : `לבטל את הבקשה ל${r.soldier_name ?? 'סמל המחלקה'}? הקישור שנשלח יפסיק לעבוד.`, r.answered_at ? 'סגירת הבקשה' : 'ביטול הבקשה');
+      if (ok) await call(`/refills/${r.id}/close`, { method: 'POST' });
+      else render();
+    });
+    modal.addEventListener('close', () => modal.classList.remove('wide'), { once: true });
+  }
+  try { r = await api(`/refills/${id}`); } catch (err) { return toast(err.message, true); }
+  render();
+}
+/** מחבר את כפתורי "מלא מחדש" ואת שורות התיעוד בעמוד. */
+function bindRefills(p, after) {
+  view.querySelectorAll('[data-refill-new]').forEach((b) => b.addEventListener('click', () => refillSendDialog(p, after)));
+  view.querySelectorAll('tr[data-refill]').forEach((tr) => {
+    const open = (e) => { e.stopPropagation(); refillDialog(Number(tr.dataset.refill), after); };
+    tr.addEventListener('click', open);
+    tr.addEventListener('keydown', (e) => { if (e.key === 'Enter') open(e); });
+  });
+}
+
 const LOSS_STATUS = {
   held: ['בחתימת החייל', 'lost-st held'],
   written_off: ['זוכה – נגרע מהמלאי', 'lost-st off'],
@@ -1100,7 +1318,10 @@ async function renderPlatoon(platoonId) {
         </div>`)}</div>` : raw('<div class="empty">אין עדיין ערכות למחלקה</div>')}
     </div>
     <div class="panel" style="margin-top:16px">
-      <h2>ציוד מחלקתי של ${p.name}</h2>
+      <div class="actions" style="justify-content:space-between;align-items:center">
+        <h2 style="margin:0">ציוד מחלקתי של ${p.name}</h2>
+        <button class="edit-only" data-refill-new title="הודעה לסמל המחלקה: דבר אליי, מה אתם צריכים?">🔄 מלא מחדש</button>
+      </div>
       <p class="sub" style="margin-bottom:12px">ציוד ששייך ל${p.name} בלבד: רק חיילי היחידה יכולים לחתום עליו. לחצו "החתמה" כדי להחתים פריט על חייל מהיחידה.</p>
       ${p.equipment.length ? html`
       <table id="unit-equipment">
@@ -1126,6 +1347,7 @@ async function renderPlatoon(platoonId) {
         </form>
       </details>
     </div>
+    ${refillHistory(p)}
     <div class="panel edit-only" style="margin-top:16px">
       <h2>הוספת חייל ל${p.name}</h2>
       <form id="add-soldier" class="stack">
@@ -1185,15 +1407,17 @@ async function renderPlatoon(platoonId) {
       location.hash = '#/soldier/' + sid;
     });
   }));
-  if (sessionStorage.getItem('maflag-scroll') === 'kits') {
+  const scrollTo = sessionStorage.getItem('maflag-scroll');
+  if (scrollTo === 'kits' || scrollTo === 'refills') {
     sessionStorage.removeItem('maflag-scroll');
-    document.getElementById('kits').scrollIntoView({ block: 'start' });
+    document.getElementById(scrollTo).scrollIntoView({ block: 'start' });
   }
   view.querySelectorAll('[data-del-unit-item]').forEach((b) => b.addEventListener('click', () =>
     deleteItemFlow(p.equipment.find((i) => i.id === Number(b.dataset.delUnitItem)), () => renderPlatoon(platoonId))));
   view.querySelectorAll('[data-sign-item]').forEach((b) => b.addEventListener('click', () =>
     signDedicated(p, p.equipment.find((i) => i.id === Number(b.dataset.signItem))).catch((err) => toast(err.message, true))));
   bindNewItemForm(document.getElementById('add-unit-item'), { platoon_id: Number(platoonId) }, () => renderPlatoon(platoonId));
+  bindRefills(p, () => renderPlatoon(platoonId));
   document.getElementById('add-soldier').addEventListener('submit', async (e) => {
     e.preventDefault();
     try {
@@ -1872,7 +2096,8 @@ function showMessageResult(title, message, { commander } = {}) {
   }[message.status] : {
     sent: message.channel === 'whatsapp' ? 'ההודעה נשלחה לחייל בוואטסאפ.' : 'ההודעה נשלחה לחייל ב-SMS.',
     simulated: window.MAFLAG_DEMO
-      ? (message.confirm_url ? 'בגרסת ההדגמה לא נשלחות הודעות אמיתיות. אפשר לפתוח את ההודעה כאילו הייתם החייל ולאשר.'
+      ? (message.refill_url ? 'בגרסת ההדגמה לא נשלחות הודעות אמיתיות. אפשר לפתוח את ההודעה כאילו הייתם סמל המחלקה ולמלא את הדרישות.'
+        : message.confirm_url ? 'בגרסת ההדגמה לא נשלחות הודעות אמיתיות. אפשר לפתוח את ההודעה כאילו הייתם החייל ולאשר.'
         : 'בגרסת ההדגמה לא נשלחות הודעות אמיתיות. זו ההודעה שהחייל יקבל.')
       : window.MAFLAG_SHARED ? `${isIos() && window.parent === window
         ? `לחצו "שליחה בוואטסאפ למספר החייל" – הצ׳אט נפתח לפי המספר שבמערכת, גם אם החייל לא שמור באנשי הקשר. אם נפתח וואטסאפ עסקי, אפשר "שיתוף" ולבחור בסמל הירוק (שם צריך לבחור את החייל מאנשי הקשר).`
@@ -1893,7 +2118,9 @@ function showMessageResult(title, message, { commander } = {}) {
     ${localLink ? html`<p class="warn-box">שימו לב: קישור האישור מפנה לכתובת מקומית (${new URL(message.confirm_url).host}) ולא ייפתח בטלפון של החייל.
       יש להגדיר PUBLIC_URL לכתובת שנגישה מהטלפון (ראו README).</p>` : ''}
     <div class="actions" style="margin-top:14px">
-      ${window.MAFLAG_DEMO && message.confirm_url
+      ${window.MAFLAG_DEMO && message.refill_url
+        ? html`<a class="btn" href="#/r/${message.refill_url.split('/r/')[1]}" data-close>פתיחת ההודעה בטלפון של הסמל (הדגמה)</a>`
+        : window.MAFLAG_DEMO && message.confirm_url
         ? html`<a class="btn" href="#/c/${message.confirm_url.split('/c/')[1]}" data-close>פתיחת ההודעה בטלפון של החייל (הדגמה)</a>`
         : message.status === 'no_phone' || message.status === 'no_commander' ? html`<button type="button" class="btn secondary" data-copy="${message.body}">העתקת ההודעה</button>`
         : message.status !== 'sent' && !window.MAFLAG_DEMO ? waButtons(message.whatsapp_url, message.body, false, forCommander ? 'שליחה בוואטסאפ למספר המפקד' : undefined) : ''}
@@ -2348,7 +2575,7 @@ const israelDay = (s) => parseUtc(s).toLocaleDateString('en-CA', { timeZone: 'As
 const fmtDay = (s) => parseUtc(s).toLocaleDateString('he-IL', { timeZone: 'Asia/Jerusalem', weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
 const fmtTime = (s) => parseUtc(s).toLocaleTimeString('he-IL', { timeZone: 'Asia/Jerusalem', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false });
 const ROLE_NAME = { admin: 'מנהל מרכזי', operator: 'משתמש' };
-const who = (j) => (j.user_name ? j.user_name : j.action === 'confirm' ? 'החייל (אישור בקישור)' : '—');
+const who = (j) => (j.user_name ? j.user_name : j.action === 'confirm' ? 'החייל (אישור בקישור)' : j.action === 'refill_answered' ? 'סמל המחלקה (בקישור)' : '—');
 
 async function renderLog() {
   const isAdmin = true; // יומן: כולם רואים את הפעולות של כולם
@@ -2485,11 +2712,13 @@ function stockBanners(summary) {
     ${summary.low_stock.length ? html`<a class="stock-alert low" href="#/alerts">
       <b>מלאי עומד להיגמר: ${summary.low_stock.length} פריטים</b> (${LOW_STOCK} יחידות זמינות ומטה) – ${names(summary.low_stock)}</a>` : ''}
     ${summary.loss_reminders ? html`<a class="stock-alert remind" href="#/alerts">
-      <b>📞 ${summary.loss_reminders === 1 ? 'תזכורת אחת' : `${summary.loss_reminders} תזכורות`}: ליצור קשר עם הסמג"ד</b> – פריטים שאבדו (טרם נשפט / טרם התקבל)</a>` : ''}`;
+      <b>📞 ${summary.loss_reminders === 1 ? 'תזכורת אחת' : `${summary.loss_reminders} תזכורות`}: ליצור קשר עם הסמג"ד</b> – פריטים שאבדו (טרם נשפט / טרם התקבל)</a>` : ''}
+    ${(summary.refills_pending ?? []).map((r) => html`<a class="stock-alert refill" href="#/platoon/${r.platoon_id}" data-scroll-refills>
+      <b>🔄 ${r.platoon_name} מילאו דרישות "מלא מחדש"</b> – ${r.n === 1 ? 'פריט אחד ממתין' : `${r.n} פריטים ממתינים`} להחלטה מה יקבלו</a>`)}`;
 }
 
 async function renderAlerts() {
-  const data = await api('/alerts');
+  const [data, refills] = await Promise.all([api('/alerts'), api('/refills?open=1')]);
   const table = (list, empty) => (list.length ? html`
     <table><thead><tr><th>פריט</th><th>שיוך</th><th class="num">זמין</th><th class="num">בחתימה</th><th class="num">סה"כ</th></tr></thead><tbody>
     ${list.map((i) => html`<tr class="clickable ${stockRowClass(i)}" data-href="#/item/${i.id}">
@@ -2517,6 +2746,19 @@ async function renderAlerts() {
           Object.entries(data.lost_items.reduce((m, l) => ({ ...m, [l.item_name]: (m[l.item_name] ?? 0) + l.quantity }), {})).sort((a, b) => b[1] - a[1]))}
         ${lossesTable(data.lost_items, { withPlatoon: true })}` : raw('<div class="empty">לא דווחו פריטים שאבדו 👍</div>')}
     </div>
+    <div class="panel refill-panel" id="alerts-refills" style="margin-top:16px">
+      <h2>🔄 מלא מחדש – בקשות פתוחות (${refills.length})</h2>
+      <p class="sub">בקשות שנשלחו לסמלי המחלקות ועדיין לא נסגרו. לחצו על שורה לפירוט ולסימון מה יקבלו.</p>
+      ${refills.length ? html`<table class="refill-table">
+        <thead><tr><th>מחלקה</th><th>נשלחה ההודעה</th><th>הסמל מילא</th><th>מצב</th><th></th></tr></thead>
+        <tbody>${refills.map((r) => html`<tr class="clickable" data-refill="${r.id}" tabindex="0">
+          <td data-label="מחלקה"><a href="#/platoon/${r.platoon_id}" data-scroll-refills><b>${r.platoon_name}</b></a><div class="sub" style="margin:0">${r.soldier_name ?? ''}</div></td>
+          <td data-label="נשלחה ההודעה">${fmtDate(r.created_at)}</td>
+          <td data-label="הסמל מילא">${r.answered_at ? fmtDate(r.answered_at) : html`<span class="sub" style="margin:0">טרם מולא</span>`}</td>
+          <td data-label="מצב"><span class="${REFILL_STATUS[r.status][1]}">${REFILL_STATUS[r.status][0]}</span> ${refillCounts(r)}</td>
+          <td class="num"><button type="button" class="small secondary" data-refill="${r.id}">פירוט ›</button></td>
+        </tr>`)}</tbody></table>` : raw('<div class="empty">אין בקשות פתוחות</div>')}
+    </div>
     <div class="panel wear-panel" id="alerts-wear" style="margin-top:16px">
       <div class="actions" style="justify-content:space-between;align-items:center">
         <h2 style="margin:0">🔧 בלאי ממתין להחלפה (${data.wear.reduce((n, w) => n + w.quantity, 0)})</h2>
@@ -2540,6 +2782,10 @@ async function renderAlerts() {
   bindRowLinks();
   bindLossActions(() => renderAlerts());
   bindWearActions(() => renderAlerts());
+  view.querySelectorAll('#alerts-refills tr[data-refill]').forEach((tr) => tr.addEventListener('click', (e) => {
+    if (e.target.closest('a')) return;
+    refillDialog(Number(tr.dataset.refill), () => renderAlerts());
+  }));
   document.getElementById('wear-csv')?.addEventListener('click', () => exportWearCsv(data.wear));
   document.getElementById('wear-pdf')?.addEventListener('click', (e) => exportWearPdf(e.currentTarget));
   if (!READ_ONLY && data.notifications.some((n) => n.unread)) await api('/alerts/seen', { method: 'POST' });

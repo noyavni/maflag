@@ -4,6 +4,7 @@ import { verifyPassword } from './auth.js';
 import { ValidationError, validateSoldier, positiveInt } from './validate.js';
 import { gregorianWithDay, hebrewDate, israelLocalToDate } from '../public/calendar.js';
 import { GREETING, senderSignature } from '../public/sender.js';
+import { parseRefillText } from './refill.js';
 
 const SOLDIER_COLS = 's.id, s.platoon_id, s.first_name, s.last_name, s.personal_number, s.id_number, s.phone, s.role';
 
@@ -30,6 +31,7 @@ export const AUDIT_CATEGORIES = [
   { key: 'return', label: 'זיכויים', actions: ['return'] },
   { key: 'add', label: 'הוספות', actions: ['soldier_create', 'soldier_import', 'item_create', 'user_create', 'user_register', 'user_approve'] },
   { key: 'update', label: 'עדכונים', actions: ['soldier_update', 'item_update', 'user_update', 'password_change', 'schedule_update', 'kit_update', 'platoon_update', 'platoon_kit'] },
+  { key: 'refill', label: 'מלא מחדש', actions: ['refill_sent', 'refill_answered', 'refill_decision', 'refill_closed'] },
   { key: 'wear', label: 'בלאי', actions: ['wear', 'wear_sent', 'wear_replaced', 'wear_written_off'] },
   { key: 'loss', label: 'אובדן ציוד', actions: ['loss', 'loss_cancel', 'loss_judged', 'loss_received', 'loss_unreceived'] },
   { key: 'stock', label: 'עדכוני מלאי', actions: ['stock'] },
@@ -235,7 +237,8 @@ export function createStore(db) {
         ? q(`SELECT ${SOLDIER_COLS} FROM soldiers s WHERE s.id = ? AND s.platoon_id = ?`).get(platoon.commander_id, platoon.id) ?? null : null;
       const byRole = chosen ? null : soldiers.find((x) => isCommanderRole(x.role)) ?? null;
       const commander = chosen ?? (byRole && { ...Object.fromEntries(Object.entries(byRole).filter(([k]) => !['confirm_status', 'confirmed_at', 'items_signed', 'items_lost'].includes(k))), by_role: true });
-      return { ...platoon, soldiers, equipment, kits: store.listPlatoonKits(platoon.id), losses: losses.filter((l) => !l.found_at), commander, loss_reset_at: lossResetAt() };
+      return { ...platoon, soldiers, equipment, kits: store.listPlatoonKits(platoon.id), losses: losses.filter((l) => !l.found_at), commander, loss_reset_at: lossResetAt(),
+        refills: store.listRefills({ platoonId: platoon.id }) };
     },
 
     /** נתוני דו"ח הציוד של מחלקה: הציוד המחלקתי, וכל חייל עם הציוד שבחתימתו. */
@@ -385,6 +388,7 @@ export function createStore(db) {
         q('UPDATE platoons SET commander_id = NULL WHERE commander_id = ?').run(id);
         q('UPDATE losses SET soldier_id = NULL, assignment_id = NULL WHERE soldier_id = ?').run(id); // ההיסטוריה נשמרת
         q('UPDATE wear SET soldier_id = NULL WHERE soldier_id = ?').run(id);
+        q('UPDATE refill_requests SET soldier_id = NULL WHERE soldier_id = ?').run(id);
         q('DELETE FROM soldiers WHERE id = ?').run(id);
         // החייל נמחק, אך יומן הביקורת נשמר (כולל פרטיו) לצורך מעקב.
         audit(actor, 'soldier_delete', { soldier_id: id, details: `נמחק חייל מ${soldier.platoon_name}: ${soldierText(soldier)}` });
@@ -440,6 +444,7 @@ export function createStore(db) {
             q('UPDATE platoons SET commander_id = NULL WHERE commander_id = ?').run(old.id);
             q('UPDATE losses SET soldier_id = NULL, assignment_id = NULL WHERE soldier_id = ?').run(old.id); // ההיסטוריה נשמרת
             q('UPDATE wear SET soldier_id = NULL WHERE soldier_id = ?').run(old.id);
+            q('UPDATE refill_requests SET soldier_id = NULL WHERE soldier_id = ?').run(old.id);
             q('DELETE FROM soldiers WHERE id = ?').run(old.id);
             removed++;
           }
@@ -1235,6 +1240,210 @@ export function createStore(db) {
       });
     },
 
+    // ---------- מלא מחדש ----------
+    /** מי מקבל את בקשת "מלא מחדש" כברירת מחדל: סמל המחלקה (לפי התפקיד), ואם אין – מפקד המחלקה. */
+    refillRecipient(platoonId) {
+      const p = store.getPlatoon(platoonId);
+      const plain = (r) => String(r ?? '').replace(/["'״׳\s]/g, '');
+      const sergeant = p.soldiers.find((s) => /^סמל/.test(plain(s.role)) && !/^סמפ/.test(plain(s.role)));
+      return sergeant ?? (p.commander ? p.soldiers.find((s) => s.id === p.commander.id) ?? null : null);
+    },
+
+    /** פותח בקשת "מלא מחדש" חדשה למחלקה, עם קישור אישי לסמל. */
+    createRefill(actor, platoonId, { soldier_id } = {}) {
+      const platoon = requirePlatoon(Number(platoonId));
+      const soldier = requireSoldier(Number(soldier_id));
+      if (soldier.platoon_id !== platoon.id) throw new ValidationError('החייל לא שייך למחלקה');
+      if (soldier.role === GUARDIAN_ROLE) throw new ValidationError('לא ניתן לשלוח למלאך שומר');
+      return tx(db, () => {
+        const token = crypto.randomBytes(12).toString('base64url');
+        const id = Number(q(`INSERT INTO refill_requests (platoon_id, platoon_name, soldier_id, soldier_name, token, created_by)
+                             VALUES (?, ?, ?, ?, ?, ?)`)
+          .run(platoon.id, platoon.name, soldier.id, `${soldier.first_name} ${soldier.last_name}`, token, actor?.id ?? null).lastInsertRowid);
+        audit(actor, 'refill_sent', { soldier_id: soldier.id,
+          details: `🔄 מלא מחדש – ${platoon.name}: נשלחה בקשה ל${soldierText(soldier)} לכתוב מה המחלקה צריכה` });
+        return { request: store.getRefill(id), soldier };
+      });
+    },
+
+    _refillRow(id) {
+      const r = q('SELECT * FROM refill_requests WHERE id = ?').get(Number(id));
+      if (!r) throw new ValidationError('הבקשה לא נמצאה', 404);
+      return r;
+    },
+
+    _refillLines(requestId) {
+      return q(`SELECT l.*, i.name AS item_name, i.category, i.deleted_at AS item_deleted, u.display_name AS decided_by_name
+                FROM refill_lines l LEFT JOIN items i ON i.id = l.item_id LEFT JOIN users u ON u.id = l.decided_by
+                WHERE l.request_id = ? ORDER BY l.position, l.id`).all(requestId)
+        .map((l) => {
+          const stock = l.item_id && !l.item_deleted ? withAvailable(itemStock(l.item_id)) : null;
+          return { ...l, item_id: stock ? l.item_id : null, item_deleted: undefined, category: stock ? l.category : null,
+            available: stock?.available ?? null, serialized: stock ? stock.serialized : null };
+        });
+    },
+
+    getRefill(id) {
+      const r = store._refillRow(id);
+      const lines = store._refillLines(r.id);
+      const users = (uid) => (uid ? q('SELECT display_name FROM users WHERE id = ?').get(uid)?.display_name ?? null : null);
+      const counts = { give: 0, later: 0, open: 0 };
+      for (const l of lines) counts[l.decision ?? 'open'] += 1;
+      return { ...r, lines, counts,
+        status: r.closed_at ? (r.answered_at ? 'closed' : 'cancelled') : r.answered_at ? 'answered' : 'waiting',
+        created_by_name: users(r.created_by), answered_by_name: users(r.answered_by), closed_by_name: users(r.closed_by) };
+    },
+
+    /** כל בקשות "מלא מחדש" (של מחלקה / הפתוחות), מהחדשה לישנה. */
+    listRefills({ platoonId = null, open = false } = {}) {
+      const cond = [];
+      const args = [];
+      if (platoonId) { cond.push('platoon_id = ?'); args.push(Number(platoonId)); }
+      if (open) cond.push('closed_at IS NULL');
+      return q(`SELECT id FROM refill_requests ${cond.length ? `WHERE ${cond.join(' AND ')}` : ''} ORDER BY created_at DESC, id DESC`)
+        .all(...args).map((r) => store.getRefill(r.id));
+    },
+
+    /** פריטי המלאי שהמחלקה יכולה לקבל: מלאי כללי + הציוד המחלקתי שלה. */
+    _refillItems(platoonId) {
+      return q('SELECT id, name, category FROM items WHERE deleted_at IS NULL AND (platoon_id IS NULL OR platoon_id = ?)').all(platoonId);
+    },
+
+    /**
+     * הסמל כתב מה המחלקה צריכה (בקישור, או שהוזן ידנית ע"י משתמש). הטקסט נשמר כמו שהוא ומפורק לשורות מסודרות.
+     * אפשר להוסיף עוד דרישות כל עוד הבקשה פתוחה: פריט שכבר ברשימה (וטרם הוחלט עליו) – הכמות מתווספת.
+     */
+    answerRefill(actor, id, text) {
+      const r = store._refillRow(id);
+      if (r.closed_at) throw new ValidationError('הבקשה כבר נסגרה', 409);
+      const clean = String(text ?? '').trim().slice(0, 4000);
+      if (!clean) throw new ValidationError('לא נכתבו דרישות');
+      const parsed = parseRefillText(clean, store._refillItems(r.platoon_id));
+      if (!parsed.length) throw new ValidationError('לא זוהו פריטים בטקסט – כתבו פריט בכל שורה');
+      return tx(db, () => {
+        const existing = q('SELECT * FROM refill_lines WHERE request_id = ?').all(r.id);
+        let pos = existing.reduce((m, l) => Math.max(m, l.position), 0);
+        for (const l of parsed) {
+          const same = existing.find((e) => !e.decision && (l.item_id ? e.item_id === l.item_id : !e.item_id && e.name === l.name));
+          if (same) q('UPDATE refill_lines SET quantity = MIN(quantity + ?, 999), raw_text = raw_text || ? WHERE id = ?').run(l.quantity, ` · ${l.raw_text}`, same.id);
+          else q('INSERT INTO refill_lines (request_id, position, raw_text, name, quantity, item_id) VALUES (?, ?, ?, ?, ?, ?)')
+            .run(r.id, ++pos, l.raw_text, l.name, l.quantity, l.item_id);
+        }
+        // סדר הגיוני: פריטים מהמלאי לפי קטגוריה ושם, ואחריהם מה שלא נמצא במלאי
+        const all = q(`SELECT l.id, l.item_id, l.name, i.category FROM refill_lines l LEFT JOIN items i ON i.id = l.item_id WHERE l.request_id = ?`).all(r.id)
+          .sort((a, b) => (a.item_id ? 0 : 1) - (b.item_id ? 0 : 1) || String(a.category ?? '').localeCompare(String(b.category ?? ''), 'he') || a.name.localeCompare(b.name, 'he'));
+        all.forEach((l, k) => q('UPDATE refill_lines SET position = ? WHERE id = ?').run(k + 1, l.id));
+        q(`UPDATE refill_requests SET request_text = CASE WHEN request_text IS NULL THEN ? ELSE request_text || char(10) || '—' || char(10) || ? END,
+             answered_at = COALESCE(answered_at, strftime('%Y-%m-%d %H:%M:%f', 'now')), answered_by = COALESCE(answered_by, ?) WHERE id = ?`)
+          .run(clean, clean, r.answered_at ? r.answered_by : actor?.id ?? null, r.id);
+        audit(actor, 'refill_answered', { soldier_id: r.soldier_id,
+          details: `🔄 מלא מחדש – ${r.platoon_name}: ${actor ? `הוזנו ידנית הדרישות של ${r.soldier_name ?? 'הסמל'}` : `${r.soldier_name ?? 'הסמל'} מילא בקישור`}${r.answered_at ? ' (תוספת)' : ''} – ${parsed.map((l) => `${l.name}${l.quantity > 1 ? ` × ${l.quantity}` : ''}`).join(', ')}` });
+        return store.getRefill(r.id);
+      });
+    },
+
+    _refillLine(lineId) {
+      const l = q('SELECT * FROM refill_lines WHERE id = ?').get(Number(lineId));
+      if (!l) throw new ValidationError('השורה לא נמצאה', 404);
+      const r = store._refillRow(l.request_id);
+      if (r.closed_at) throw new ValidationError('הבקשה כבר נסגרה', 409);
+      return { l, r };
+    },
+
+    /** החלטה על שורה (give: יקבל · later: לא לבינתיים · null: טרם הוחלט), ותיקון שם / כמות / פריט. */
+    updateRefillLine(actor, lineId, body = {}) {
+      const { l, r } = store._refillLine(lineId);
+      const sets = [];
+      const args = [];
+      if ('decision' in body) {
+        const d = body.decision || null;
+        if (d && !['give', 'later'].includes(d)) throw new ValidationError('החלטה לא תקינה');
+        sets.push('decision = ?', 'decided_at = ?', 'decided_by = ?');
+        args.push(d, d ? new Date().toISOString().replace('T', ' ').replace('Z', '') : null, d ? actor?.id ?? null : null);
+      }
+      if ('quantity' in body) { sets.push('quantity = ?'); args.push(Math.min(positiveInt(body.quantity, 'כמות'), 999)); }
+      if ('item_id' in body) {
+        const itemId = body.item_id ? Number(body.item_id) : null;
+        if (itemId && !store._refillItems(r.platoon_id).some((i) => i.id === itemId)) throw new ValidationError('הפריט לא זמין למחלקה');
+        sets.push('item_id = ?'); args.push(itemId);
+        if (itemId && !('name' in body)) { sets.push('name = ?'); args.push(requireItem(itemId).name); }
+      }
+      if ('name' in body) {
+        const name = String(body.name ?? '').trim().slice(0, 120);
+        if (!name) throw new ValidationError('יש לכתוב שם פריט');
+        sets.push('name = ?'); args.push(name);
+      }
+      if (!sets.length) return store.getRefill(r.id);
+      tx(db, () => {
+        q(`UPDATE refill_lines SET ${sets.join(', ')} WHERE id = ?`).run(...args, l.id);
+        if ('decision' in body) {
+          const n = q('SELECT name, quantity FROM refill_lines WHERE id = ?').get(l.id);
+          audit(actor, 'refill_decision', { soldier_id: r.soldier_id,
+            details: `🔄 מלא מחדש – ${r.platoon_name}: ${n.name}${n.quantity > 1 ? ` × ${n.quantity}` : ''} – ${{ give: '✓ יקבל', later: '⏸ לא לבינתיים' }[body.decision] ?? 'טרם הוחלט'}` });
+        }
+      });
+      return store.getRefill(r.id);
+    },
+
+    /** "יקבל" / "לא לבינתיים" לכל השורות שטרם הוחלט עליהן. */
+    decideAllRefill(actor, id, decision) {
+      const r = store._refillRow(id);
+      if (r.closed_at) throw new ValidationError('הבקשה כבר נסגרה', 409);
+      if (!['give', 'later'].includes(decision)) throw new ValidationError('החלטה לא תקינה');
+      tx(db, () => {
+        const n = q(`UPDATE refill_lines SET decision = ?, decided_at = strftime('%Y-%m-%d %H:%M:%f', 'now'), decided_by = ?
+                     WHERE request_id = ? AND decision IS NULL`).run(decision, actor?.id ?? null, r.id).changes;
+        if (n) audit(actor, 'refill_decision', { soldier_id: r.soldier_id,
+          details: `🔄 מלא מחדש – ${r.platoon_name}: ${n} שורות סומנו ${decision === 'give' ? '✓ יקבל' : '⏸ לא לבינתיים'}` });
+      });
+      return store.getRefill(r.id);
+    },
+
+    deleteRefillLine(actor, lineId) {
+      const { l, r } = store._refillLine(lineId);
+      q('DELETE FROM refill_lines WHERE id = ?').run(l.id);
+      return store.getRefill(r.id);
+    },
+
+    /** סגירת הבקשה (טופלה), או ביטול בקשה שעדיין לא נענתה. הקישור של הסמל מפסיק לקבל דרישות. */
+    closeRefill(actor, id) {
+      const r = store._refillRow(id);
+      if (r.closed_at) throw new ValidationError('הבקשה כבר נסגרה', 409);
+      tx(db, () => {
+        q(`UPDATE refill_requests SET closed_at = strftime('%Y-%m-%d %H:%M:%f', 'now'), closed_by = ? WHERE id = ?`).run(actor?.id ?? null, r.id);
+        const c = store.getRefill(r.id).counts;
+        audit(actor, 'refill_closed', { soldier_id: r.soldier_id,
+          details: `🔄 מלא מחדש – ${r.platoon_name}: ${r.answered_at ? `הבקשה נסגרה (✓ ${c.give} יקבלו · ⏸ ${c.later} לא לבינתיים${c.open ? ` · ${c.open} בלי החלטה` : ''})` : 'הבקשה בוטלה לפני שנענתה'}` });
+      });
+      return store.getRefill(r.id);
+    },
+
+    /** העמוד שהסמל פותח מהקישור. */
+    refillPage(token) {
+      const r = token && q('SELECT id FROM refill_requests WHERE token = ?').get(String(token));
+      if (!r) return null;
+      const req = store.getRefill(r.id);
+      const soldier = req.soldier_id ? q('SELECT first_name, last_name FROM soldiers WHERE id = ?').get(req.soldier_id) : null;
+      return { state: req.closed_at ? 'closed' : req.answered_at ? 'answered' : 'open', platoon_name: req.platoon_name,
+        first_name: soldier?.first_name ?? (req.soldier_name ?? '').split(' ')[0], answered_at: req.answered_at,
+        lines: req.lines.map((l) => ({ name: l.name, quantity: l.quantity, decision: l.decision })) };
+    },
+
+    /** הסמל שלח את הדרישות מהקישור (בלי התחברות). */
+    submitRefill(token, text) {
+      const r = token && q('SELECT id FROM refill_requests WHERE token = ?').get(String(token));
+      if (!r) throw new ValidationError('הקישור אינו תקף', 404);
+      store.answerRefill(null, r.id, text);
+      return store.refillPage(token);
+    },
+
+    /** תיעוד הודעה (בקשה / עדכון) שנשלחה לסמל. */
+    logRefillMessage(actor, requestId, kind, status) {
+      const r = store._refillRow(requestId);
+      if (kind === 'update') audit(actor, 'refill_sent', { soldier_id: r.soldier_id,
+        details: `🔄 מלא מחדש – ${r.platoon_name}: נשלח עדכון ל${r.soldier_name ?? 'הסמל'} – מה יקבלו ומה לא לבינתיים${status === 'no_phone' ? ' (אין טלפון)' : ''}` });
+    },
+
     // ---------- ערכות מחלקתיות ----------
     /** הערכות של מחלקה, עם פרטי כל רכיב וכמה ערכות שלמות אפשר להחתים עכשיו. */
     listPlatoonKits(platoonId) {
@@ -1373,6 +1582,9 @@ export function createStore(db) {
         out_of_stock: items.filter((i) => i.stock_level === 'out'),
         low_stock: items.filter((i) => i.stock_level === 'low'),
         loss_reminders: q('SELECT COUNT(*) AS n FROM losses WHERE found_at IS NULL AND (judged = 0 OR received_at IS NULL)').get().n,
+        // בקשות "מלא מחדש" שהסמל כבר מילא ועדיין יש בהן שורות בלי החלטה
+        refills_pending: q(`SELECT r.platoon_id, r.platoon_name, COUNT(*) AS n FROM refill_requests r JOIN refill_lines l ON l.request_id = r.id
+          WHERE r.closed_at IS NULL AND r.answered_at IS NOT NULL AND l.decision IS NULL GROUP BY r.id ORDER BY r.answered_at`).all(),
       };
     },
   };
@@ -1396,6 +1608,27 @@ function normalizeSerials(value) {
 export function buildSummonMessage(soldier, { sender = null } = {}) {
   return `${GREETING}\n(${soldier.first_name} ${soldier.last_name}${soldier.personal_number ? `, מ.א. ${soldier.personal_number}` : ''})\n\n`
     + '📣 יש להגיע למפל"ג מסייעת לחתום על ציוד.'
+    + `\n\n${senderSignature(sender)}`;
+}
+
+/** הודעת "מלא מחדש" לסמל המחלקה: דבר אליי, מה אתם צריכים? url: קישור אישי למילוי (או null – משיבים בוואטסאפ). */
+export function buildRefillMessage(soldier, platoonName, url, { sender = null } = {}) {
+  return `${GREETING}\n(${soldier.first_name} ${soldier.last_name}, ${platoonName})\n\n`
+    + `🔄 מלא מחדש – ${platoonName}\n*דבר אליי, מה אתם צריכים?*\n`
+    + (url ? `כתבו בחופשיות כל מה שחסר למחלקה (פריט וכמות), ואנחנו נסדר את זה:\n${url}`
+      : 'השיבו להודעה הזו בחופשיות עם כל מה שחסר למחלקה (פריט וכמות), ואנחנו נסדר את זה.')
+    + `\n\n${senderSignature(sender)}`;
+}
+
+/** עדכון לסמל: מה יקבלו, מה לא לבינתיים ומה עדיין בבדיקה. */
+export function buildRefillUpdateMessage(request, url, { sender = null } = {}) {
+  const fmt = (l) => `• ${l.name}${l.quantity > 1 ? ` × ${l.quantity}` : ''}`;
+  const part = (title, list) => (list.length ? `\n\n${title}\n${list.map(fmt).join('\n')}` : '');
+  return `${GREETING}\n(${request.soldier_name ?? ''}, ${request.platoon_name})\n\n🔄 עדכון על הדרישות של ${request.platoon_name}:`
+    + part('✅ תקבלו:', request.lines.filter((l) => l.decision === 'give'))
+    + part('⏸ לא לבינתיים:', request.lines.filter((l) => l.decision === 'later'))
+    + part('⏳ עדיין בבדיקה:', request.lines.filter((l) => !l.decision))
+    + (url && !request.closed_at ? `\n\nלהוספת דרישות:\n${url}` : '')
     + `\n\n${senderSignature(sender)}`;
 }
 

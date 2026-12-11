@@ -1082,3 +1082,58 @@ test('wear (בלאי): separate from losses; return as worn, stock "worn" count,
   const log = (await admin('/audit?category=wear')).data.map((a) => a.action);
   for (const a of ['wear', 'wear_sent', 'wear_replaced', 'wear_written_off']) assert.ok(log.includes(a), a);
 });
+
+test('refill (מלא מחדש): message to the platoon sergeant, free text organized into lines, give / later, history on the platoon page', async () => {
+  const platoon = (await admin('/platoons')).data[3];
+  const sgt = (await admin('/soldiers', { method: 'POST', body: { platoon_id: platoon.id, first_name: 'סמל', last_name: 'מילוי', personal_number: '7000981', phone: '0529998877', role: 'סמל מחלקה' } })).data;
+  const mags = (await admin('/items', { method: 'POST', body: { name: 'מחסנית מילוי', category: 'תחמושת', quantity: 20 } })).data;
+  const bags = (await admin('/items', { method: 'POST', body: { name: 'שק גב מילוי', category: 'ציוד אישי', quantity: 4 } })).data;
+  sent.length = 0;
+  const r = await operator(`/platoons/${platoon.id}/refill`, { method: 'POST', body: { soldier_id: sgt.id } });
+  assert.equal(r.status, 201);
+  assert.ok(r.data.message.body.includes('דבר אליי, מה אתם צריכים?'));
+  const url = sent[0].body.match(/http\S+\/r\/\S+/)[0];
+  assert.match(await (await fetch(url)).text(), /דבר אליי, מה אתם צריכים\?/);
+  assert.match(await (await fetch(url.replace(/\/r\/.*/, '/r/nope'))).text(), /אינו תקף/);
+  // הסמל ממלא בחופשיות (טופס רגיל)
+  const post = await fetch(url, { method: 'POST', redirect: 'manual', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ text: 'היי, צריכים:\n5 מחסניות מילוי\nשקי גב מילוי - 2\nכפפות\nמחסנית מילוי 3' }) });
+  assert.equal(post.status, 303);
+  assert.match(await (await fetch(url + '?sent=1')).text(), /הדרישות התקבלו/);
+  let req = (await admin(`/refills/${r.data.request.id}`)).data;
+  assert.equal(req.status, 'answered');
+  assert.ok(req.answered_at && !req.answered_by);
+  assert.deepEqual(req.lines.map((l) => [l.name, l.quantity, l.item_id]), [
+    ['שק גב מילוי', 2, bags.id], ['מחסנית מילוי', 8, mags.id], ['כפפות', 1, null]]);
+  // החלטות
+  const [bagLine, magLine, gloves] = req.lines;
+  req = (await operator(`/refill-lines/${magLine.id}`, { method: 'PUT', body: { decision: 'give' } })).data;
+  req = (await operator(`/refill-lines/${gloves.id}`, { method: 'PUT', body: { decision: 'later' } })).data;
+  assert.deepEqual(req.counts, { give: 1, later: 1, open: 1 });
+  req = (await operator(`/refills/${req.id}/decide-all`, { method: 'POST', body: { decision: 'give' } })).data;
+  assert.deepEqual(req.counts, { give: 2, later: 1, open: 0 });
+  req = (await operator(`/refill-lines/${bagLine.id}`, { method: 'PUT', body: { quantity: 1 } })).data;
+  assert.equal(req.lines.find((l) => l.id === bagLine.id).quantity, 1);
+  // הסמל רואה מה יקבל
+  const page = await (await fetch(url)).text();
+  assert.match(page, /תקבלו/);
+  assert.match(page, /לא לבינתיים/);
+  // עדכון לסמל
+  const upd = await operator(`/refills/${req.id}/message`, { method: 'POST' });
+  assert.ok(upd.data.message.body.includes('✅ תקבלו:') && upd.data.message.body.includes('⏸ לא לבינתיים:'));
+  // תוספת דרישות ידנית
+  req = (await operator(`/refills/${req.id}/answer`, { method: 'POST', body: { text: 'עוד 2 מחסניות מילוי' } })).data;
+  assert.equal(req.lines.filter((l) => l.item_id === mags.id).length, 2); // השורה הקודמת כבר הוחלטה – שורה חדשה
+  // תיעוד בעמוד המחלקה
+  const p = (await admin(`/platoons/${platoon.id}`)).data;
+  assert.ok(p.refills.some((x) => x.id === req.id && x.created_at && x.answered_at));
+  // באנר בדף הבית: יש שורה (התוספת) שממתינה להחלטה
+  assert.ok((await admin('/summary')).data.refills_pending.some((x) => x.platoon_id === platoon.id && x.n === 1));
+  // סגירה – הקישור מפסיק לקבל
+  req = (await operator(`/refills/${req.id}/close`, { method: 'POST' })).data;
+  assert.equal(req.status, 'closed');
+  assert.match(await (await fetch(url)).text(), /הבקשה נסגרה/);
+  const late = await fetch(url, { method: 'POST', redirect: 'manual', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: 'text=abc' });
+  assert.equal(late.status, 409);
+  assert.ok((await admin('/audit?category=refill')).data.some((a) => a.action === 'refill_answered' && !a.user_id));
+});

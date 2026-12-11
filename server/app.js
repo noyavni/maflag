@@ -1,11 +1,12 @@
 import express from 'express';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createStore, createAudit, buildEquipmentMessage, buildLossMessage, buildSummonMessage, noPhoneMessage, israelStamp, GUARDIAN_ROLE } from './store.js';
+import { createStore, createAudit, buildEquipmentMessage, buildLossMessage, buildSummonMessage, buildRefillMessage, buildRefillUpdateMessage, noPhoneMessage, israelStamp, GUARDIAN_ROLE } from './store.js';
 import { createAuth, parseCookies, SESSION_COOKIE } from './auth.js';
 import { whatsappLink } from './notify.js';
 import { ValidationError } from './validate.js';
 import { confirmationHtml } from './confirm-page.js';
+import { refillHtml } from './refill-page.js';
 
 const PUBLIC_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'public');
 
@@ -248,6 +249,40 @@ export function createApp({ db, notifier, secureCookies = false, publicUrl = '',
     store.auditSummon(req.user, soldierId, message.status);
     res.status(201).json({ message });
   });
+  // ---------- מלא מחדש ----------
+  /** שליחת הודעה לסמל (וואטסאפ / SMS), כמו בזימון לחתימה. */
+  async function sendToSoldier(req, soldier, body) {
+    if (!soldier.phone) return noPhoneMessage(soldier, body);
+    let outcome;
+    try { outcome = await notifier.send(soldier.phone, body); } catch (err) { outcome = { status: 'failed', error: String(err.message || err) }; }
+    const m = store.logMessage(req.user, { soldier_id: soldier.id, transaction_id: null, phone: soldier.phone, body,
+      channel: notifier.channel, status: outcome.status, error: outcome.error, quiet: true });
+    return { ...m, whatsapp_url: whatsappLink(soldier.phone, body) };
+  }
+  const refillUrl = (req, r) => `${baseUrl(req)}/r/${r.token}`;
+  api.post('/platoons/:id/refill', async (req, res) => {
+    const { request, soldier } = store.createRefill(req.user, id(req), req.body ?? {});
+    const message = await sendToSoldier(req, soldier, buildRefillMessage(soldier, request.platoon_name, refillUrl(req, request), { sender: req.user?.display_name }));
+    res.status(201).json({ request, message: { ...message, refill_url: refillUrl(req, request) } });
+  });
+  api.post('/refills/:id/message', async (req, res) => {
+    const request = store.getRefill(id(req));
+    if (!request.soldier_id) return res.status(400).json({ error: 'החייל שקיבל את הבקשה כבר לא במערכת' });
+    const soldier = store.getSoldier(request.soldier_id);
+    const kind = request.answered_at ? 'update' : 'request';
+    const body = kind === 'update' ? buildRefillUpdateMessage(request, refillUrl(req, request), { sender: req.user?.display_name })
+      : buildRefillMessage(soldier, request.platoon_name, refillUrl(req, request), { sender: req.user?.display_name });
+    const message = await sendToSoldier(req, soldier, body);
+    store.logRefillMessage(req.user, request.id, kind, message.status);
+    res.status(201).json({ message: { ...message, refill_url: refillUrl(req, request) } });
+  });
+  api.get('/refills', (req, res) => res.json(store.listRefills({ open: req.query.open === '1' })));
+  api.get('/refills/:id', (req, res) => res.json(store.getRefill(id(req))));
+  api.post('/refills/:id/answer', (req, res) => res.json(store.answerRefill(req.user, id(req), req.body?.text)));
+  api.post('/refills/:id/decide-all', (req, res) => res.json(store.decideAllRefill(req.user, id(req), req.body?.decision)));
+  api.post('/refills/:id/close', (req, res) => res.json(store.closeRefill(req.user, id(req))));
+  api.put('/refill-lines/:id', (req, res) => res.json(store.updateRefillLine(req.user, id(req), req.body ?? {})));
+  api.delete('/refill-lines/:id', (req, res) => res.json(store.deleteRefillLine(req.user, id(req))));
   api.post('/soldiers/:id/confirm', (req, res) => res.json(store.confirmByReply(req.user, id(req))));
   api.get('/messages', (req, res) => res.json(store.listMessages(Math.min(Number(req.query.limit) || 100, 500))));
 
@@ -263,6 +298,17 @@ export function createApp({ db, notifier, secureCookies = false, publicUrl = '',
     const page = store.confirmationPage(req.params.token);
     if (page) store.confirm(req.params.token);
     res.redirect(303, `/c/${encodeURIComponent(req.params.token)}`);
+  });
+  // ---------- "מלא מחדש": העמוד של סמל המחלקה (ציבורי, נפתח מהקישור בהודעה) ----------
+  app.get('/r/:token', (req, res) => {
+    res.set('Cache-Control', 'no-store').type('html').send(refillHtml(store.refillPage(req.params.token), { sent: req.query.sent === '1' }));
+  });
+  app.post('/r/:token', express.urlencoded({ extended: false, limit: '32kb' }), (req, res) => {
+    try { store.submitRefill(req.params.token, req.body?.text); } catch (err) {
+      if (!(err instanceof ValidationError)) throw err;
+      return res.status(err.status).type('html').send(refillHtml(store.refillPage(req.params.token)).replace('</h1>', `</h1><p style="color:#b3261e">${String(err.message).replace(/</g, '&lt;')}</p>`));
+    }
+    res.redirect(303, `/r/${encodeURIComponent(req.params.token)}?sent=1`);
   });
   app.use(express.static(PUBLIC_DIR));
 
