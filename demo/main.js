@@ -174,17 +174,17 @@ function setupPhone(api) {
   const shadow = screen.attachShadow({ mode: 'open' });
   overlay.querySelector('.phone-back').addEventListener('click', () => { location.hash = lastHash; });
 
-  function render(sent = false, paid = false) {
+  function render(sent = false, paid = false, urgent = false) {
     const r = location.hash.match(/^#\/r\/([\w-]+)$/);
     if (r) { // "מלא מחדש": העמוד שסמל המחלקה רואה
-      const doc = new DOMParser().parseFromString(refillHtml(api.refillPage(r[1]), { sent, paid }), 'text/html');
+      const doc = new DOMParser().parseFromString(refillHtml(api.refillPage(r[1]), { sent, paid, urgent }), 'text/html');
       const style = doc.querySelector('style').textContent.replace(/\bbody\b/g, ':host > .body');
       shadow.innerHTML = `<style>${style} :host > .body{padding:40px 12px 20px;min-height:100%}</style><div class="body" dir="rtl">${doc.querySelector('main').outerHTML}</div>`;
       shadow.querySelectorAll('form').forEach((f) => f.addEventListener('submit', (e) => {
         e.preventDefault();
         try {
           if (f.paid) { api.refillPaid(r[1], f.paid.value); render(false, true); } // הסמל אישר שהחייל שילם
-          else { api.submitRefill(r[1], f.text.value, f.kind?.value); render(true); }
+          else { api.submitRefill(r[1], f.text.value, f.kind?.value); render(true, false, f.kind?.value === 'operational'); }
         } catch (err) { alert(err.message); }
       }));
       const [p1, p2] = overlay.querySelectorAll('.phone-side p');
@@ -360,8 +360,8 @@ function soldierConfirmPage(token, getApi, confirm) {
 /** העמוד של סמל המחלקה ב"מלא מחדש" (כמו /r/<token> בשרת), במסך מלא. */
 function refillPublicPage(token, getApi, submit) {
   document.querySelectorAll('link[rel=stylesheet][href^="style.css"], header, .sync-pill').forEach((el) => el.remove());
-  const render = (sent = false, error = '', paid = false) => {
-    const doc = new DOMParser().parseFromString(refillHtml(getApi().refillPage(token), { sent, paid }), 'text/html');
+  const render = (sent = false, error = '', paid = false, urgent = false) => {
+    const doc = new DOMParser().parseFromString(refillHtml(getApi().refillPage(token), { sent, paid, urgent }), 'text/html');
     document.title = doc.title;
     document.head.querySelector('style[data-confirm]')?.remove();
     const style = document.createElement('style');
@@ -386,7 +386,7 @@ function refillPublicPage(token, getApi, submit) {
         if (err?.status && err.message) { render(false, err.message); if (text) document.querySelector('textarea').value = text; }
         return;
       }
-      render(!paid, '', !!paid);
+      render(!paid, '', !!paid, !paid && kind === 'operational');
     }));
   };
   render();

@@ -324,7 +324,7 @@ export function createApp({ db, notifier, secureCookies = false, publicUrl = '',
   });
   // ---------- "מלא מחדש": העמוד של סמל המחלקה (ציבורי, נפתח מהקישור בהודעה) ----------
   app.get('/r/:token', (req, res) => {
-    res.set('Cache-Control', 'no-store').type('html').send(refillHtml(store.refillPage(req.params.token), { sent: req.query.sent === '1', paid: req.query.paid === '1' }));
+    res.set('Cache-Control', 'no-store').type('html').send(refillHtml(store.refillPage(req.params.token), { sent: req.query.sent === '1', paid: req.query.paid === '1', urgent: req.query.op === '1' }));
   });
   app.post('/r/:token', express.urlencoded({ extended: false, limit: '32kb' }), (req, res) => {
     const paid = req.body?.paid;
@@ -335,7 +335,7 @@ export function createApp({ db, notifier, secureCookies = false, publicUrl = '',
       if (!(err instanceof ValidationError)) throw err;
       return res.status(err.status).type('html').send(refillHtml(store.refillPage(req.params.token)).replace('</h1>', `</h1><p style="color:#b3261e">${String(err.message).replace(/</g, '&lt;')}</p>`));
     }
-    res.redirect(303, `/r/${encodeURIComponent(req.params.token)}?${paid ? 'paid' : 'sent'}=1`);
+    res.redirect(303, `/r/${encodeURIComponent(req.params.token)}?${paid ? 'paid=1' : `sent=1${req.body?.kind === 'operational' ? '&op=1' : ''}`}`);
   });
   app.use(express.static(PUBLIC_DIR));
 

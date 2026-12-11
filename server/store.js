@@ -5,6 +5,7 @@ import { ValidationError, validateSoldier, positiveInt, normalizePhone } from '.
 import { gregorianWithDay, hebrewDate, israelLocalToDate } from '../public/calendar.js';
 import { GREETING, senderSignature } from '../public/sender.js';
 import { parseRefillText } from './refill.js';
+import { whatsappLink } from './notify.js';
 
 const SOLDIER_COLS = 's.id, s.platoon_id, s.first_name, s.last_name, s.personal_number, s.id_number, s.phone, s.role';
 
@@ -52,6 +53,8 @@ export const LOW_STOCK = 5;
 export const REFILL_LOGISTIC_HOUR = '16:00';
 /** השעון של חלון הלוגיסטי (בבדיקות אפשר לקבוע זמן דרך globalThis.__maflagNow). */
 const refillNow = () => globalThis.__maflagNow ?? Date.now();
+/** "מלא מחדש" מבצעי נשלח רק למנהל המרכזי, בוואטסאפ. */
+export const REFILL_URGENT_CONTACT = { name: 'המנהל המרכזי', phone: '0546544133' };
 export const stockLevel = (available) => (available <= 0 ? 'out' : available <= LOW_STOCK ? 'low' : 'ok');
 const LEVEL_RANK = { ok: 0, low: 1, out: 2 };
 
@@ -1031,10 +1034,6 @@ export function createStore(db) {
       const count = (l) => levels.find((r) => r.stock_level === l)?.n ?? 0;
       return {
         unread: q('SELECT COUNT(*) AS n FROM notifications WHERE id > ?').get(seen).n,
-        // "מלא מחדש" מבצעי: חדשים שהמשתמש עוד לא ראה, ובקשות מבצעיות שעדיין יש בהן שורות בלי החלטה
-        urgent: q(`SELECT id, refill_id, platoon_id, details, created_at FROM notifications WHERE kind = 'refill_urgent' AND id > ? ORDER BY id`).all(seen),
-        urgent_open: q(`SELECT r.id, r.platoon_id, r.platoon_name, COUNT(*) AS n FROM refill_requests r JOIN refill_lines l ON l.request_id = r.id
-          WHERE r.closed_at IS NULL AND l.kind = 'operational' AND l.decision IS NULL GROUP BY r.id ORDER BY r.answered_at`).all(),
         reminders: q('SELECT COUNT(*) AS n FROM losses WHERE found_at IS NULL AND (judged = 0 OR received_at IS NULL)').get().n,
         out: count('out'), low: count('low'), threshold: LOW_STOCK,
       };
@@ -1321,7 +1320,11 @@ export function createStore(db) {
       const counts = { give: 0, later: 0, open: 0 };
       for (const l of lines) counts[l.decision ?? 'open'] += 1;
       const win = logisticWindow();
-      return { ...r, lines, counts,
+      // דרישות מבצעיות שעוד לא הוחלט עליהן – קישור וואטסאפ למנהל המרכזי
+      const op = r.closed_at ? [] : lines.filter((l) => l.kind === 'operational' && !l.decision);
+      const urgent = op.length ? { name: REFILL_URGENT_CONTACT.name,
+        url: whatsappLink(REFILL_URGENT_CONTACT.phone, buildRefillUrgentMessage(r.platoon_name, r.soldier_name, op)) } : null;
+      return { ...r, lines, counts, urgent,
         logistic_deadline: utcStamp(win.close), logistic_open: win.open, logistic_reopens: utcStamp(win.reopens),
         status: r.closed_at ? (r.answered_at ? 'closed' : 'cancelled') : r.answered_at ? 'answered' : 'waiting',
         created_by_name: users(r.created_by), answered_by_name: users(r.answered_by), closed_by_name: users(r.closed_by) };
@@ -1381,12 +1384,6 @@ export function createStore(db) {
              answered_at = COALESCE(answered_at, strftime('%Y-%m-%d %H:%M:%f', 'now')), answered_by = COALESCE(answered_by, ?),
              kind = CASE WHEN kind = 'operational' OR ? = 'operational' THEN 'operational' ELSE 'logistic' END WHERE id = ?`)
           .run(clean, clean, r.answered_at ? r.answered_by : actor?.id ?? null, kind, r.id);
-        const itemsText = parsed.map((l) => `${l.name}${l.quantity > 1 ? ` × ${l.quantity}` : ''}`).join(', ');
-        if (kind === 'operational') {
-          // מבצעי: התראה לכל משתמשי המערכת, כדי שלא יתפספס
-          q(`INSERT INTO notifications (kind, user_id, refill_id, platoon_id, details) VALUES ('refill_urgent', ?, ?, ?, ?)`)
-            .run(actor?.id ?? null, r.id, r.platoon_id, `🔴 מלא מחדש מבצעי – ${r.platoon_name}: ${r.soldier_name ?? 'סמל המחלקה'} ${actor ? '(הוזן ידנית) ' : ''}ביקש ${itemsText}`);
-        }
         audit(actor, 'refill_answered', { soldier_id: r.soldier_id,
           details: `🔄 מלא מחדש ${kind === 'operational' ? '🔴 מבצעי' : '📦 לוגיסטי'} – ${r.platoon_name}: ${actor ? `הוזנו ידנית הדרישות של ${r.soldier_name ?? 'הסמל'}` : `${r.soldier_name ?? 'הסמל'} מילא בקישור`}${r.answered_at ? ' (תוספת)' : ''} – ${parsed.map((l) => `${l.name}${l.quantity > 1 ? ` × ${l.quantity}` : ''}${l.for_soldier_name ? ` (ל${l.for_soldier_name})` : ''}`).join(', ')}` });
         return store.getRefill(r.id);
@@ -1491,7 +1488,9 @@ export function createStore(db) {
         // דרישות התשלום של הבקשה – הסמל מאשר כאן שהחייל שילם
         payments: q('SELECT id FROM payment_requests WHERE refill_id = ? AND cancelled_at IS NULL ORDER BY id').all(req.id)
           .map((x) => store._payment(x.id)).map((p) => ({ id: p.id, soldier_name: p.soldier_name, item_name: p.item_name, quantity: p.quantity,
-            amount: Number(p.amount), status: p.status, paid_source: p.paid_source, paid_at: p.paid_at })) };
+            amount: Number(p.amount), status: p.status, paid_source: p.paid_source, paid_at: p.paid_at })),
+        // דרישה מבצעית שעוד לא טופלה: הסמל שולח אותה בוואטסאפ למנהל המרכזי
+        urgent: req.urgent };
     },
 
     /** הסמל שלח את הדרישות מהקישור (בלי התחברות). */
@@ -1839,11 +1838,18 @@ export function buildSummonMessage(soldier, { sender = null } = {}) {
     + `\n\n${senderSignature(sender)}`;
 }
 
+/** הודעת "מלא מחדש" מבצעי – מהסמל למנהל המרכזי. */
+export function buildRefillUrgentMessage(platoonName, sergeantName, lines) {
+  return `🔴 *מלא מחדש מבצעי – ${platoonName}*\n${sergeantName ? `מאת ${sergeantName}\n` : ''}\n`
+    + lines.map((l) => `• ${l.name}${l.quantity > 1 ? ` × ${l.quantity}` : ''}${l.for_soldier_name ? ` (ל${l.for_soldier_name})` : ''}`).join('\n')
+    + '\n\nנשלח ממערכת ימ"ח מסייעת – הדרישות מחכות לטיפול בעמוד המחלקה.';
+}
+
 /** הודעת "מלא מחדש" לסמל המחלקה: דבר אליי, מה אתם צריכים? url: קישור אישי למילוי (או null – משיבים בוואטסאפ). */
 export function buildRefillMessage(soldier, platoonName, url, { sender = null } = {}) {
   return `${GREETING}\n(${soldier.first_name} ${soldier.last_name}, ${platoonName})\n\n`
     + `🔄 מלא מחדש – ${platoonName}\n*דבר אליי, מה אתם צריכים?*\n`
-    + `📦 *לוגיסטי* – עד ${REFILL_LOGISTIC_HOUR} בכל יום (אחרי ${REFILL_LOGISTIC_HOUR} – רק מבצעי)\n🔴 *מבצעי* – בכל שעה, עם התראה מיידית למחסן\n`
+    + `📦 *לוגיסטי* – עד ${REFILL_LOGISTIC_HOUR} בכל יום (אחרי ${REFILL_LOGISTIC_HOUR} – רק מבצעי)\n🔴 *מבצעי* – בכל שעה, ונשלח מיד למנהל המרכזי\n`
     + (url ? `כתבו בחופשיות כל מה שחסר למחלקה (פריט וכמות), ואנחנו נסדר את זה:\n${url}`
       : 'השיבו להודעה הזו בחופשיות עם כל מה שחסר למחלקה (פריט וכמות), ואנחנו נסדר את זה.')
     + `\n\n🛒 ${REFILL_FOR_SOLDIER_HINT}`

@@ -1245,7 +1245,7 @@ test('payment feedback: the sergeant confirms in his link that the soldier paid;
   assert.ok(audit.some((a) => a.action === 'payment_purchased') && audit.some((a) => a.action === 'payment_delivered'));
 });
 
-test('refill kind: logistic locked daily from 16:00 (Israel), operational 24/7 with an alert to every user', async () => {
+test('refill kind: logistic locked daily from 16:00 (Israel), operational 24/7 and sent only to the central manager on WhatsApp', async () => {
   const at = (day, hm) => israelLocalToDate(day, hm).getTime();
   globalThis.__maflagNow = at('2026-12-10', '09:30');
   try {
@@ -1265,7 +1265,7 @@ test('refill kind: logistic locked daily from 16:00 (Israel), operational 24/7 w
   assert.equal((await post({ text: '2 אלונקות', kind: 'logistic' })).status, 303);
   let req = (await admin(`/refills/${r.id}`)).data;
   assert.equal(req.kind, 'logistic');
-  assert.ok(!(await operator('/alerts/status')).data.urgent.some((n) => n.refill_id === r.id), 'לוגיסטי – בלי התראה דחופה');
+  assert.equal(req.urgent, null, 'לוגיסטי – לא נשלח למנהל המרכזי');
   // 16:00 בדיוק – לוגיסטי ננעל, מבצעי פתוח
   globalThis.__maflagNow = at('2026-12-10', '16:00');
   req = (await admin(`/refills/${r.id}`)).data;
@@ -1276,20 +1276,21 @@ test('refill kind: logistic locked daily from 16:00 (Israel), operational 24/7 w
   const late = await post({ text: 'מימייה', kind: 'logistic' });
   assert.equal(late.status, 409);
   assert.match(await late.text(), /16:00/);
-  assert.equal((await post({ text: '3 מחסניות', kind: 'operational' })).status, 303);
+  const opRes = await post({ text: '3 מחסניות', kind: 'operational' });
+  assert.equal(opRes.status, 303);
+  assert.match(opRes.headers.get('location'), /sent=1&op=1/);
   req = (await admin(`/refills/${r.id}`)).data;
   assert.equal(req.kind, 'operational');
   assert.deepEqual(req.lines.map((l) => l.kind).sort(), ['logistic', 'operational']);
-  // התראה לכל המשתמשים: גם למשתמש וגם למנהל
-  for (const who of [operator, admin]) {
-    const st = (await who('/alerts/status')).data;
-    assert.ok(st.urgent.some((n) => n.refill_id === r.id && n.details.includes('מבצעי') && n.details.includes(platoon.name)));
-    assert.ok(st.urgent_open.some((x) => x.id === r.id));
-  }
-  assert.ok((await operator('/alerts')).data.notifications.some((n) => n.kind === 'refill_urgent' && n.unread));
-  await operator('/alerts/seen', { method: 'POST' });
-  assert.equal((await operator('/alerts/status')).data.urgent.length, 0);
-  assert.ok((await admin('/alerts/status')).data.urgent.length > 0, 'כל משתמש רואה בנפרד');
+  // מבצעי נשלח רק למנהל המרכזי – בוואטסאפ, לא כהתראה לכל המשתמשים
+  assert.ok(req.urgent.url.startsWith('https://wa.me/972546544133?text='));
+  const waText = decodeURIComponent(req.urgent.url.split('text=')[1]);
+  assert.ok(waText.includes('מבצעי') && waText.includes(platoon.name) && waText.includes('מחסנית') && !waText.includes('אלונק'));
+  page = await (await fetch(url + '?sent=1&op=1')).text();
+  assert.match(page, /שליחה למנהל המרכזי בוואטסאפ/);
+  assert.match(page, /href="https:\/\/wa\.me\/972546544133/);
+  assert.doesNotMatch(await (await fetch(url + '?sent=1')).text(), /wa\.me/);
+  assert.ok(!(await operator('/alerts')).data.notifications.some((n) => n.kind === 'refill_urgent'));
   // גם משתמש במערכת לא יכול להזין לוגיסטי אחרי 16:00; בקשה חדשה אפשר לשלוח בכל שעה
   assert.equal((await operator(`/refills/${r.id}/answer`, { method: 'POST', body: { text: 'שק שינה', kind: 'logistic' } })).status, 409);
   globalThis.__maflagNow = at('2026-12-10', '23:10');
@@ -1302,9 +1303,9 @@ test('refill kind: logistic locked daily from 16:00 (Israel), operational 24/7 w
   globalThis.__maflagNow = at('2026-12-11', '00:05');
   assert.equal((await admin(`/refills/${r.id}`)).data.logistic_open, true);
   assert.equal((await post({ text: 'מימייה', kind: 'logistic' })).status, 303);
-  // אחרי החלטה על הדרישה המבצעית – הפס האדום יורד
+  // אחרי החלטה על הדרישה המבצעית – אין יותר מה לשלוח למנהל המרכזי
   const op = req.lines.find((l) => l.kind === 'operational');
   await operator(`/refill-lines/${op.id}`, { method: 'PUT', body: { decision: 'give' } });
-  assert.ok(!(await operator('/alerts/status')).data.urgent_open.some((x) => x.id === r.id));
+  assert.equal((await admin(`/refills/${r.id}`)).data.urgent, null);
   } finally { globalThis.__maflagNow = MORNING; }
 });

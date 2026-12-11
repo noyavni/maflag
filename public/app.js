@@ -73,42 +73,13 @@ async function refreshAlerts() {
     badge.hidden = !st.unread;
     badge.textContent = st.unread;
     badge.classList.toggle('out', st.out > 0);
-    urgentStrip(st.urgent_open ?? []);
-    const fresh = (st.urgent ?? []).filter((n) => !urgentShown.has(n.id));
-    if (fresh.length) urgentPopup(fresh);
-    else if (lastUnread !== null && st.unread > lastUnread && !location.hash.startsWith('#/alerts')) {
+    if (lastUnread !== null && st.unread > lastUnread && !location.hash.startsWith('#/alerts')) {
       toast(`התקבלה הודעת מערכת חדשה על מלאי (${st.unread} שלא נקראו) – ראו "הודעות מערכת"`);
     }
     lastUnread = st.unread;
   } catch { /* לא מפריע לעבודה */ }
 }
 setInterval(refreshAlerts, 20000);
-
-// ---------- "מלא מחדש" מבצעי: שלא יתפספס ----------
-const urgentShown = new Set(JSON.parse(sessionStorage.getItem('maflag-urgent-shown') || '[]'));
-/** פס אדום בראש כל עמוד, כל עוד יש דרישה מבצעית שלא הוחלט עליה. */
-function urgentStrip(open) {
-  let el = document.getElementById('urgent-strip');
-  if (!open.length) { el?.remove(); return; }
-  if (!el) {
-    el = document.createElement('div');
-    el.id = 'urgent-strip';
-    el.setAttribute('role', 'alert');
-    document.getElementById('view').before(el);
-  }
-  el.innerHTML = html`${open.map((r) => html`<a href="#/platoon/${r.platoon_id}" data-scroll-refills>🔴 <b>מלא מחדש מבצעי – ${r.platoon_name}</b>: ${r.n === 1 ? 'דרישה אחת ממתינה' : `${r.n} דרישות ממתינות`} לטיפול ›</a>`)}`;
-}
-/** חלון קופץ לכל משתמש מחובר ברגע שמגיעה דרישה מבצעית. */
-function urgentPopup(list) {
-  list.forEach((n) => urgentShown.add(n.id));
-  sessionStorage.setItem('maflag-urgent-shown', JSON.stringify([...urgentShown]));
-  if (modal.open) { toast(list.at(-1).details); return; }
-  openModal(html`<div class="urgent-pop"><h2>🔴 מלא מחדש מבצעי</h2>
-    ${list.map((n) => html`<p><b>${n.details}</b><br><span class="sub" style="margin:0">${fmtDate(n.created_at)}</span></p>`)}
-    <div class="actions"><a class="btn danger" href="#/platoon/${list.at(-1).platoon_id}" data-scroll-refills data-close>לטיפול עכשיו ›</a>
-      <button type="button" class="secondary" data-close>אחר כך</button></div></div>`);
-  try { navigator.vibrate?.([200, 100, 200]); } catch { /* לא נתמך */ }
-}
 
 let toastTimer;
 function toast(text, isError = false) {
@@ -1089,13 +1060,14 @@ async function refillDialog(id, after) {
         <details class="rf-text"><summary>מה הסמל כתב (המקור)</summary><div class="msg-preview">${r.request_text ?? ''}</div></details>`
       : html`<p class="sub">${r.closed_at ? 'הבקשה בוטלה לפני שהסמל מילא.' : 'הסמל עדיין לא מילא את הדרישות. אם הוא השיב בוואטסאפ במקום בקישור – הזינו את התשובה ידנית.'}</p>`}
       ${locked ? '' : html`<form id="rf-answer" class="stack" hidden style="margin-top:12px">
-        <label>סוג הדרישה<select name="kind">${r.logistic_open ? raw('<option value="logistic">📦 לוגיסטי</option><option value="operational">🔴 מבצעי (התראה לכל המשתמשים)</option>')
-          : raw('<option value="logistic" disabled>📦 לוגיסטי (נעול אחרי 16:00)</option><option value="operational" selected>🔴 מבצעי (התראה לכל המשתמשים)</option>')}</select></label>
+        <label>סוג הדרישה<select name="kind">${r.logistic_open ? raw('<option value="logistic">📦 לוגיסטי</option><option value="operational">🔴 מבצעי (נשלח למנהל המרכזי)</option>')
+          : raw('<option value="logistic" disabled>📦 לוגיסטי (נעול אחרי 16:00)</option><option value="operational" selected>🔴 מבצעי (נשלח למנהל המרכזי)</option>')}</select></label>
         <label>${r.answered_at ? 'דרישות נוספות' : 'התשובה של הסמל'} (טקסט חופשי, שורה לכל פריט)<textarea name="text" rows="6" required maxlength="4000"></textarea></label>
         <div class="actions"><button type="submit" class="small">הוספה וסידור</button><button type="button" class="small secondary" data-rf-answer-cancel>ביטול</button></div>
       </form>`}
       <div class="actions" style="margin-top:14px">
         ${locked ? '' : html`
+          ${r.urgent ? waLink(r.urgent.url, '📣 מבצעי – שליחה למנהל המרכזי', 'btn danger') : ''}
           ${r.soldier_id ? html`<button type="button" data-rf-msg>${r.answered_at ? '📤 עדכון לסמל: מה יקבלו' : '📤 שליחה שוב'}</button>` : ''}
           <button type="button" class="secondary" data-rf-answer>📝 ${r.answered_at ? 'הוספת דרישות' : 'הזנת התשובה ידנית'}</button>
           <button type="button" class="secondary danger-outline" data-rf-close>${r.answered_at ? 'סגירת הבקשה (טופלה)' : 'ביטול הבקשה'}</button>`}

@@ -17,11 +17,11 @@ function paymentsBlock(payments) {
         : `<b class="${p.status}">${PAY_ST[p.status]}</b>`}</li>`).join('')}</ul></section>`;
 }
 
-export function refillHtml(page, { sent = false, paid = false } = {}) {
+export function refillHtml(page, { sent = false, paid = false, urgent = false } = {}) {
   let content;
   // מבצעי / לוגיסטי: לוגיסטי עד 16:00 בכל יום, מבצעי בכל שעה (והמחסן מקבל התראה מיידית)
   const kindPick = () => `<fieldset class="kind"><legend>סוג הדרישה</legend>
-      <label class="k op"><input type="radio" name="kind" value="operational" required><span>🔴 <b>מבצעי</b><small>בכל שעה · התראה מיידית למחסן</small></span></label>
+      <label class="k op"><input type="radio" name="kind" value="operational" required><span>🔴 <b>מבצעי</b><small>בכל שעה · נשלח למנהל המרכזי</small></span></label>
       <label class="k lo${page?.logistic_open === false ? ' closed' : ''}"><input type="radio" name="kind" value="logistic" required${page?.logistic_open === false ? ' disabled' : ''}><span>📦 <b>לוגיסטי</b><small>${page?.logistic_open === false ? 'נעול אחרי 16:00 · נפתח שוב מחר' : 'עד 16:00 היום'}</small></span></label>
     </fieldset>
     ${page?.logistic_open === false ? '<p class="late">⏰ אחרי 16:00 אי אפשר לדרוש פריטים לוגיסטיים – אפשר שוב מחר עד 16:00. דרישה מבצעית אפשר לשלוח בכל שעה.</p>' : ''}`;
@@ -49,6 +49,10 @@ export function refillHtml(page, { sent = false, paid = false } = {}) {
     } else {
       content = `<h1>הבקשה נסגרה</h1><p class="muted">${esc(page.platoon_name)} · לבקשה חדשה יש לפנות למפל"ג מסייעת.</p>${list}${paymentsBlock(page.payments)}`;
     }
+    // דרישה מבצעית: מיד אחרי השליחה – כפתור לשליחה בוואטסאפ למנהל המרכזי
+    if (urgent && page.urgent) content = `<div class="urgent"><b>🔴 דרישה מבצעית – עוד צעד אחד</b>
+        <p>לחצו כדי לשלוח את הדרישה למנהל המרכזי בוואטסאפ, כדי שלא תתפספס.</p>
+        <a class="wa" href="${esc(page.urgent.url)}" target="_blank" rel="noopener">📣 שליחה למנהל המרכזי בוואטסאפ</a></div>${content}`;
     if (paid) content = `<div class="ok">✓ תודה! עודכן שהתשלום התקבל – נקנה את הפריט ונעביר למחלקה.</div>${content}`;
   }
   return `<!DOCTYPE html><html lang="he" dir="rtl"><head><meta charset="utf-8">
@@ -74,6 +78,8 @@ fieldset.kind{border:0;padding:0;margin:10px 0 0;display:grid;grid-template-colu
 .k span{display:flex;flex-direction:column;gap:2px;border:2px solid #d9ddd2;border-radius:10px;padding:10px;text-align:center;height:100%;box-sizing:border-box}
 .k small{color:#5d6b5d;font-size:.8rem}.k.op input:checked+span{border-color:#c62828;background:#fdecea}.k.lo input:checked+span{border-color:#4b5d3a;background:#eef1e8}
 .k input:focus-visible+span{outline:2px solid #1f4a73}.k.closed span{opacity:.5;cursor:not-allowed}
+.urgent{background:#fdecea;border:2px solid #b3261e;border-radius:10px;padding:12px;margin:0 0 14px}.urgent b{color:#b3261e;font-size:1.05rem}.urgent p{margin:6px 0 10px}
+.urgent .wa{display:block;text-align:center;background:#25d366;color:#fff;font-weight:600;padding:12px;border-radius:8px;text-decoration:none;font-size:1.05rem}
 .late{background:#fff4e0;border:1px solid #e6a23c;border-radius:8px;padding:8px 10px;font-size:.9rem;margin:8px 0 0}.pays{border-top:1px solid #e3e6da;margin-top:16px}
 .lines li.pay{align-items:center}.paid-form{margin:0;flex:none}.paid-form button{width:auto;margin:0;padding:8px 16px;font-size:.95rem;background:#2e7d32}
 .lines b.paid,.lines b.purchased{background:#e5ecf3;color:#2f4f6b}.lines b.delivered{background:#e3efe0;color:#2e6b2e}
