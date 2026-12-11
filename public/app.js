@@ -903,6 +903,8 @@ const refillShipTag = (r) => {
   const pending = s.filter((x) => !x.received_at).length;
   return pending ? html`<span class="rf-ship pending">🚚 בדרך – ממתין לאישור הסמל</span>` : html`<span class="rf-ship done">✓ הסמל אישר שהציוד הגיע</span>`;
 };
+/** הסמל אישר שכל הציוד שיצא הגיע – השורה בתיעוד נצבעת בירוק. */
+const refillArrived = (r) => (r.shipments ?? []).length > 0 && r.shipments.every((s) => s.received_at);
 const refillCounts = (r) => (r.answered_at ? html`<span class="rf-counts">
   ${r.counts.give ? html`<span class="rf-c give">✓ ${r.counts.give} יקבלו</span>` : ''}
   ${r.counts.later ? html`<span class="rf-c later">⏸ ${r.counts.later} לא לבינתיים</span>` : ''}
@@ -924,7 +926,7 @@ function refillHistory(p) {
     <p class="sub">כל בקשה שנשלחה ל${p.name}: מתי נשלחה ההודעה מהמערכת ומתי הסמל מילא את הדרישות. לחצו על שורה לפירוט.</p>
     ${p.refills.length ? html`<table class="refill-table">
       <thead><tr><th>נשלחה ההודעה</th><th>נשלחה אל</th><th>הסמל מילא</th><th>מצב</th><th></th></tr></thead>
-      <tbody>${p.refills.map((r) => html`<tr class="clickable${r.closed_at ? ' rf-done' : ''}" data-refill="${r.id}" tabindex="0">
+      <tbody>${p.refills.map((r) => html`<tr class="clickable${r.closed_at ? ' rf-done' : ''}${refillArrived(r) ? ' rf-arrived' : ''}" data-refill="${r.id}" tabindex="0">
         <td data-label="נשלחה ההודעה"><b>${fmtDate(r.created_at)}</b>${r.created_by_name ? html`<div class="sub" style="margin:0">ע"י ${r.created_by_name}</div>` : ''}</td>
         <td data-label="נשלחה אל">${r.soldier_name ?? '—'}</td>
         <td data-label="הסמל מילא">${r.answered_at ? html`<b>${fmtDate(r.answered_at)}</b>${r.answered_by_name ? html`<div class="sub" style="margin:0">הוזן ידנית ע"י ${r.answered_by_name}</div>` : ''}` : html`<span class="sub" style="margin:0">טרם מולא</span>`}</td>
@@ -2966,7 +2968,7 @@ async function renderAlerts() {
       <p class="sub">בקשות שנשלחו לסמלי המחלקות ועדיין לא נסגרו. לחצו על שורה לפירוט ולסימון מה יקבלו.</p>
       ${refills.length ? html`<table class="refill-table">
         <thead><tr><th>מחלקה</th><th>נשלחה ההודעה</th><th>הסמל מילא</th><th>מצב</th><th></th></tr></thead>
-        <tbody>${refills.map((r) => html`<tr class="clickable" data-refill="${r.id}" tabindex="0">
+        <tbody>${refills.map((r) => html`<tr class="clickable${refillArrived(r) ? ' rf-arrived' : ''}" data-refill="${r.id}" tabindex="0">
           <td data-label="מחלקה"><a href="#/platoon/${r.platoon_id}" data-scroll-refills><b>${r.platoon_name}</b></a><div class="sub" style="margin:0">${r.soldier_name ?? ''}</div></td>
           <td data-label="נשלחה ההודעה">${fmtDate(r.created_at)}</td>
           <td data-label="הסמל מילא">${r.answered_at ? fmtDate(r.answered_at) : html`<span class="sub" style="margin:0">טרם מולא</span>`}</td>
