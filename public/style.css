@@ -616,3 +616,24 @@ dialog.wide { width: min(860px, 96vw); }
 .pay-st.paid { background: #e3efe0; color: #2e6b2e; }
 .pay-st.cancelled { background: #ececec; color: #666; }
 .pay-row.cancelled td { opacity: .6; }
+
+/* דרישת תשלום: שולם → נקנה → הועבר */
+.pay-st.purchased { background: #e5ecf3; color: #2f4f6b; }
+.pay-st.delivered { background: #d7ecd3; color: #1f5a26; }
+.pay-st.paid { background: #e3efe0; color: #2e6b2e; }
+.rf-pay.purchased { background: #e5ecf3; color: #2f4f6b; }
+.rf-pay.delivered { background: #d7ecd3; color: #1f5a26; }
+.pay-steps { font-size: .78rem; color: #5d6b5d; margin-top: 3px; line-height: 1.45; }
+.stock-alert.buy { background: #eef6ec; border-color: #8cbf85; color: #1f5a26; }
+.buy-panel { border-top: 4px solid #2e7d32; }
+
+/* מלא מחדש: מבצעי / לוגיסטי */
+.rf-kind { display: inline-block; font-size: .75rem; font-weight: 700; border-radius: 999px; padding: 1px 8px; white-space: nowrap; vertical-align: middle; }
+.rf-kind.op { background: #fdecea; color: #b3261e; border: 1px solid #f2b8b5; }
+.rf-kind.lo { background: #eef1e8; color: #4b5d3a; border: 1px solid #d3dac7; }
+.refill-lines tr.rf-line.rf-op td:first-child { box-shadow: inset -4px 0 0 #c62828; }
+#urgent-strip { display: flex; flex-direction: column; gap: 4px; background: #c62828; padding: 8px 16px; }
+#urgent-strip a { color: #fff; text-decoration: none; font-size: .95rem; }
+#urgent-strip a:hover { text-decoration: underline; }
+.urgent-pop h2 { color: #b3261e; }
+.alert-list li.urgent { border-inline-start: 4px solid #c62828; }

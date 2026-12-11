@@ -3,9 +3,32 @@ const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 const ST = { give: ['✅ תקבלו', 'give'], later: ['⏸ לא לבינתיים', 'later'] };
 
 /** עמוד פשוט לטלפון, עובד גם בלי JavaScript (טופס POST עם שדה text). */
-export function refillHtml(page, { sent = false } = {}) {
+const PAY_ST = { open: '⏳ ממתין לתשלום', paid: '✓ שולם – נקנה בקרוב', purchased: '🛒 נקנה', delivered: '📦 הועבר למחלקה' };
+const shekel = (n) => `${Number.isInteger(Number(n)) ? Number(n) : Number(n).toFixed(2)} ₪`;
+
+/** תשלומים בביט: הסמל מאשר כאן שהחייל שילם – רק אחרי זה הפריט נקנה ומועבר למחלקה. */
+function paymentsBlock(payments) {
+  if (!payments?.length) return '';
+  const open = payments.filter((p) => p.status === 'open');
+  return `<section class="pays"><h2>💳 תשלומים בביט</h2>
+    ${open.length ? '<p class="muted">כשחייל העביר את התשלום – לחצו "שילם". רק אחרי האישור שלכם נקנה את הפריט ונעביר אותו למחלקה.</p>' : ''}
+    <ul class="lines">${payments.map((p) => `<li class="pay ${p.status}"><span><b>${esc(p.soldier_name)}</b><small> · ${esc(p.item_name)}${p.quantity > 1 ? ` × ${p.quantity}` : ''} · ${esc(shekel(p.amount))}</small></span>
+      ${p.status === 'open' ? `<form method="post" class="paid-form"><input type="hidden" name="paid" value="${p.id}"><button type="submit" class="small">✓ שילם</button></form>`
+        : `<b class="${p.status}">${PAY_ST[p.status]}</b>`}</li>`).join('')}</ul></section>`;
+}
+
+export function refillHtml(page, { sent = false, paid = false } = {}) {
   let content;
+  const until = page?.logistic_deadline ? new Date(String(page.logistic_deadline).replace(' ', 'T') + 'Z')
+    .toLocaleString('he-IL', { timeZone: 'Asia/Jerusalem', weekday: 'short', day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false }) : '';
+  // מבצעי / לוגיסטי: לוגיסטי עד 16:00, מבצעי בכל שעה (והמחסן מקבל התראה מיידית)
+  const kindPick = () => `<fieldset class="kind"><legend>סוג הדרישה</legend>
+      <label class="k op"><input type="radio" name="kind" value="operational" required><span>🔴 <b>מבצעי</b><small>בכל שעה · התראה מיידית למחסן</small></span></label>
+      <label class="k lo${page?.logistic_open === false ? ' closed' : ''}"><input type="radio" name="kind" value="logistic" required${page?.logistic_open === false ? ' disabled' : ''}><span>📦 <b>לוגיסטי</b><small>${page?.logistic_open === false ? `הזמן הסתיים (${esc(until)})` : `עד ${esc(until)}`}</small></span></label>
+    </fieldset>
+    ${page?.logistic_open === false ? '<p class="late">⏰ הזמן למלא מחדש לוגיסטי הסתיים ב-16:00. דרישה מבצעית אפשר לשלוח בכל שעה.</p>' : ''}`;
   const form = (label, button) => `<form method="post">
+      ${kindPick()}
       <label for="text">${label}</label>
       <textarea id="text" name="text" rows="9" maxlength="4000" required placeholder="למשל:&#10;5 מחסניות&#10;2 שקי שינה&#10;אלונקה&#10;פנס ראש - יוסי כהן"></textarea>
       <p class="hint">🛒 חייל רוצה שנקנה לו פריט שאין במלאי? רשמו את הפריט ואת <b>השם המלא של החייל</b>, למשל: <b>פנס ראש - יוסי כהן</b>. אם צריך לשלם, החייל יקבל הודעה עם הסכום להעברה בביט.</p>
@@ -15,7 +38,7 @@ export function refillHtml(page, { sent = false } = {}) {
   } else {
     const list = page.lines.length ? `<ul class="lines">${page.lines.map((l) => {
       const [t, c] = ST[l.decision] ?? ['⏳ בבדיקה', 'open'];
-      return `<li><span>${esc(l.name)}${l.quantity > 1 ? ` × ${l.quantity}` : ''}${l.for_soldier_name ? `<small> · ל${esc(l.for_soldier_name)}</small>` : ''}${l.amount ? `<small> · 💳 ${esc(l.amount)} ₪</small>` : ''}</span><b class="${c}">${t}</b></li>`;
+      return `<li><span>${l.kind === 'operational' ? '🔴 ' : ''}${esc(l.name)}${l.quantity > 1 ? ` × ${l.quantity}` : ''}${l.for_soldier_name ? `<small> · ל${esc(l.for_soldier_name)}</small>` : ''}${l.amount ? `<small> · 💳 ${esc(l.amount)} ₪</small>` : ''}</span><b class="${c}">${t}</b></li>`;
     }).join('')}</ul>` : '';
     if (page.state === 'open') {
       content = `<h1>דבר אליי, מה אתם צריכים? 🔄</h1>
@@ -23,11 +46,12 @@ export function refillHtml(page, { sent = false } = {}) {
         ${form('מה צריך?', 'שליחת הדרישות')}`;
     } else if (page.state === 'answered') {
       content = `${sent ? '<div class="ok">✓ הדרישות התקבלו, תודה!</div>' : '<h1>הדרישות של ' + esc(page.platoon_name) + '</h1>'}
-        <p class="muted">כך סידרנו את מה שכתבת. נעדכן מה תקבלו ומה לא לבינתיים.</p>${list}
+        <p class="muted">כך סידרנו את מה שכתבת. נעדכן מה תקבלו ומה לא לבינתיים.</p>${list}${paymentsBlock(page.payments)}
         <details${sent ? '' : ' open'}><summary>שכחת משהו? הוספת דרישות</summary>${form('עוד משהו:', 'הוספה לרשימה')}</details>`;
     } else {
-      content = `<h1>הבקשה נסגרה</h1><p class="muted">${esc(page.platoon_name)} · לבקשה חדשה יש לפנות למפל"ג מסייעת.</p>${list}`;
+      content = `<h1>הבקשה נסגרה</h1><p class="muted">${esc(page.platoon_name)} · לבקשה חדשה יש לפנות למפל"ג מסייעת.</p>${list}${paymentsBlock(page.payments)}`;
     }
+    if (paid) content = `<div class="ok">✓ תודה! עודכן שהתשלום התקבל – נקנה את הפריט ונעביר למחלקה.</div>${content}`;
   }
   return `<!DOCTYPE html><html lang="he" dir="rtl"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex"><meta name="color-scheme" content="light only">
@@ -46,5 +70,14 @@ button:disabled{opacity:.6}
 .lines b{font-size:.85rem;white-space:nowrap;border-radius:999px;padding:2px 10px;background:#f1efe8;color:#6b6450}
 .lines b.give{background:#e3efe0;color:#2e6b2e}.lines b.later{background:#ececec;color:#555}
 summary{cursor:pointer;font-weight:600;color:#4b5d3a;margin-top:10px}
+h2{font-size:1.1rem;margin:18px 0 6px}
+fieldset.kind{border:0;padding:0;margin:10px 0 0;display:grid;grid-template-columns:1fr 1fr;gap:8px}fieldset.kind legend{font-weight:600;margin-bottom:6px;padding:0}
+.k{margin:0;font-weight:400;cursor:pointer;position:relative}.k input{position:absolute;opacity:0}
+.k span{display:flex;flex-direction:column;gap:2px;border:2px solid #d9ddd2;border-radius:10px;padding:10px;text-align:center;height:100%;box-sizing:border-box}
+.k small{color:#5d6b5d;font-size:.8rem}.k.op input:checked+span{border-color:#c62828;background:#fdecea}.k.lo input:checked+span{border-color:#4b5d3a;background:#eef1e8}
+.k input:focus-visible+span{outline:2px solid #1f4a73}.k.closed span{opacity:.5;cursor:not-allowed}
+.late{background:#fff4e0;border:1px solid #e6a23c;border-radius:8px;padding:8px 10px;font-size:.9rem;margin:8px 0 0}.pays{border-top:1px solid #e3e6da;margin-top:16px}
+.lines li.pay{align-items:center}.paid-form{margin:0;flex:none}.paid-form button{width:auto;margin:0;padding:8px 16px;font-size:.95rem;background:#2e7d32}
+.lines b.paid,.lines b.purchased{background:#e5ecf3;color:#2f4f6b}.lines b.delivered{background:#e3efe0;color:#2e6b2e}
 </style></head><body><main><p class="muted">ימ"ח מסייעת – מלא מחדש</p>${content}</main></body></html>`;
 }

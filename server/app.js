@@ -262,7 +262,7 @@ export function createApp({ db, notifier, secureCookies = false, publicUrl = '',
   const refillUrl = (req, r) => `${baseUrl(req)}/r/${r.token}`;
   api.post('/platoons/:id/refill', async (req, res) => {
     const { request, soldier } = store.createRefill(req.user, id(req), req.body ?? {});
-    const message = await sendToSoldier(req, soldier, buildRefillMessage(soldier, request.platoon_name, refillUrl(req, request), { sender: req.user?.display_name }));
+    const message = await sendToSoldier(req, soldier, buildRefillMessage(soldier, request.platoon_name, refillUrl(req, request), { sender: req.user?.display_name, deadline: request.logistic_deadline }));
     res.status(201).json({ request, message: { ...message, refill_url: refillUrl(req, request) } });
   });
   api.post('/refills/:id/message', async (req, res) => {
@@ -271,14 +271,14 @@ export function createApp({ db, notifier, secureCookies = false, publicUrl = '',
     const soldier = store.getSoldier(request.soldier_id);
     const kind = request.answered_at ? 'update' : 'request';
     const body = kind === 'update' ? buildRefillUpdateMessage(request, refillUrl(req, request), { sender: req.user?.display_name, payee: store.getBitPayee() })
-      : buildRefillMessage(soldier, request.platoon_name, refillUrl(req, request), { sender: req.user?.display_name });
+      : buildRefillMessage(soldier, request.platoon_name, refillUrl(req, request), { sender: req.user?.display_name, deadline: request.logistic_deadline });
     const message = await sendToSoldier(req, soldier, body);
     store.logRefillMessage(req.user, request.id, kind, message.status);
     res.status(201).json({ message: { ...message, refill_url: refillUrl(req, request) } });
   });
   api.get('/refills', (req, res) => res.json(store.listRefills({ open: req.query.open === '1' })));
   api.get('/refills/:id', (req, res) => res.json(store.getRefill(id(req))));
-  api.post('/refills/:id/answer', (req, res) => res.json(store.answerRefill(req.user, id(req), req.body?.text)));
+  api.post('/refills/:id/answer', (req, res) => res.json(store.answerRefill(req.user, id(req), req.body?.text, req.body?.kind)));
   api.post('/refills/:id/decide-all', (req, res) => res.json(store.decideAllRefill(req.user, id(req), req.body?.decision)));
   api.post('/refills/:id/close', (req, res) => res.json(store.closeRefill(req.user, id(req))));
   api.put('/refill-lines/:id', (req, res) => res.json(store.updateRefillLine(req.user, id(req), req.body ?? {})));
@@ -295,13 +295,15 @@ export function createApp({ db, notifier, secureCookies = false, publicUrl = '',
   }
   api.get('/bit-payee', (req, res) => res.json(store.getBitPayee()));
   api.put('/bit-payee', adminOnly, (req, res) => res.json(store.setBitPayee(req.user, req.body ?? {})));
-  api.get('/payments', (req, res) => res.json(store.listPayments({ open: req.query.open === '1' })));
+  api.get('/payments', (req, res) => res.json(store.listPayments({ open: req.query.open === '1', stage: req.query.stage || null })));
   api.post('/refill-lines/:id/payment', async (req, res) => {
     const out = store.createPayment(req.user, id(req), req.body ?? {});
     const message = req.body?.notify ? await sendPaymentMessage(req, out.soldier.id) : null;
     res.status(201).json({ request: out.request, payment: out.payment, message });
   });
   api.post('/payments/:id/paid', (req, res) => res.json(store.setPaymentPaid(req.user, id(req), req.body?.paid !== false)));
+  api.post('/payments/:id/purchased', (req, res) => res.json(store.setPaymentStage(req.user, id(req), 'purchased', req.body?.on !== false)));
+  api.post('/payments/:id/delivered', (req, res) => res.json(store.setPaymentStage(req.user, id(req), 'delivered', req.body?.on !== false)));
   api.post('/payments/:id/cancel', (req, res) => res.json(store.cancelPayment(req.user, id(req))));
   api.post('/soldiers/:id/payment-message', async (req, res) => res.status(201).json({ message: await sendPaymentMessage(req, id(req)) }));
   api.post('/soldiers/:id/confirm', (req, res) => res.json(store.confirmByReply(req.user, id(req))));
@@ -322,14 +324,18 @@ export function createApp({ db, notifier, secureCookies = false, publicUrl = '',
   });
   // ---------- "מלא מחדש": העמוד של סמל המחלקה (ציבורי, נפתח מהקישור בהודעה) ----------
   app.get('/r/:token', (req, res) => {
-    res.set('Cache-Control', 'no-store').type('html').send(refillHtml(store.refillPage(req.params.token), { sent: req.query.sent === '1' }));
+    res.set('Cache-Control', 'no-store').type('html').send(refillHtml(store.refillPage(req.params.token), { sent: req.query.sent === '1', paid: req.query.paid === '1' }));
   });
   app.post('/r/:token', express.urlencoded({ extended: false, limit: '32kb' }), (req, res) => {
-    try { store.submitRefill(req.params.token, req.body?.text); } catch (err) {
+    const paid = req.body?.paid;
+    try {
+      if (paid) store.sergeantConfirmPaid(req.params.token, paid);
+      else store.submitRefill(req.params.token, req.body?.text, req.body?.kind);
+    } catch (err) {
       if (!(err instanceof ValidationError)) throw err;
       return res.status(err.status).type('html').send(refillHtml(store.refillPage(req.params.token)).replace('</h1>', `</h1><p style="color:#b3261e">${String(err.message).replace(/</g, '&lt;')}</p>`));
     }
-    res.redirect(303, `/r/${encodeURIComponent(req.params.token)}?sent=1`);
+    res.redirect(303, `/r/${encodeURIComponent(req.params.token)}?${paid ? 'paid' : 'sent'}=1`);
   });
   app.use(express.static(PUBLIC_DIR));
 

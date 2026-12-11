@@ -163,7 +163,7 @@ export function createDemoApi({ confirmBase, shared = false, persistLocal = true
   };
   add('POST', '/platoons/:id/refill', (ctx, b, id) => {
     const { request, soldier } = store.createRefill(ctx.user, id, b ?? {});
-    const message = sendToSoldier(ctx, soldier, buildRefillMessage(soldier, request.platoon_name, refillUrl(request), { sender: ctx.user?.display_name }));
+    const message = sendToSoldier(ctx, soldier, buildRefillMessage(soldier, request.platoon_name, refillUrl(request), { sender: ctx.user?.display_name, deadline: request.logistic_deadline }));
     return [201, { request, message: { ...message, refill_url: refillUrl(request) } }];
   });
   add('POST', '/refills/:id/message', (ctx, b, id) => {
@@ -172,14 +172,14 @@ export function createDemoApi({ confirmBase, shared = false, persistLocal = true
     const soldier = store.getSoldier(request.soldier_id);
     const kind = request.answered_at ? 'update' : 'request';
     const body = kind === 'update' ? buildRefillUpdateMessage(request, refillUrl(request), { sender: ctx.user?.display_name, payee: store.getBitPayee() })
-      : buildRefillMessage(soldier, request.platoon_name, refillUrl(request), { sender: ctx.user?.display_name });
+      : buildRefillMessage(soldier, request.platoon_name, refillUrl(request), { sender: ctx.user?.display_name, deadline: request.logistic_deadline });
     const message = sendToSoldier(ctx, soldier, body);
     store.logRefillMessage(ctx.user, request.id, kind, message.status);
     return [201, { message: { ...message, refill_url: refillUrl(request) } }];
   });
   add('GET', '/refills', (ctx, b, id, qs) => store.listRefills({ open: qs.get('open') === '1' }));
   add('GET', '/refills/:id', (ctx, b, id) => store.getRefill(id));
-  add('POST', '/refills/:id/answer', (ctx, b, id) => store.answerRefill(ctx.user, id, b?.text));
+  add('POST', '/refills/:id/answer', (ctx, b, id) => store.answerRefill(ctx.user, id, b?.text, b?.kind));
   add('POST', '/refills/:id/decide-all', (ctx, b, id) => store.decideAllRefill(ctx.user, id, b?.decision));
   add('POST', '/refills/:id/close', (ctx, b, id) => store.closeRefill(ctx.user, id));
   add('PUT', '/refill-lines/:id', (ctx, b, id) => store.updateRefillLine(ctx.user, id, b ?? {}));
@@ -195,13 +195,15 @@ export function createDemoApi({ confirmBase, shared = false, persistLocal = true
   };
   add('GET', '/bit-payee', () => store.getBitPayee());
   add('PUT', '/bit-payee', (ctx, b) => store.setBitPayee(ctx.user, b ?? {}), { admin: true });
-  add('GET', '/payments', (ctx, b, id, qs) => store.listPayments({ open: qs.get('open') === '1' }));
+  add('GET', '/payments', (ctx, b, id, qs) => store.listPayments({ open: qs.get('open') === '1', stage: qs.get('stage') }));
   add('POST', '/refill-lines/:id/payment', (ctx, b, id) => {
     const out = store.createPayment(ctx.user, id, b ?? {});
     const message = b?.notify ? sendPaymentMessage(ctx, out.soldier.id) : null;
     return [201, { request: out.request, payment: out.payment, message }];
   });
   add('POST', '/payments/:id/paid', (ctx, b, id) => store.setPaymentPaid(ctx.user, id, b?.paid !== false));
+  add('POST', '/payments/:id/purchased', (ctx, b, id) => store.setPaymentStage(ctx.user, id, 'purchased', b?.on !== false));
+  add('POST', '/payments/:id/delivered', (ctx, b, id) => store.setPaymentStage(ctx.user, id, 'delivered', b?.on !== false));
   add('POST', '/payments/:id/cancel', (ctx, b, id) => store.cancelPayment(ctx.user, id));
   add('POST', '/soldiers/:id/payment-message', (ctx, b, id) => [201, { message: sendPaymentMessage(ctx, id) }]);
   add('POST', '/soldiers/:id/confirm', (ctx, b, id) => store.confirmByReply(ctx.user, id));
@@ -247,7 +249,8 @@ export function createDemoApi({ confirmBase, shared = false, persistLocal = true
     confirmationPage: (t) => store.confirmationPage(t),
     confirm: (t) => { const r = store.confirm(t); persist(); return r; },
     refillPage: (t) => store.refillPage(t),
-    submitRefill: (t, text) => { const r = store.submitRefill(t, text); persist(); return r; },
+    submitRefill: (t, text, kind) => { const r = store.submitRefill(t, text, kind); persist(); return r; },
+    refillPaid: (t, paymentId) => { const r = store.sergeantConfirmPaid(t, paymentId); persist(); return r; },
   };
 }
 

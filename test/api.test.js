@@ -5,13 +5,14 @@ import { seedDatabase } from '../server/seed.js';
 import { createApp } from '../server/app.js';
 import { isValidIsraeliId, normalizePhone } from '../server/validate.js';
 
-let server, base;
+let server, base, testDb;
 const sent = [];
 const notifier = { channel: 'sms', async send(phone, body) { sent.push({ phone, body }); return { status: 'sent' }; } };
 
 before(async () => {
   const db = openDb(':memory:');
   seedDatabase(db);
+  testDb = db;
   server = createApp({ db, notifier }).listen(0);
   await new Promise((r) => server.once('listening', r));
   base = `http://127.0.0.1:${server.address().port}/api`;
@@ -1183,4 +1184,110 @@ test('refill payments: item for a soldier by full name, payment request on the s
   soldier = (await operator(`/soldiers/${buyer.id}`)).data;
   assert.deepEqual(soldier.payments.map((p) => p.status), ['cancelled', 'paid']);
   assert.ok((await admin('/audit?category=payment')).data.some((a) => a.action === 'payment_paid'));
+});
+
+test('payment feedback: the sergeant confirms in his link that the soldier paid; only then purchase, then delivery to the platoon', async () => {
+  const platoon = (await admin('/platoons')).data[5];
+  const sgt = (await admin('/soldiers', { method: 'POST', body: { platoon_id: platoon.id, first_name: 'סמל', last_name: 'פידבק', personal_number: '7000991', phone: '0529998800', role: 'סמל מחלקה' } })).data;
+  const buyer = (await admin('/soldiers', { method: 'POST', body: { platoon_id: platoon.id, first_name: 'דני', last_name: 'משלם', personal_number: '7000992', phone: '0529998811' } })).data;
+  await admin('/bit-payee', { method: 'PUT', body: { phone: '0521112233', name: 'נועה' } });
+  sent.length = 0;
+  const r = (await operator(`/platoons/${platoon.id}/refill`, { method: 'POST', body: { soldier_id: sgt.id } })).data;
+  const url = sent[0].body.match(/http\S+\/r\/\S+/)[0];
+  const form = (body) => fetch(url, { method: 'POST', redirect: 'manual', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(body) });
+  await form({ text: 'כוונת השתקה מיוחדת - דני משלם' });
+  let req = (await admin(`/refills/${r.request.id}`)).data;
+  const line = req.lines[0];
+  const pay = (await operator(`/refill-lines/${line.id}/payment`, { method: 'POST', body: { amount: 120 } })).data.payment;
+  // לפני אישור תשלום – אין קנייה
+  assert.equal((await operator(`/payments/${pay.id}/purchased`, { method: 'POST', body: {} })).status, 409);
+  // העדכון לסמל מבקש ממנו לאשר בקישור
+  const upd = (await operator(`/refills/${req.id}/message`, { method: 'POST' })).data.message.body;
+  assert.ok(upd.includes('החייל שילם') && upd.includes(url));
+  // עמוד הסמל: כפתור "שילם" לדרישה
+  let page = await (await fetch(url)).text();
+  assert.match(page, new RegExp(`name="paid" value="${pay.id}"`));
+  // קישור של בקשה אחרת לא יכול לאשר את הדרישה
+  const other = (await operator(`/platoons/${platoon.id}/refill`, { method: 'POST', body: { soldier_id: sgt.id } })).data;
+  const otherUrl = sent.at(-1).body.match(/http\S+\/r\/\S+/)[0];
+  assert.notEqual(other.request.id, r.request.id);
+  const bad = await fetch(otherUrl, { method: 'POST', redirect: 'manual', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: `paid=${pay.id}` });
+  assert.equal(bad.status, 404);
+  // הסמל מאשר (גם אחרי שהבקשה נסגרה)
+  await operator(`/refills/${req.id}/close`, { method: 'POST' });
+  const ok = await form({ paid: String(pay.id) });
+  assert.equal(ok.status, 303);
+  assert.match(ok.headers.get('location'), /paid=1/);
+  page = await (await fetch(url + '?paid=1')).text();
+  assert.match(page, /עודכן שהתשלום התקבל/);
+  let p = (await admin(`/soldiers/${buyer.id}`)).data.payments[0];
+  assert.equal(p.status, 'paid');
+  assert.equal(p.paid_source, 'sergeant');
+  assert.equal(p.paid_by, null);
+  assert.ok((await admin('/summary')).data.payments_to_buy >= 1);
+  assert.ok((await admin('/payments?stage=fulfil')).data.some((x) => x.id === pay.id));
+  // קנייה → העברה למחלקה, בסדר הזה
+  assert.equal((await operator(`/payments/${pay.id}/delivered`, { method: 'POST', body: {} })).status, 409);
+  assert.equal((await operator(`/payments/${pay.id}/purchased`, { method: 'POST', body: {} })).data.status, 'purchased');
+  assert.equal((await operator(`/payments/${pay.id}/paid`, { method: 'POST', body: { paid: false } })).status, 409, 'אחרי קנייה לא מבטלים "שולם"');
+  assert.equal((await operator(`/payments/${pay.id}/delivered`, { method: 'POST', body: {} })).data.status, 'delivered');
+  assert.equal((await operator(`/payments/${pay.id}/purchased`, { method: 'POST', body: { on: false } })).status, 409);
+  assert.ok(!(await admin('/payments?stage=fulfil')).data.some((x) => x.id === pay.id));
+  assert.match(await (await fetch(url)).text(), /הועבר למחלקה/);
+  // ביטול ההעברה מחזיר ל"נקנה"
+  assert.equal((await operator(`/payments/${pay.id}/delivered`, { method: 'POST', body: { on: false } })).data.status, 'purchased');
+  const audit = (await admin('/audit?category=payment')).data;
+  assert.ok(audit.some((a) => a.action === 'payment_paid' && !a.user_id && a.details.includes('אישר בקישור')));
+  assert.ok(audit.some((a) => a.action === 'payment_purchased') && audit.some((a) => a.action === 'payment_delivered'));
+});
+
+test('refill kind: logistic until 16:00 (Israel) on the day it was sent, operational 24/7 with an alert to every user', async () => {
+  const platoon = (await admin('/platoons')).data[6];
+  const sgt = (await admin('/soldiers', { method: 'POST', body: { platoon_id: platoon.id, first_name: 'סמל', last_name: 'שעון', personal_number: '7000995', phone: '0529998822', role: 'סמל מחלקה' } })).data;
+  sent.length = 0;
+  const r = (await operator(`/platoons/${platoon.id}/refill`, { method: 'POST', body: { soldier_id: sgt.id } })).data.request;
+  const url = sent[0].body.match(/http\S+\/r\/\S+/)[0];
+  assert.ok(sent[0].body.includes('לוגיסטי') && sent[0].body.includes('עד 16:00') && sent[0].body.includes('מבצעי'));
+  // מועד הסיום: 16:00 שעון ישראל, בעתיד
+  const dl = new Date(r.logistic_deadline.replace(' ', 'T') + 'Z');
+  assert.equal(dl.toLocaleTimeString('en-GB', { timeZone: 'Asia/Jerusalem', hour: '2-digit', minute: '2-digit' }), '16:00');
+  assert.ok(dl > new Date() && r.logistic_open);
+  const post = (body) => fetch(url, { method: 'POST', redirect: 'manual', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(body) });
+  let page = await (await fetch(url)).text();
+  assert.match(page, /value="operational" required/);
+  assert.match(page, /value="logistic" required>/);
+  assert.equal((await post({ text: '2 אלונקות', kind: 'logistic' })).status, 303);
+  let req = (await admin(`/refills/${r.id}`)).data;
+  assert.equal(req.kind, 'logistic');
+  assert.ok(!(await operator('/alerts/status')).data.urgent.some((n) => n.refill_id === r.id), 'לוגיסטי – בלי התראה דחופה');
+  // הבקשה נשלחה לפני יומיים: לוגיסטי סגור, מבצעי פתוח
+  testDb.prepare("UPDATE refill_requests SET created_at = strftime('%Y-%m-%d %H:%M:%f', 'now', '-2 days') WHERE id = ?").run(r.id);
+  req = (await admin(`/refills/${r.id}`)).data;
+  assert.equal(req.logistic_open, false);
+  page = await (await fetch(url)).text();
+  assert.match(page, /value="logistic" required disabled/);
+  assert.match(page, /הזמן למלא מחדש לוגיסטי הסתיים/);
+  const late = await post({ text: 'מימייה', kind: 'logistic' });
+  assert.equal(late.status, 409);
+  assert.match(await late.text(), /16:00/);
+  assert.equal((await post({ text: '3 מחסניות', kind: 'operational' })).status, 303);
+  req = (await admin(`/refills/${r.id}`)).data;
+  assert.equal(req.kind, 'operational');
+  assert.deepEqual(req.lines.map((l) => l.kind).sort(), ['logistic', 'operational']);
+  // התראה לכל המשתמשים: גם למשתמש וגם למנהל
+  for (const who of [operator, admin]) {
+    const st = (await who('/alerts/status')).data;
+    assert.ok(st.urgent.some((n) => n.refill_id === r.id && n.details.includes('מבצעי') && n.details.includes(platoon.name)));
+    assert.ok(st.urgent_open.some((x) => x.id === r.id));
+  }
+  assert.ok((await operator('/alerts')).data.notifications.some((n) => n.kind === 'refill_urgent' && n.unread));
+  await operator('/alerts/seen', { method: 'POST' });
+  assert.equal((await operator('/alerts/status')).data.urgent.length, 0);
+  assert.ok((await admin('/alerts/status')).data.urgent.length > 0, 'כל משתמש רואה בנפרד');
+  // משתמש במערכת יכול להזין לוגיסטי גם אחרי 16:00
+  assert.equal((await operator(`/refills/${r.id}/answer`, { method: 'POST', body: { text: 'שק שינה', kind: 'logistic' } })).status, 200);
+  // אחרי החלטה על הדרישה המבצעית – הפס האדום יורד
+  const op = req.lines.find((l) => l.kind === 'operational');
+  await operator(`/refill-lines/${op.id}`, { method: 'PUT', body: { decision: 'give' } });
+  assert.ok(!(await operator('/alerts/status')).data.urgent_open.some((x) => x.id === r.id));
 });

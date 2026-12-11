@@ -73,13 +73,42 @@ async function refreshAlerts() {
     badge.hidden = !st.unread;
     badge.textContent = st.unread;
     badge.classList.toggle('out', st.out > 0);
-    if (lastUnread !== null && st.unread > lastUnread && !location.hash.startsWith('#/alerts')) {
+    urgentStrip(st.urgent_open ?? []);
+    const fresh = (st.urgent ?? []).filter((n) => !urgentShown.has(n.id));
+    if (fresh.length) urgentPopup(fresh);
+    else if (lastUnread !== null && st.unread > lastUnread && !location.hash.startsWith('#/alerts')) {
       toast(`התקבלה הודעת מערכת חדשה על מלאי (${st.unread} שלא נקראו) – ראו "הודעות מערכת"`);
     }
     lastUnread = st.unread;
   } catch { /* לא מפריע לעבודה */ }
 }
 setInterval(refreshAlerts, 20000);
+
+// ---------- "מלא מחדש" מבצעי: שלא יתפספס ----------
+const urgentShown = new Set(JSON.parse(sessionStorage.getItem('maflag-urgent-shown') || '[]'));
+/** פס אדום בראש כל עמוד, כל עוד יש דרישה מבצעית שלא הוחלט עליה. */
+function urgentStrip(open) {
+  let el = document.getElementById('urgent-strip');
+  if (!open.length) { el?.remove(); return; }
+  if (!el) {
+    el = document.createElement('div');
+    el.id = 'urgent-strip';
+    el.setAttribute('role', 'alert');
+    document.getElementById('view').before(el);
+  }
+  el.innerHTML = html`${open.map((r) => html`<a href="#/platoon/${r.platoon_id}" data-scroll-refills>🔴 <b>מלא מחדש מבצעי – ${r.platoon_name}</b>: ${r.n === 1 ? 'דרישה אחת ממתינה' : `${r.n} דרישות ממתינות`} לטיפול ›</a>`)}`;
+}
+/** חלון קופץ לכל משתמש מחובר ברגע שמגיעה דרישה מבצעית. */
+function urgentPopup(list) {
+  list.forEach((n) => urgentShown.add(n.id));
+  sessionStorage.setItem('maflag-urgent-shown', JSON.stringify([...urgentShown]));
+  if (modal.open) { toast(list.at(-1).details); return; }
+  openModal(html`<div class="urgent-pop"><h2>🔴 מלא מחדש מבצעי</h2>
+    ${list.map((n) => html`<p><b>${n.details}</b><br><span class="sub" style="margin:0">${fmtDate(n.created_at)}</span></p>`)}
+    <div class="actions"><a class="btn danger" href="#/platoon/${list.at(-1).platoon_id}" data-scroll-refills data-close>לטיפול עכשיו ›</a>
+      <button type="button" class="secondary" data-close>אחר כך</button></div></div>`);
+  try { navigator.vibrate?.([200, 100, 200]); } catch { /* לא נתמך */ }
+}
 
 let toastTimer;
 function toast(text, isError = false) {
@@ -102,7 +131,10 @@ function wrapTables(root) {
   });
 }
 // באנר "מלא מחדש": מגיעים ישר לתיעוד בעמוד המחלקה
-document.addEventListener('click', (e) => { if (e.target.closest?.('[data-scroll-refills]')) sessionStorage.setItem('maflag-scroll', 'refills'); });
+document.addEventListener('click', (e) => {
+  if (e.target.closest?.('[data-scroll-refills]')) sessionStorage.setItem('maflag-scroll', 'refills');
+  if (e.target.closest?.('[data-scroll-buy]')) sessionStorage.setItem('maflag-scroll', 'buy');
+});
 const tableObserver = new MutationObserver(() => { wrapTables(view); wrapTables(modalBody); });
 tableObserver.observe(view, { childList: true, subtree: true });
 tableObserver.observe(modalBody, { childList: true, subtree: true });
@@ -163,6 +195,7 @@ const ACTION_LABEL = {
   schedule_update: ['יום גיוס/שחרור', 'confirm'], loss: ['אובדן ציוד', 'low'], loss_cancel: ['ביטול אובדן', ''], loss_judged: ['נשפט / לא נשפט', ''], loss_received: ['פריט שאבד התקבל', 'confirm'], loss_unreceived: ['ביטול קבלה', 'low'], platoon_kit: ['ערכה מחלקתית', ''], summon: ['זימון לחתימה', 'confirm'],
   refill_sent: ['🔄 מלא מחדש – נשלח', 'refill'], refill_answered: ['🔄 הסמל מילא', 'refill'], refill_decision: ['🔄 החלטה', 'refill'], refill_closed: ['🔄 מלא מחדש – נסגר', 'refill'],
   payment_request: ['💳 דרישת תשלום', 'pay'], payment_paid: ['💳 שולם', 'confirm'], payment_unpaid: ['💳 ביטול "שולם"', ''], payment_cancel: ['💳 דרישה בוטלה', 'low'], payment_message: ['💳 הודעת תשלום', 'pay'], bit_payee: ['💳 מספר ביט', ''],
+  payment_purchased: ['🛒 נקנה', 'stock'], payment_delivered: ['📦 הועבר למחלקה', 'confirm'], payment_stage_undo: ['↩ ביטול שלב', ''],
   wear: ['🔧 בלאי', 'wear'], wear_sent: ['🔧 נשלח להחלפה', 'wear'], wear_replaced: ['🔧 בלאי הוחלף', 'wear'], wear_written_off: ['🔧 בלאי נגרע', 'wear'],
   platoon_update: ['עדכון מחלקה', ''], kit_update: ['ציוד לוחם מלא', 'stock'], broadcast: ['הודעה כללית', 'sign'],
   message: ['הודעה', ''], login: ['כניסה', ''], logout: ['יציאה', ''],
@@ -889,6 +922,8 @@ const REFILL_STATUS = {
   waiting: ['⏳ ממתין שהסמל ימלא', 'rf-st waiting'], answered: ['📝 התקבלו דרישות', 'rf-st answered'],
   closed: ['✓ טופל ונסגר', 'rf-st closed'], cancelled: ['בוטל', 'rf-st cancelled'],
 };
+/** תג סוג הדרישה: 🔴 מבצעי / 📦 לוגיסטי. */
+const refillKind = (k) => (k === 'operational' ? html`<span class="rf-kind op">🔴 מבצעי</span>` : k === 'logistic' ? html`<span class="rf-kind lo">📦 לוגיסטי</span>` : '');
 const refillCounts = (r) => (r.answered_at ? html`<span class="rf-counts">
   ${r.counts.give ? html`<span class="rf-c give">✓ ${r.counts.give} יקבלו</span>` : ''}
   ${r.counts.later ? html`<span class="rf-c later">⏸ ${r.counts.later} לא לבינתיים</span>` : ''}
@@ -914,7 +949,7 @@ function refillHistory(p) {
         <td data-label="נשלחה ההודעה"><b>${fmtDate(r.created_at)}</b>${r.created_by_name ? html`<div class="sub" style="margin:0">ע"י ${r.created_by_name}</div>` : ''}</td>
         <td data-label="נשלחה אל">${r.soldier_name ?? '—'}</td>
         <td data-label="הסמל מילא">${r.answered_at ? html`<b>${fmtDate(r.answered_at)}</b>${r.answered_by_name ? html`<div class="sub" style="margin:0">הוזן ידנית ע"י ${r.answered_by_name}</div>` : ''}` : html`<span class="sub" style="margin:0">טרם מולא</span>`}</td>
-        <td data-label="מצב"><span class="${REFILL_STATUS[r.status][1]}">${REFILL_STATUS[r.status][0]}</span> ${refillCounts(r)}</td>
+        <td data-label="מצב">${refillKind(r.kind)} <span class="${REFILL_STATUS[r.status][1]}">${REFILL_STATUS[r.status][0]}</span> ${refillCounts(r)}</td>
         <td class="num"><button type="button" class="small secondary" data-refill="${r.id}">פירוט ›</button></td>
       </tr>`)}</tbody></table>` : raw('<div class="empty">עדיין לא נשלחו בקשות "מלא מחדש" למחלקה</div>')}
   </div>`;
@@ -999,11 +1034,13 @@ async function refillDialog(id, after) {
       </form></td></tr>`;
     }
     const canPay = !locked && !l.payment && (!l.item_id || l.available < l.quantity) && l.decision !== 'later';
-    const payCell = l.payment ? html`<a class="rf-pay ${l.payment.paid_at ? 'paid' : 'open'}" href="#/soldier/${l.payment.soldier_id}" data-close
-        title="דרישת תשלום – לדף החייל">💳 ${fmtShekel(l.payment.amount)} · ${l.payment.paid_at ? '✓ שולם' : '⏳ ממתין לתשלום'}</a>`
+    const payStage = (pm) => (pm.delivered_at ? ['delivered', '📦 הועבר למחלקה'] : pm.purchased_at ? ['purchased', '🛒 נקנה']
+      : pm.paid_at ? ['paid', `✓ שולם${pm.paid_source === 'sergeant' ? ' (אישור הסמל)' : ''} – לקנות`] : ['open', '⏳ ממתין לאישור תשלום מהסמל']);
+    const payCell = l.payment ? html`<a class="rf-pay ${payStage(l.payment)[0]}" href="#/soldier/${l.payment.soldier_id}" data-close
+        title="דרישת תשלום – לדף החייל">💳 ${fmtShekel(l.payment.amount)} · ${payStage(l.payment)[1]}</a>`
       : canPay ? html`<button type="button" class="small secondary rf-pay-btn" data-rf-pay="${l.id}" title="הפריט לא במלאי – דרישת תשלום מהחייל בביט">💳 דרישת תשלום</button>` : '';
-    return html`<tr class="rf-line ${l.decision ?? 'open'}">
-      <td data-label="פריט"><b>${l.item_id ? html`<a href="#/item/${l.item_id}" data-close>${l.name}</a>` : l.name}</b>
+    return html`<tr class="rf-line ${l.decision ?? 'open'}${l.kind === 'operational' ? ' rf-op' : ''}">
+      <td data-label="פריט">${l.kind === 'operational' ? html`<span class="rf-kind op">🔴 מבצעי</span> ` : ''}<b>${l.item_id ? html`<a href="#/item/${l.item_id}" data-close>${l.name}</a>` : l.name}</b>
         ${l.item_id ? '' : html` <span class="rf-tag">לא נמצא במלאי</span>`}
         ${l.for_soldier_name ? html`<div class="rf-for">👤 עבור <b>${l.for_soldier_name}</b></div>` : ''}
         ${l.raw_text !== l.name ? html`<div class="sub rf-raw" style="margin:0">נכתב: "${l.raw_text}"</div>` : ''}
@@ -1031,7 +1068,8 @@ async function refillDialog(id, after) {
     const locked = READ_ONLY || r.closed_at;
     modal.classList.add('wide');
     openModal(html`
-      <h2>🔄 מלא מחדש – ${r.platoon_name}</h2>
+      <h2>🔄 מלא מחדש – ${r.platoon_name} ${refillKind(r.kind)}</h2>
+      ${r.answered_at ? '' : html`<p class="sub" style="margin-top:0">📦 לוגיסטי – הסמל יכול למלא עד ${fmtDate(r.logistic_deadline).slice(0, -3)}${r.logistic_open ? '' : ' (הזמן הסתיים)'} · 🔴 מבצעי – בכל שעה</p>`}
       <div class="rf-times">
         <div><span class="sub" style="margin:0">ההודעה נשלחה</span><b>${fmtDate(r.created_at)}</b><span class="sub" style="margin:0">ל${r.soldier_name ?? '—'}${r.created_by_name ? ` · ע"י ${r.created_by_name}` : ''}</span></div>
         <div><span class="sub" style="margin:0">הסמל מילא</span>${r.answered_at ? html`<b>${fmtDate(r.answered_at)}</b><span class="sub" style="margin:0">${r.answered_by_name ? `הוזן ידנית ע"י ${r.answered_by_name}` : 'בקישור'}</span>` : html`<b>טרם מולא</b>`}</div>
@@ -1051,6 +1089,7 @@ async function refillDialog(id, after) {
         <details class="rf-text"><summary>מה הסמל כתב (המקור)</summary><div class="msg-preview">${r.request_text ?? ''}</div></details>`
       : html`<p class="sub">${r.closed_at ? 'הבקשה בוטלה לפני שהסמל מילא.' : 'הסמל עדיין לא מילא את הדרישות. אם הוא השיב בוואטסאפ במקום בקישור – הזינו את התשובה ידנית.'}</p>`}
       ${locked ? '' : html`<form id="rf-answer" class="stack" hidden style="margin-top:12px">
+        <label>סוג הדרישה<select name="kind"><option value="logistic">📦 לוגיסטי</option><option value="operational">🔴 מבצעי (התראה לכל המשתמשים)</option></select></label>
         <label>${r.answered_at ? 'דרישות נוספות' : 'התשובה של הסמל'} (טקסט חופשי, שורה לכל פריט)<textarea name="text" rows="6" required maxlength="4000"></textarea></label>
         <div class="actions"><button type="submit" class="small">הוספה וסידור</button><button type="button" class="small secondary" data-rf-answer-cancel>ביטול</button></div>
       </form>`}
@@ -1131,7 +1170,7 @@ async function refillDialog(id, after) {
     $('#rf-answer')?.addEventListener('submit', (e) => {
       e.preventDefault();
       const btn = e.target.querySelector('[type=submit]');
-      guarded(btn, () => call(`/refills/${r.id}/answer`, { method: 'POST', body: { text: e.target.text.value } }));
+      guarded(btn, () => call(`/refills/${r.id}/answer`, { method: 'POST', body: { text: e.target.text.value, kind: e.target.kind.value } }));
     });
     $('[data-rf-msg]')?.addEventListener('click', (e) => guarded(e.currentTarget, async () => {
       try {
@@ -1164,7 +1203,26 @@ function bindRefills(p, after) {
 }
 
 // ---------- דרישות תשלום (ביט) ----------
-const PAY_STATUS = { open: ['⏳ ממתין לתשלום', 'open'], paid: ['✓ שולם', 'paid'], cancelled: ['בוטל', 'cancelled'] };
+const PAY_STATUS = {
+  open: ['⏳ ממתין לתשלום', 'open'], paid: ['✓ שולם – לקנות', 'paid'], purchased: ['🛒 נקנה – להעביר למחלקה', 'purchased'],
+  delivered: ['📦 הועבר למחלקה', 'delivered'], cancelled: ['בוטל', 'cancelled'],
+};
+/** מי אישר שהתשלום התקבל. */
+const paidByText = (p) => (p.paid_source === 'sergeant' ? `אישור ${p.sergeant_name ? `הסמל ${p.sergeant_name}` : 'סמל המחלקה'} בקישור` : p.paid_by_name ? `סומן ע"י ${p.paid_by_name}` : '');
+/** שלבי הטיפול בדרישה: שולם ← נקנה ← הועבר, עם תאריך ושעה לכל שלב. */
+const payTimeline = (p) => html`<div class="pay-steps">
+  ${p.paid_at ? html`<div>✓ שולם ${fmtDate(p.paid_at)}${paidByText(p) ? html` · <span>${paidByText(p)}</span>` : ''}</div>` : ''}
+  ${p.purchased_at ? html`<div>🛒 נקנה ${fmtDate(p.purchased_at)}${p.purchased_by_name ? ` · ${p.purchased_by_name}` : ''}</div>` : ''}
+  ${p.delivered_at ? html`<div>📦 הועבר ${fmtDate(p.delivered_at)}${p.delivered_by_name ? ` · ${p.delivered_by_name}` : ''}</div>` : ''}
+  ${p.cancelled_at ? html`<div>בוטל ${fmtDate(p.cancelled_at)}${p.cancelled_by_name ? ` · ${p.cancelled_by_name}` : ''}</div>` : ''}</div>`;
+/** כפתורי השלב הבא בדרישת תשלום (בדף החייל ובהודעות המערכת). */
+const payActions = (p) => (p.status === 'open' ? html`<button type="button" class="small secondary" data-pay-paid="${p.id}" title="אם הסמל דיווח בטלפון ולא בקישור">✓ שולם (ידני)</button>
+    <button type="button" class="small secondary danger-outline" data-pay-cancel="${p.id}">ביטול</button>`
+  : p.status === 'paid' ? html`<button type="button" class="small" data-pay-stage="${p.id}" data-stage="purchased">🛒 נקנה</button>
+    <button type="button" class="small secondary" data-pay-unpaid="${p.id}" title="ביטול הסימון שולם">↩</button>`
+  : p.status === 'purchased' ? html`<button type="button" class="small" data-pay-stage="${p.id}" data-stage="delivered">📦 הועבר למחלקה</button>
+    <button type="button" class="small secondary" data-pay-undo="${p.id}" data-stage="purchased" title="ביטול הסימון נקנה">↩</button>`
+  : p.status === 'delivered' ? html`<button type="button" class="small secondary" data-pay-undo="${p.id}" data-stage="delivered" title="ביטול ההעברה">↩</button>` : '');
 /** פאנל "דרישות תשלום" בדף החייל: פריטים שנקנים עבורו (לא מהמלאי) והסכום להעברה בביט. */
 function paymentsPanel(s) {
   const open = s.payments.filter((p) => p.status === 'open');
@@ -1174,7 +1232,7 @@ function paymentsPanel(s) {
       <h2 style="margin:0">💳 דרישות תשלום${open.length ? html` <span class="pay-total">לתשלום: ${fmtShekel(total)}</span>` : ''}</h2>
       ${open.length && !READ_ONLY ? html`<button type="button" class="small edit-only" id="pay-remind" title="הודעה לחייל עם כל מה שפתוח והסכום להעברה בביט">📤 הודעת תשלום לחייל</button>` : ''}
     </div>
-    <p class="sub">פריטים שאין במלאי ונקנים עבור ${s.first_name}, מתוך "מלא מחדש". החייל מעביר את הסכום בביט, ואז מסמנים "שולם".</p>
+    <p class="sub">פריטים שאין במלאי ונקנים עבור ${s.first_name}, מתוך "מלא מחדש". החייל מעביר את הסכום בביט, <b>סמל המחלקה מאשר בקישור שהתשלום התקבל</b>, ורק אז קונים את הפריט ומעבירים אותו למחלקה.</p>
     <table class="pay-table"><thead><tr><th>פריט</th><th class="num">כמות</th><th class="num">סכום</th><th>נדרש</th><th>מצב</th><th></th></tr></thead><tbody>
       ${s.payments.map((p) => html`<tr class="pay-row ${p.status}">
         <td data-label="פריט"><b>${p.item_name}</b>${p.note ? html`<div class="sub" style="margin:0">${p.note}</div>` : ''}
@@ -1182,20 +1240,44 @@ function paymentsPanel(s) {
         <td data-label="כמות" class="num">${p.quantity}</td>
         <td data-label="סכום" class="num"><b>${fmtShekel(p.amount)}</b></td>
         <td data-label="נדרש">${fmtDate(p.created_at)}${p.created_by_name ? html`<div class="sub" style="margin:0">ע"י ${p.created_by_name}</div>` : ''}</td>
-        <td data-label="מצב"><span class="pay-st ${PAY_STATUS[p.status][1]}">${PAY_STATUS[p.status][0]}</span>
-          ${p.paid_at ? html`<div class="sub" style="margin:0">${fmtDate(p.paid_at)}${p.paid_by_name ? ` · ${p.paid_by_name}` : ''}</div>` : ''}
-          ${p.cancelled_at ? html`<div class="sub" style="margin:0">${fmtDate(p.cancelled_at)}${p.cancelled_by_name ? ` · ${p.cancelled_by_name}` : ''}</div>` : ''}</td>
-        <td class="num row-actions edit-only">${p.status === 'open' ? html`<button type="button" class="small" data-pay-paid="${p.id}">✓ שולם</button>
-            <button type="button" class="small secondary danger-outline" data-pay-cancel="${p.id}">ביטול</button>`
-          : p.status === 'paid' ? html`<button type="button" class="small secondary" data-pay-unpaid="${p.id}" title="ביטול הסימון שולם">↩</button>` : ''}</td>
+        <td data-label="מצב"><span class="pay-st ${PAY_STATUS[p.status][1]}">${PAY_STATUS[p.status][0]}</span>${payTimeline(p)}</td>
+        <td class="num row-actions edit-only">${payActions(p)}</td>
       </tr>`)}
     </tbody></table>
   </div>`;
 }
 function bindPayments(s, after) {
-  const find = (id) => s.payments.find((p) => p.id === Number(id));
+  bindPaymentActions(s.payments, after);
+  const remind = document.getElementById('pay-remind');
+  remind?.addEventListener('click', () => guarded(remind, async () => {
+    try {
+      const { message } = await api(`/soldiers/${s.id}/payment-message`, { method: 'POST' });
+      showMessageResult('💳 הודעת תשלום לחייל', message);
+      after();
+    } catch (err) { toast(err.message, true); }
+  }));
+}
+/** שולם / נקנה / הועבר / ביטול – הכפתורים של דרישות התשלום. */
+function bindPaymentActions(payments, after) {
+  const find = (id) => payments.find((p) => p.id === Number(id));
+  view.querySelectorAll('[data-pay-stage]').forEach((b) => b.addEventListener('click', () => guarded(b, async () => {
+    const p = find(b.dataset.payStage);
+    try {
+      await api(`/payments/${p.id}/${b.dataset.stage}`, { method: 'POST', body: { on: true } });
+      toast(b.dataset.stage === 'purchased' ? `🛒 ${p.item_name} סומן כנקנה` : `📦 ${p.item_name} הועבר ל${p.platoon_name ?? 'מחלקה'}`);
+      after();
+    } catch (err) { toast(err.message, true); }
+  })));
+  view.querySelectorAll('[data-pay-undo]').forEach((b) => b.addEventListener('click', async () => {
+    const p = find(b.dataset.payUndo);
+    const label = b.dataset.stage === 'purchased' ? '"נקנה"' : '"הועבר למחלקה"';
+    if (!(await askConfirm(`לבטל את הסימון ${label} על ${p.item_name}?`, 'ביטול הסימון'))) return;
+    try { await api(`/payments/${p.id}/${b.dataset.stage}`, { method: 'POST', body: { on: false } }); after(); } catch (err) { toast(err.message, true); }
+  }));
   view.querySelectorAll('[data-pay-paid]').forEach((b) => b.addEventListener('click', () => guarded(b, async () => {
-    try { await api(`/payments/${b.dataset.payPaid}/paid`, { method: 'POST', body: { paid: true } }); toast('💳 סומן כשולם'); after(); } catch (err) { toast(err.message, true); }
+    const p = find(b.dataset.payPaid);
+    if (!(await askConfirm(`לסמן ידנית ש${p.soldier_name} שילם ${fmtShekel(p.amount)} על ${p.item_name}? בדרך כלל סמל המחלקה מאשר את זה בקישור שלו. אחרי הסימון אפשר לקנות את הפריט.`, '✓ שולם'))) return;
+    try { await api(`/payments/${p.id}/paid`, { method: 'POST', body: { paid: true } }); toast('💳 סומן כשולם – אפשר לקנות'); after(); } catch (err) { toast(err.message, true); }
   })));
   view.querySelectorAll('[data-pay-unpaid]').forEach((b) => b.addEventListener('click', async () => {
     const p = find(b.dataset.payUnpaid);
@@ -1206,14 +1288,6 @@ function bindPayments(s, after) {
     const p = find(b.dataset.payCancel);
     if (!(await askConfirm(`לבטל את דרישת התשלום על ${p.item_name} (${fmtShekel(p.amount)})? ההיסטוריה נשמרת.`, 'ביטול הדרישה'))) return;
     try { await api(`/payments/${p.id}/cancel`, { method: 'POST' }); after(); } catch (err) { toast(err.message, true); }
-  }));
-  const remind = document.getElementById('pay-remind');
-  remind?.addEventListener('click', () => guarded(remind, async () => {
-    try {
-      const { message } = await api(`/soldiers/${s.id}/payment-message`, { method: 'POST' });
-      showMessageResult('💳 הודעת תשלום לחייל', message);
-      after();
-    } catch (err) { toast(err.message, true); }
   }));
 }
 
@@ -2697,7 +2771,8 @@ const israelDay = (s) => parseUtc(s).toLocaleDateString('en-CA', { timeZone: 'As
 const fmtDay = (s) => parseUtc(s).toLocaleDateString('he-IL', { timeZone: 'Asia/Jerusalem', weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
 const fmtTime = (s) => parseUtc(s).toLocaleTimeString('he-IL', { timeZone: 'Asia/Jerusalem', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false });
 const ROLE_NAME = { admin: 'מנהל מרכזי', operator: 'משתמש' };
-const who = (j) => (j.user_name ? j.user_name : j.action === 'confirm' ? 'החייל (אישור בקישור)' : j.action === 'refill_answered' ? 'סמל המחלקה (בקישור)' : '—');
+const who = (j) => (j.user_name ? j.user_name : j.action === 'confirm' ? 'החייל (אישור בקישור)'
+  : ['refill_answered', 'payment_paid'].includes(j.action) ? 'סמל המחלקה (בקישור)' : '—');
 
 async function renderLog() {
   const isAdmin = true; // יומן: כולם רואים את הפעולות של כולם
@@ -2835,12 +2910,15 @@ function stockBanners(summary) {
       <b>מלאי עומד להיגמר: ${summary.low_stock.length} פריטים</b> (${LOW_STOCK} יחידות זמינות ומטה) – ${names(summary.low_stock)}</a>` : ''}
     ${summary.loss_reminders ? html`<a class="stock-alert remind" href="#/alerts">
       <b>📞 ${summary.loss_reminders === 1 ? 'תזכורת אחת' : `${summary.loss_reminders} תזכורות`}: ליצור קשר עם הסמג"ד</b> – פריטים שאבדו (טרם נשפט / טרם התקבל)</a>` : ''}
+    ${summary.payments_to_buy || summary.payments_to_deliver ? html`<a class="stock-alert buy" href="#/alerts" data-scroll-buy>
+      <b>🛒 ${summary.payments_to_buy ? `${summary.payments_to_buy === 1 ? 'פריט אחד שולם' : `${summary.payments_to_buy} פריטים שולמו`} – לקנות` : ''}${summary.payments_to_buy && summary.payments_to_deliver ? ' · ' : ''}${summary.payments_to_deliver ? `${summary.payments_to_deliver === 1 ? 'פריט אחד נקנה' : `${summary.payments_to_deliver} פריטים נקנו`} – להעביר למחלקה` : ''}</b>
+      – הסמל אישר שהחייל שילם</a>` : ''}
     ${(summary.refills_pending ?? []).map((r) => html`<a class="stock-alert refill" href="#/platoon/${r.platoon_id}" data-scroll-refills>
       <b>🔄 ${r.platoon_name} מילאו דרישות "מלא מחדש"</b> – ${r.n === 1 ? 'פריט אחד ממתין' : `${r.n} פריטים ממתינים`} להחלטה מה יקבלו</a>`)}`;
 }
 
 async function renderAlerts() {
-  const [data, refills] = await Promise.all([api('/alerts'), api('/refills?open=1')]);
+  const [data, refills, toFulfil] = await Promise.all([api('/alerts'), api('/refills?open=1'), api('/payments?stage=fulfil')]);
   const table = (list, empty) => (list.length ? html`
     <table><thead><tr><th>פריט</th><th>שיוך</th><th class="num">זמין</th><th class="num">בחתימה</th><th class="num">סה"כ</th></tr></thead><tbody>
     ${list.map((i) => html`<tr class="clickable ${stockRowClass(i)}" data-href="#/item/${i.id}">
@@ -2868,6 +2946,19 @@ async function renderAlerts() {
           Object.entries(data.lost_items.reduce((m, l) => ({ ...m, [l.item_name]: (m[l.item_name] ?? 0) + l.quantity }), {})).sort((a, b) => b[1] - a[1]))}
         ${lossesTable(data.lost_items, { withPlatoon: true })}` : raw('<div class="empty">לא דווחו פריטים שאבדו 👍</div>')}
     </div>
+    <div class="panel buy-panel" id="alerts-buy" style="margin-top:16px">
+      <h2>🛒 שולם – לקנות ולהעביר למחלקה (${toFulfil.length})</h2>
+      <p class="sub">פריטים שאין במלאי ונקנים עבור חיילים (מ"מלא מחדש"). מופיעים כאן רק אחרי שסמל המחלקה אישר שהחייל שילם.</p>
+      ${toFulfil.length ? html`<table class="pay-table">
+        <thead><tr><th>פריט</th><th>עבור</th><th class="num">סכום</th><th>מצב</th><th></th></tr></thead>
+        <tbody>${toFulfil.map((p) => html`<tr class="pay-row ${p.status}">
+          <td data-label="פריט"><b>${p.item_name}</b>${p.quantity > 1 ? ` × ${p.quantity}` : ''}${p.note ? html`<div class="sub" style="margin:0">${p.note}</div>` : ''}</td>
+          <td data-label="עבור">${p.soldier_id ? html`<a href="#/soldier/${p.soldier_id}">${p.soldier_name}</a>` : p.soldier_name}<div class="sub" style="margin:0">${p.platoon_name ?? ''}</div></td>
+          <td data-label="סכום" class="num">${fmtShekel(p.amount)}</td>
+          <td data-label="מצב"><span class="pay-st ${PAY_STATUS[p.status][1]}">${PAY_STATUS[p.status][0]}</span>${payTimeline(p)}</td>
+          <td class="num row-actions edit-only">${payActions(p)}</td>
+        </tr>`)}</tbody></table>` : raw('<div class="empty">אין פריטים שממתינים לקנייה</div>')}
+    </div>
     <div class="panel refill-panel" id="alerts-refills" style="margin-top:16px">
       <h2>🔄 מלא מחדש – בקשות פתוחות (${refills.length})</h2>
       <p class="sub">בקשות שנשלחו לסמלי המחלקות ועדיין לא נסגרו. לחצו על שורה לפירוט ולסימון מה יקבלו.</p>
@@ -2877,7 +2968,7 @@ async function renderAlerts() {
           <td data-label="מחלקה"><a href="#/platoon/${r.platoon_id}" data-scroll-refills><b>${r.platoon_name}</b></a><div class="sub" style="margin:0">${r.soldier_name ?? ''}</div></td>
           <td data-label="נשלחה ההודעה">${fmtDate(r.created_at)}</td>
           <td data-label="הסמל מילא">${r.answered_at ? fmtDate(r.answered_at) : html`<span class="sub" style="margin:0">טרם מולא</span>`}</td>
-          <td data-label="מצב"><span class="${REFILL_STATUS[r.status][1]}">${REFILL_STATUS[r.status][0]}</span> ${refillCounts(r)}</td>
+          <td data-label="מצב">${refillKind(r.kind)} <span class="${REFILL_STATUS[r.status][1]}">${REFILL_STATUS[r.status][0]}</span> ${refillCounts(r)}</td>
           <td class="num"><button type="button" class="small secondary" data-refill="${r.id}">פירוט ›</button></td>
         </tr>`)}</tbody></table>` : raw('<div class="empty">אין בקשות פתוחות</div>')}
     </div>
@@ -2893,9 +2984,10 @@ async function renderAlerts() {
       <h2>היסטוריית התראות</h2>
       ${data.notifications.length ? html`<ul class="alert-list">
         ${data.notifications.map((n) => html`
-        <li class="${n.kind === 'stock_out' ? 'out' : 'low'} ${n.unread ? 'unread' : ''}">
-          <span class="badge ${n.kind === 'stock_out' ? 'out' : 'warn'}">${n.kind === 'stock_out' ? 'אזל' : 'מלאי נמוך'}</span>
-          <span class="alert-text">${n.item_deleted ? alertText(n) : html`<a href="#/item/${n.item_id}">${alertText(n)}</a>`}
+        <li class="${n.kind === 'refill_urgent' ? 'urgent' : n.kind === 'stock_out' ? 'out' : 'low'} ${n.unread ? 'unread' : ''}">
+          <span class="badge ${n.kind === 'stock_low' ? 'warn' : 'out'}">${{ stock_out: 'אזל', stock_low: 'מלאי נמוך', refill_urgent: '🔴 מבצעי' }[n.kind]}</span>
+          <span class="alert-text">${n.kind === 'refill_urgent' ? html`<a href="#/platoon/${n.platoon_id}" data-scroll-refills>${n.details}</a>`
+            : n.item_deleted ? alertText(n) : html`<a href="#/item/${n.item_id}">${alertText(n)}</a>`}
             ${n.unread ? html`<span class="badge confirm">חדש</span>` : ''}</span>
           <span class="sub" style="margin:0">${fmtDate(n.created_at)}${n.user_name ? ` · בעקבות פעולה של ${n.user_name}` : ''}</span>
         </li>`)}
@@ -2904,6 +2996,8 @@ async function renderAlerts() {
   bindRowLinks();
   bindLossActions(() => renderAlerts());
   bindWearActions(() => renderAlerts());
+  bindPaymentActions(toFulfil, () => renderAlerts());
+  if (sessionStorage.getItem('maflag-scroll') === 'buy') { sessionStorage.removeItem('maflag-scroll'); document.getElementById('alerts-buy').scrollIntoView({ block: 'start' }); }
   view.querySelectorAll('#alerts-refills tr[data-refill]').forEach((tr) => tr.addEventListener('click', (e) => {
     if (e.target.closest('a')) return;
     refillDialog(Number(tr.dataset.refill), () => renderAlerts());

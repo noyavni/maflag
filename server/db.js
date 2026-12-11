@@ -122,11 +122,14 @@ CREATE TABLE IF NOT EXISTS settings (
 -- הודעות מערכת: התראות על מלאי שעומד להיגמר או שנגמר.
 CREATE TABLE IF NOT EXISTS notifications (
   id          INTEGER PRIMARY KEY,
-  kind        TEXT NOT NULL CHECK (kind IN ('stock_low', 'stock_out')),
+  kind        TEXT NOT NULL CHECK (kind IN ('stock_low', 'stock_out', 'refill_urgent')),
   item_id     INTEGER REFERENCES items(id),
-  available   INTEGER NOT NULL,
-  total       INTEGER NOT NULL,
+  available   INTEGER NOT NULL DEFAULT 0,
+  total       INTEGER NOT NULL DEFAULT 0,
   user_id     INTEGER REFERENCES users(id),  -- מי ביצע את הפעולה שגרמה להתראה
+  refill_id   INTEGER,                       -- refill_urgent: "מלא מחדש" מבצעי – לכל המשתמשים
+  platoon_id  INTEGER,
+  details     TEXT,
   created_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%d %H:%M:%f', 'now'))
 );
 
@@ -215,7 +218,8 @@ CREATE TABLE IF NOT EXISTS refill_requests (
   answered_at     TEXT,
   answered_by     INTEGER,                     -- הוזן ידנית ע"י משתמש (NULL = הסמל בקישור)
   closed_at       TEXT,
-  closed_by       INTEGER
+  closed_by       INTEGER,
+  kind            TEXT                         -- operational: מבצעי (24/7, התראה לכל המשתמשים) · logistic: לוגיסטי (עד 16:00)
 );
 CREATE INDEX IF NOT EXISTS ix_refill_platoon ON refill_requests(platoon_id);
 CREATE TABLE IF NOT EXISTS refill_lines (
@@ -229,6 +233,7 @@ CREATE TABLE IF NOT EXISTS refill_lines (
   decision        TEXT,                        -- give: יקבל · later: לא לבינתיים · NULL: טרם הוחלט
   decided_at      TEXT,
   decided_by      INTEGER,
+  kind            TEXT,                        -- operational / logistic – כפי שהסמל סימן בשליחה
   for_soldier_id  INTEGER,                     -- פריט שחייל רוצה שיקנו לו ("פנס ראש - יוסי כהן")
   for_soldier_name TEXT
 );
@@ -251,6 +256,11 @@ CREATE TABLE IF NOT EXISTS payment_requests (
   created_by      INTEGER,
   paid_at         TEXT,
   paid_by         INTEGER,
+  paid_source     TEXT,                        -- sergeant: סמל המחלקה אישר בקישור · user: סומן ידנית במערכת
+  purchased_at    TEXT,                        -- נקנה (רק אחרי שהתשלום אושר)
+  purchased_by    INTEGER,
+  delivered_at    TEXT,                        -- הועבר למחלקה
+  delivered_by    INTEGER,
   cancelled_at    TEXT,
   cancelled_by    INTEGER
 );
@@ -329,6 +339,29 @@ function migrate(db) {
   const refillLineCols = db.prepare('PRAGMA table_info(refill_lines)').all().map((c) => c.name);
   if (!refillLineCols.includes('for_soldier_id')) db.exec('ALTER TABLE refill_lines ADD COLUMN for_soldier_id INTEGER');
   if (!refillLineCols.includes('for_soldier_name')) db.exec('ALTER TABLE refill_lines ADD COLUMN for_soldier_name TEXT');
+  if (!refillLineCols.includes('kind')) db.exec('ALTER TABLE refill_lines ADD COLUMN kind TEXT');
+  const refillCols = db.prepare('PRAGMA table_info(refill_requests)').all().map((c) => c.name);
+  if (!refillCols.includes('kind')) db.exec('ALTER TABLE refill_requests ADD COLUMN kind TEXT');
+  // התראות: סוג חדש (מלא מחדש מבצעי) – SQLite לא משנה CHECK קיים, לכן בונים את הטבלה מחדש ושומרים את ההיסטוריה
+  const notifSql = db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'notifications'").get()?.sql ?? '';
+  if (!notifSql.includes('refill_urgent')) {
+    db.exec(`BEGIN;
+      CREATE TABLE notifications_new (
+        id INTEGER PRIMARY KEY, kind TEXT NOT NULL CHECK (kind IN ('stock_low', 'stock_out', 'refill_urgent')),
+        item_id INTEGER REFERENCES items(id), available INTEGER NOT NULL DEFAULT 0, total INTEGER NOT NULL DEFAULT 0,
+        user_id INTEGER REFERENCES users(id), refill_id INTEGER, platoon_id INTEGER, details TEXT,
+        created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%d %H:%M:%f', 'now')));
+      INSERT INTO notifications_new (id, kind, item_id, available, total, user_id, created_at)
+        SELECT id, kind, item_id, available, total, user_id, created_at FROM notifications;
+      DROP TABLE notifications;
+      ALTER TABLE notifications_new RENAME TO notifications;
+      COMMIT;`);
+  }
+  // דרישת תשלום: מי אישר שהתשלום התקבל, ואחר כך קנייה והעברה למחלקה
+  const payCols = db.prepare('PRAGMA table_info(payment_requests)').all().map((c) => c.name);
+  for (const [col, type] of [['paid_source', 'TEXT'], ['purchased_at', 'TEXT'], ['purchased_by', 'INTEGER'], ['delivered_at', 'TEXT'], ['delivered_by', 'INTEGER']]) {
+    if (!payCols.includes(col)) db.exec(`ALTER TABLE payment_requests ADD COLUMN ${col} ${type}`);
+  }
   const platoonCols = db.prepare('PRAGMA table_info(platoons)').all().map((c) => c.name);
   // מפקד המחלקה (חייל מהמחלקה) – מקבל דיווחי אובדן ציוד בוואטסאפ
   if (!platoonCols.includes('commander_id')) db.exec('ALTER TABLE platoons ADD COLUMN commander_id INTEGER');
