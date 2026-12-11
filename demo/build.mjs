@@ -9,7 +9,7 @@ const root = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..')
 const site = process.argv.includes('--site');
 // גרסה לפי תוכן הקבצים: כל עדכון מגיע לטלפון מיד, בלי להיתקע בזיכרון המטמון של הדפדפן
 const VERSION = crypto.createHash('sha1')
-  .update(['public/app.js', 'public/art.js', 'public/calendar.js', 'public/sender.js', 'public/roster.js', 'public/report-pdf.js', 'public/style.css', 'demo/demo.css', 'demo/main.js', 'demo/api.js', 'demo/shared.js', 'demo/supabase-config.js', 'server/store.js', 'server/db.js', 'server/validate.js', 'server/confirm-page.js']
+  .update(['public/app.js', 'public/art.js', 'public/calendar.js', 'public/sender.js', 'public/roster.js', 'public/report-pdf.js', 'public/style.css', 'demo/demo.css', 'demo/main.js', 'demo/api.js', 'demo/shared.js', 'demo/supabase-config.js', 'server/store.js', 'server/db.js', 'server/validate.js', 'server/confirm-page.js', 'server/refill-page.js', 'server/refill.js', 'server/notify.js', 'server/auth.js']
     .map((f) => fs.readFileSync(path.join(root, f), 'utf8')).join('\n'))
   .digest('hex').slice(0, 10);
 const out = path.join(root, site ? 'site-dist' : 'demo-dist');
