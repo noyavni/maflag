@@ -32,7 +32,7 @@ export const AUDIT_CATEGORIES = [
   { key: 'add', label: 'הוספות', actions: ['soldier_create', 'soldier_import', 'item_create', 'user_create', 'user_register', 'user_approve'] },
   { key: 'update', label: 'עדכונים', actions: ['soldier_update', 'item_update', 'user_update', 'password_change', 'schedule_update', 'kit_update', 'platoon_update', 'platoon_kit'] },
   { key: 'refill', label: 'מלא מחדש', actions: ['refill_sent', 'refill_answered', 'refill_decision', 'refill_closed'] },
-  { key: 'payment', label: 'דרישות תשלום', actions: ['payment_request', 'payment_paid', 'payment_unpaid', 'payment_cancel', 'payment_message', 'bit_payee'] },
+  { key: 'payment', label: 'דרישות תשלום', actions: ['payment_request', 'payment_paid', 'payment_unpaid', 'payment_purchased', 'payment_delivered', 'payment_undo', 'payment_cancel', 'payment_message', 'bit_payee'] },
   { key: 'wear', label: 'בלאי', actions: ['wear', 'wear_sent', 'wear_replaced', 'wear_written_off'] },
   { key: 'loss', label: 'אובדן ציוד', actions: ['loss', 'loss_cancel', 'loss_judged', 'loss_received', 'loss_unreceived'] },
   { key: 'stock', label: 'עדכוני מלאי', actions: ['stock'] },
@@ -58,6 +58,9 @@ const lineText = (r) => `${r.item_name}${r.serial ? ` (צ' ${r.serial})` : ''}${
 export const GUARDIAN_ROLE = 'מלאך שומר';
 const COUNTED = `s.role <> '${GUARDIAN_ROLE}'`;
 /** סכום בשקלים לתצוגה: 45 ₪ / 12.50 ₪. */
+/** מצב דרישת תשלום: open → paid (התשלום בוצע) → purchased (נקנה) → delivered (הועבר למחלקה), או cancelled. */
+export const paymentStatus = (p) => (p.cancelled_at ? 'cancelled' : p.delivered_at ? 'delivered' : p.purchased_at ? 'purchased' : p.paid_at ? 'paid' : 'open');
+export const PAYMENT_STATUS_TEXT = { open: 'ממתין לתשלום', paid: 'שולם ✓ – יוצא לקנייה', purchased: 'נקנה 🛒', delivered: 'הועבר למחלקה 📦', cancelled: 'בוטל' };
 export const fmtShekel = (n) => `${Number.isInteger(Number(n)) ? Number(n) : Number(n).toFixed(2)} ₪`;
 const soldierText = (s) => `${s.first_name} ${s.last_name} (${s.personal_number ? `מ.א. ${s.personal_number}` : 'ללא מ.א.'})`;
 
@@ -1287,7 +1290,7 @@ export function createStore(db) {
                 WHERE l.request_id = ? ORDER BY l.position, l.id`).all(requestId)
         .map((l) => {
           const stock = l.item_id && !l.item_deleted ? withAvailable(itemStock(l.item_id)) : null;
-          const payment = q(`SELECT id, amount, paid_at, soldier_id, soldier_name FROM payment_requests
+          const payment = q(`SELECT id, amount, paid_at, purchased_at, delivered_at, cancelled_at, soldier_id, soldier_name FROM payment_requests
                              WHERE refill_line_id = ? AND cancelled_at IS NULL ORDER BY id DESC LIMIT 1`).get(l.id) ?? null;
           return { ...l, item_id: stock ? l.item_id : null, item_deleted: undefined, category: stock ? l.category : null,
             available: stock?.available ?? null, serialized: stock ? stock.serialized : null, payment };
@@ -1452,7 +1455,11 @@ export function createStore(db) {
       return { state: req.closed_at ? 'closed' : req.answered_at ? 'answered' : 'open', platoon_name: req.platoon_name,
         first_name: soldier?.first_name ?? (req.soldier_name ?? '').split(' ')[0], answered_at: req.answered_at,
         lines: req.lines.map((l) => ({ name: l.name, quantity: l.quantity, decision: l.decision, for_soldier_name: l.for_soldier_name,
-          amount: l.payment ? Number(l.payment.amount) : null })) };
+          amount: l.payment ? Number(l.payment.amount) : null })),
+        payments: q('SELECT id FROM payment_requests WHERE refill_id = ? AND cancelled_at IS NULL ORDER BY id').all(req.id).map((x) => {
+          const p = store._payment(x.id);
+          return { id: p.id, item_name: p.item_name, quantity: p.quantity, amount: Number(p.amount), soldier_name: p.soldier_name, status: p.status };
+        }) };
     },
 
     /** הסמל שלח את הדרישות מהקישור (בלי התחברות). */
@@ -1498,19 +1505,21 @@ export function createStore(db) {
 
     _payment(id) {
       const p = q(`SELECT p.*, uc.display_name AS created_by_name, up.display_name AS paid_by_name, ux.display_name AS cancelled_by_name,
-                          rr.created_at AS refill_created_at
+                          ub.display_name AS purchased_by_name, ud.display_name AS delivered_by_name, rr.created_at AS refill_created_at
                    FROM payment_requests p LEFT JOIN users uc ON uc.id = p.created_by LEFT JOIN users up ON up.id = p.paid_by
-                   LEFT JOIN users ux ON ux.id = p.cancelled_by LEFT JOIN refill_requests rr ON rr.id = p.refill_id WHERE p.id = ?`).get(Number(id));
+                   LEFT JOIN users ux ON ux.id = p.cancelled_by LEFT JOIN users ub ON ub.id = p.purchased_by
+                   LEFT JOIN users ud ON ud.id = p.delivered_by LEFT JOIN refill_requests rr ON rr.id = p.refill_id WHERE p.id = ?`).get(Number(id));
       if (!p) throw new ValidationError('דרישת התשלום לא נמצאה', 404);
-      return { ...p, status: p.cancelled_at ? 'cancelled' : p.paid_at ? 'paid' : 'open' };
+      return { ...p, status: paymentStatus(p) };
     },
 
     /** דרישות התשלום (של חייל / הפתוחות), מהחדשה לישנה. */
-    listPayments({ soldierId = null, open = false } = {}) {
+    listPayments({ soldierId = null, open = false, stage = null } = {}) {
       const cond = [];
       const args = [];
       if (soldierId) { cond.push('soldier_id = ?'); args.push(Number(soldierId)); }
       if (open) cond.push('paid_at IS NULL AND cancelled_at IS NULL');
+      if (stage === 'active') cond.push('cancelled_at IS NULL AND delivered_at IS NULL'); // עדיין לא הועבר למחלקה
       return q(`SELECT id FROM payment_requests ${cond.length ? `WHERE ${cond.join(' AND ')}` : ''} ORDER BY id DESC`).all(...args)
         .map((r) => store._payment(r.id));
     },
@@ -1547,18 +1556,63 @@ export function createStore(db) {
       });
     },
 
-    /** סימון "שולם" / ביטול הסימון. */
-    setPaymentPaid(actor, id, paid) {
+    /**
+     * "התשלום בוצע" / ביטול הסימון. בדרך כלל סמל המחלקה מדווח בקישור שלו (source 'sergeant');
+     * משתמש במערכת יכול לסמן ידנית (למשל כשהסמל השיב בוואטסאפ). רק אחרי זה הפריט יוצא לקנייה.
+     */
+    setPaymentPaid(actor, id, paid, { source = 'user' } = {}) {
       const p = store._payment(id);
       if (p.cancelled_at) throw new ValidationError('דרישת התשלום בוטלה', 409);
       if (!!paid === !!p.paid_at) return p;
+      if (!paid && p.purchased_at) throw new ValidationError('הפריט כבר נקנה – בטלו קודם את הסימון "נקנה"', 409);
       tx(db, () => {
-        q(`UPDATE payment_requests SET paid_at = ${paid ? "strftime('%Y-%m-%d %H:%M:%f', 'now')" : 'NULL'}, paid_by = ? WHERE id = ?`)
-          .run(paid ? actor?.id ?? null : null, p.id);
+        q(`UPDATE payment_requests SET paid_at = ${paid ? "strftime('%Y-%m-%d %H:%M:%f', 'now')" : 'NULL'}, paid_by = ?, paid_source = ? WHERE id = ?`)
+          .run(paid ? actor?.id ?? null : null, paid ? source : null, p.id);
         audit(actor, paid ? 'payment_paid' : 'payment_unpaid', { soldier_id: p.soldier_id,
-          details: `💳 ${p.item_name} – ${fmtShekel(p.amount)}: ${paid ? '✓ שולם' : 'בוטל הסימון "שולם"'} (${p.soldier_name})` });
+          details: `💳 ${p.item_name} – ${fmtShekel(p.amount)}: ${paid ? `✓ התשלום בוצע${source === 'sergeant' ? ' – דיווח סמל המחלקה בקישור' : ''}, יוצא לקנייה` : 'בוטל הסימון "התשלום בוצע"'} (${p.soldier_name})` });
       });
       return store._payment(p.id);
+    },
+
+    /** "נקנה" – רק אחרי שהתשלום בוצע. */
+    setPaymentPurchased(actor, id, on) {
+      const p = store._payment(id);
+      if (p.cancelled_at) throw new ValidationError('דרישת התשלום בוטלה', 409);
+      if (!!on === !!p.purchased_at) return p;
+      if (on && !p.paid_at) throw new ValidationError('אי אפשר לקנות לפני שסמל המחלקה מאשר שהתשלום בוצע', 409);
+      if (!on && p.delivered_at) throw new ValidationError('הפריט כבר הועבר למחלקה – בטלו קודם את הסימון "הועבר"', 409);
+      tx(db, () => {
+        q(`UPDATE payment_requests SET purchased_at = ${on ? "strftime('%Y-%m-%d %H:%M:%f', 'now')" : 'NULL'}, purchased_by = ? WHERE id = ?`)
+          .run(on ? actor?.id ?? null : null, p.id);
+        audit(actor, on ? 'payment_purchased' : 'payment_undo', { soldier_id: p.soldier_id,
+          details: `💳 ${p.item_name} (${p.soldier_name}): ${on ? '🛒 נקנה' : 'בוטל הסימון "נקנה"'}` });
+      });
+      return store._payment(p.id);
+    },
+
+    /** "הועבר למחלקה" – רק אחרי שנקנה. */
+    setPaymentDelivered(actor, id, on) {
+      const p = store._payment(id);
+      if (p.cancelled_at) throw new ValidationError('דרישת התשלום בוטלה', 409);
+      if (!!on === !!p.delivered_at) return p;
+      if (on && !p.purchased_at) throw new ValidationError('יש לסמן קודם שהפריט נקנה', 409);
+      tx(db, () => {
+        q(`UPDATE payment_requests SET delivered_at = ${on ? "strftime('%Y-%m-%d %H:%M:%f', 'now')" : 'NULL'}, delivered_by = ? WHERE id = ?`)
+          .run(on ? actor?.id ?? null : null, p.id);
+        audit(actor, on ? 'payment_delivered' : 'payment_undo', { soldier_id: p.soldier_id,
+          details: `💳 ${p.item_name} (${p.soldier_name}): ${on ? `📦 הועבר ל${p.platoon_name ?? 'מחלקה'}` : 'בוטל הסימון "הועבר למחלקה"'}` });
+      });
+      return store._payment(p.id);
+    },
+
+    /** סמל המחלקה מדווח בקישור שלו שהחייל העביר את התשלום. */
+    reportRefillPaid(token, paymentId) {
+      const r = token && q('SELECT id FROM refill_requests WHERE token = ?').get(String(token));
+      if (!r) throw new ValidationError('הקישור אינו תקף', 404);
+      const p = q('SELECT id FROM payment_requests WHERE id = ? AND refill_id = ?').get(Number(paymentId), r.id);
+      if (!p) throw new ValidationError('דרישת התשלום לא נמצאה', 404);
+      store.setPaymentPaid(null, p.id, true, { source: 'sergeant' });
+      return store.refillPage(token);
     },
 
     /** ביטול דרישת תשלום (למשל: החליטו לא לקנות). ההיסטוריה נשמרת. */
@@ -1719,6 +1773,9 @@ export function createStore(db) {
         low_stock: items.filter((i) => i.stock_level === 'low'),
         loss_reminders: q('SELECT COUNT(*) AS n FROM losses WHERE found_at IS NULL AND (judged = 0 OR received_at IS NULL)').get().n,
         // בקשות "מלא מחדש" שהסמל כבר מילא ועדיין יש בהן שורות בלי החלטה
+        // דרישות תשלום ששולמו (הסמל אישר) ועדיין לא נקנו / לא הועברו למחלקה
+        payments_to_buy: q('SELECT COUNT(*) AS n FROM payment_requests WHERE cancelled_at IS NULL AND paid_at IS NOT NULL AND purchased_at IS NULL').get().n,
+        payments_to_deliver: q('SELECT COUNT(*) AS n FROM payment_requests WHERE cancelled_at IS NULL AND purchased_at IS NOT NULL AND delivered_at IS NULL').get().n,
         refills_pending: q(`SELECT r.platoon_id, r.platoon_name, COUNT(*) AS n FROM refill_requests r JOIN refill_lines l ON l.request_id = r.id
           WHERE r.closed_at IS NULL AND r.answered_at IS NOT NULL AND l.decision IS NULL GROUP BY r.id ORDER BY r.answered_at`).all(),
       };
@@ -1766,7 +1823,7 @@ const bitLine = (payee) => (payee ? `בביט ל-${String(payee.phone).replace(/
 /** עדכון לסמל: מה יקבלו, מה לא לבינתיים ומה עדיין בבדיקה, ומי צריך להעביר תשלום בביט ועל כמה. */
 export function buildRefillUpdateMessage(request, url, { sender = null, payee = null } = {}) {
   const fmt = (l) => `• ${l.name}${l.quantity > 1 ? ` × ${l.quantity}` : ''}${l.for_soldier_name ? ` – ל${l.for_soldier_name}` : ''}`
-    + (l.payment ? ` (💳 ${fmtShekel(l.payment.amount)}${l.payment.paid_at ? ' – שולם ✓' : ''})` : '');
+    + (l.payment ? ` (💳 ${fmtShekel(l.payment.amount)} – ${PAYMENT_STATUS_TEXT[paymentStatus(l.payment)]})` : '');
   const part = (title, list) => (list.length ? `\n\n${title}\n${list.map(fmt).join('\n')}` : '');
   // מי צריך לשלם: סכום לכל חייל, רק מה שעוד לא שולם
   const owed = new Map();
@@ -1779,13 +1836,14 @@ export function buildRefillUpdateMessage(request, url, { sender = null, payee = 
     owed.set(name, o);
   }
   const pay = owed.size ? `\n\n💳 *להעברת תשלום ${bitLine(payee)}:*\n${[...owed].map(([n, o]) => `• ${n} – ${fmtShekel(o.total)} (${o.items.join(', ')})`).join('\n')}`
-    + '\nבהעברה כתבו את השם המלא ואת הפריט. הפריט נקנה אחרי שהתשלום מתקבל.' : '';
+    + '\nבהעברה כתבו את השם המלא ואת הפריט. *אחרי שהחייל העביר – סמנו "התשלום בוצע" בקישור*, ורק אז הפריט יוצא לקנייה.' : '';
   return `${GREETING}\n(${request.soldier_name ?? ''}, ${request.platoon_name})\n\n🔄 עדכון על הדרישות של ${request.platoon_name}:`
     + part('✅ תקבלו:', request.lines.filter((l) => l.decision === 'give'))
     + part('⏸ לא לבינתיים:', request.lines.filter((l) => l.decision === 'later'))
     + part('⏳ עדיין בבדיקה:', request.lines.filter((l) => !l.decision))
     + pay
-    + (url && !request.closed_at ? `\n\nלהוספת דרישות:\n${url}` : '')
+    + (url && !request.closed_at ? `\n\n${owed.size ? 'להוספת דרישות ולסימון "התשלום בוצע"' : 'להוספת דרישות'}:\n${url}`
+      : url && owed.size ? `\n\nלסימון "התשלום בוצע":\n${url}` : '')
     + `\n\n${senderSignature(sender)}`;
 }
 
@@ -1797,7 +1855,7 @@ export function buildPaymentMessage(soldier, payments, payee, { sender = null } 
     + payments.map((p) => `• ${p.item_name}${p.quantity > 1 ? ` × ${p.quantity}` : ''} – ${fmtShekel(p.amount)}${p.note ? ` (${p.note})` : ''}`).join('\n')
     + `\n\n*סה"כ לתשלום: ${fmtShekel(total)}*\nיש להעביר ${bitLine(payee)}.`
     + `\nבהעברה כתבו: ${soldier.first_name} ${soldier.last_name} – ${payments.map((p) => p.item_name).join(', ')}`
-    + '\nהפריט נקנה אחרי שהתשלום מתקבל.'
+    + '\nאחרי ההעברה עדכנו את סמל המחלקה – הפריט יוצא לקנייה רק אחרי שהוא מאשר שהתשלום בוצע.'
     + `\n\n${senderSignature(sender)}`;
 }
 

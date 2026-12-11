@@ -1173,14 +1173,38 @@ test('refill payments: item for a soldier by full name, payment request on the s
   // העדכון לסמל: מי צריך להעביר תשלום בביט ועל כמה
   const upd = (await operator(`/refills/${req.id}/message`, { method: 'POST' })).data.message.body;
   assert.ok(upd.includes('יוסי קונה – 64.90 ₪') && upd.includes('בביט ל-052-1112233 (נועה)'));
-  // שולם / ביטול
+  // לא קונים לפני שהסמל מאשר שהתשלום בוצע
   const lampPay = soldier.payments.find((p) => p.refill_line_id === lamp.id);
-  assert.equal((await operator(`/payments/${lampPay.id}/paid`, { method: 'POST', body: { paid: true } })).data.status, 'paid');
+  assert.equal((await operator(`/payments/${lampPay.id}/purchased`, { method: 'POST', body: { on: true } })).status, 409);
+  // הסמל מאשר בקישור שלו: "התשלום בוצע"
+  const url = upd.match(/http\S+\/r\/\S+/)[0];
+  let page = await (await fetch(url)).text();
+  assert.match(page, /תשלומים בביט/);
+  assert.match(page, new RegExp(`name="paid" value="${lampPay.id}"`));
+  const post = await fetch(url, { method: 'POST', redirect: 'manual', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ paid: String(lampPay.id) }) });
+  assert.equal(post.status, 303);
+  page = await (await fetch(url + '?paid=1')).text();
+  assert.match(page, /עדכנו שהתשלום בוצע/);
+  let lp = (await operator(`/soldiers/${buyer.id}`)).data.payments.find((p) => p.id === lampPay.id);
+  assert.equal(lp.status, 'paid');
+  assert.equal(lp.paid_source, 'sergeant');
+  assert.equal((await admin('/summary')).data.payments_to_buy, 1);
+  assert.ok((await operator('/payments?stage=active')).data.some((p) => p.id === lampPay.id));
+  // קנייה ← העברה למחלקה
+  assert.equal((await operator(`/payments/${lampPay.id}/delivered`, { method: 'POST', body: { on: true } })).status, 409, 'לא מעבירים לפני שנקנה');
+  assert.equal((await operator(`/payments/${lampPay.id}/purchased`, { method: 'POST', body: { on: true } })).data.status, 'purchased');
+  assert.equal((await operator(`/payments/${lampPay.id}/paid`, { method: 'POST', body: { paid: false } })).status, 409, 'אחרי קנייה אי אפשר לבטל תשלום');
+  assert.equal((await admin('/summary')).data.payments_to_deliver, 1);
+  assert.equal((await operator(`/payments/${lampPay.id}/delivered`, { method: 'POST', body: { on: true } })).data.status, 'delivered');
+  assert.ok(!(await operator('/payments?stage=active')).data.some((p) => p.id === lampPay.id));
+  assert.match(await (await fetch(url)).text(), /הועבר למחלקה/);
   assert.equal((await operator(`/payments/${lampPay.id}/cancel`, { method: 'POST' })).status, 409);
   const strapPay = soldier.payments.find((p) => p.refill_line_id === strap.id);
   assert.equal((await operator(`/payments/${strapPay.id}/cancel`, { method: 'POST' })).data.status, 'cancelled');
   assert.equal((await operator(`/refill-lines/${lamp.id}`, { method: 'DELETE' })).status, 409, 'לא מוחקים שורה עם דרישת תשלום');
   soldier = (await operator(`/soldiers/${buyer.id}`)).data;
-  assert.deepEqual(soldier.payments.map((p) => p.status), ['cancelled', 'paid']);
-  assert.ok((await admin('/audit?category=payment')).data.some((a) => a.action === 'payment_paid'));
+  assert.deepEqual(soldier.payments.map((p) => p.status), ['cancelled', 'delivered']);
+  assert.ok((await admin('/audit?category=payment')).data.some((a) => a.action === 'payment_paid' && !a.user_id));
+  assert.ok((await admin('/audit?category=payment')).data.some((a) => a.action === 'payment_delivered'));
 });

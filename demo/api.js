@@ -195,13 +195,15 @@ export function createDemoApi({ confirmBase, shared = false, persistLocal = true
   };
   add('GET', '/bit-payee', () => store.getBitPayee());
   add('PUT', '/bit-payee', (ctx, b) => store.setBitPayee(ctx.user, b ?? {}), { admin: true });
-  add('GET', '/payments', (ctx, b, id, qs) => store.listPayments({ open: qs.get('open') === '1' }));
+  add('GET', '/payments', (ctx, b, id, qs) => store.listPayments({ open: qs.get('open') === '1', stage: qs.get('stage') }));
   add('POST', '/refill-lines/:id/payment', (ctx, b, id) => {
     const out = store.createPayment(ctx.user, id, b ?? {});
     const message = b?.notify ? sendPaymentMessage(ctx, out.soldier.id) : null;
     return [201, { request: out.request, payment: out.payment, message }];
   });
   add('POST', '/payments/:id/paid', (ctx, b, id) => store.setPaymentPaid(ctx.user, id, b?.paid !== false));
+  add('POST', '/payments/:id/purchased', (ctx, b, id) => store.setPaymentPurchased(ctx.user, id, b?.on !== false));
+  add('POST', '/payments/:id/delivered', (ctx, b, id) => store.setPaymentDelivered(ctx.user, id, b?.on !== false));
   add('POST', '/payments/:id/cancel', (ctx, b, id) => store.cancelPayment(ctx.user, id));
   add('POST', '/soldiers/:id/payment-message', (ctx, b, id) => [201, { message: sendPaymentMessage(ctx, id) }]);
   add('POST', '/soldiers/:id/confirm', (ctx, b, id) => store.confirmByReply(ctx.user, id));
@@ -248,6 +250,7 @@ export function createDemoApi({ confirmBase, shared = false, persistLocal = true
     confirm: (t) => { const r = store.confirm(t); persist(); return r; },
     refillPage: (t) => store.refillPage(t),
     submitRefill: (t, text) => { const r = store.submitRefill(t, text); persist(); return r; },
+    reportRefillPaid: (t, id) => { const r = store.reportRefillPaid(t, id); persist(); return r; },
   };
 }
 

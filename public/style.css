@@ -616,3 +616,6 @@ dialog.wide { width: min(860px, 96vw); }
 .pay-st.paid { background: #e3efe0; color: #2e6b2e; }
 .pay-st.cancelled { background: #ececec; color: #666; }
 .pay-row.cancelled td { opacity: .6; }
+.pay-st.purchased { background: #dcEAF8; color: #1f4a73; }
+.pay-st.delivered { background: #e3efe0; color: #2e6b2e; }
+.stock-alert.pay { background: #e6f0ff; border-color: #9db8e3; color: #1d4f91; }

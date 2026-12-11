@@ -295,13 +295,15 @@ export function createApp({ db, notifier, secureCookies = false, publicUrl = '',
   }
   api.get('/bit-payee', (req, res) => res.json(store.getBitPayee()));
   api.put('/bit-payee', adminOnly, (req, res) => res.json(store.setBitPayee(req.user, req.body ?? {})));
-  api.get('/payments', (req, res) => res.json(store.listPayments({ open: req.query.open === '1' })));
+  api.get('/payments', (req, res) => res.json(store.listPayments({ open: req.query.open === '1', stage: req.query.stage ?? null })));
   api.post('/refill-lines/:id/payment', async (req, res) => {
     const out = store.createPayment(req.user, id(req), req.body ?? {});
     const message = req.body?.notify ? await sendPaymentMessage(req, out.soldier.id) : null;
     res.status(201).json({ request: out.request, payment: out.payment, message });
   });
   api.post('/payments/:id/paid', (req, res) => res.json(store.setPaymentPaid(req.user, id(req), req.body?.paid !== false)));
+  api.post('/payments/:id/purchased', (req, res) => res.json(store.setPaymentPurchased(req.user, id(req), req.body?.on !== false)));
+  api.post('/payments/:id/delivered', (req, res) => res.json(store.setPaymentDelivered(req.user, id(req), req.body?.on !== false)));
   api.post('/payments/:id/cancel', (req, res) => res.json(store.cancelPayment(req.user, id(req))));
   api.post('/soldiers/:id/payment-message', async (req, res) => res.status(201).json({ message: await sendPaymentMessage(req, id(req)) }));
   api.post('/soldiers/:id/confirm', (req, res) => res.json(store.confirmByReply(req.user, id(req))));
@@ -322,14 +324,15 @@ export function createApp({ db, notifier, secureCookies = false, publicUrl = '',
   });
   // ---------- "מלא מחדש": העמוד של סמל המחלקה (ציבורי, נפתח מהקישור בהודעה) ----------
   app.get('/r/:token', (req, res) => {
-    res.set('Cache-Control', 'no-store').type('html').send(refillHtml(store.refillPage(req.params.token), { sent: req.query.sent === '1' }));
+    res.set('Cache-Control', 'no-store').type('html').send(refillHtml(store.refillPage(req.params.token), { sent: req.query.sent === '1', paid: req.query.paid === '1' }));
   });
   app.post('/r/:token', express.urlencoded({ extended: false, limit: '32kb' }), (req, res) => {
-    try { store.submitRefill(req.params.token, req.body?.text); } catch (err) {
+    const paid = req.body?.paid;
+    try { if (paid) store.reportRefillPaid(req.params.token, paid); else store.submitRefill(req.params.token, req.body?.text); } catch (err) {
       if (!(err instanceof ValidationError)) throw err;
       return res.status(err.status).type('html').send(refillHtml(store.refillPage(req.params.token)).replace('</h1>', `</h1><p style="color:#b3261e">${String(err.message).replace(/</g, '&lt;')}</p>`));
     }
-    res.redirect(303, `/r/${encodeURIComponent(req.params.token)}?sent=1`);
+    res.redirect(303, `/r/${encodeURIComponent(req.params.token)}?${paid ? 'paid' : 'sent'}=1`);
   });
   app.use(express.static(PUBLIC_DIR));
 

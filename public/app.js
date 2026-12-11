@@ -102,7 +102,10 @@ function wrapTables(root) {
   });
 }
 // באנר "מלא מחדש": מגיעים ישר לתיעוד בעמוד המחלקה
-document.addEventListener('click', (e) => { if (e.target.closest?.('[data-scroll-refills]')) sessionStorage.setItem('maflag-scroll', 'refills'); });
+document.addEventListener('click', (e) => {
+  if (e.target.closest?.('[data-scroll-refills]')) sessionStorage.setItem('maflag-scroll', 'refills');
+  if (e.target.closest?.('[data-scroll-pays]')) sessionStorage.setItem('maflag-scroll', 'pays');
+});
 const tableObserver = new MutationObserver(() => { wrapTables(view); wrapTables(modalBody); });
 tableObserver.observe(view, { childList: true, subtree: true });
 tableObserver.observe(modalBody, { childList: true, subtree: true });
@@ -162,7 +165,7 @@ const ACTION_LABEL = {
   item_create: ['פריט חדש', 'stock'], item_update: ['עריכת פריט', 'stock'], item_delete: ['מחיקת פריט', 'low'],
   schedule_update: ['יום גיוס/שחרור', 'confirm'], loss: ['אובדן ציוד', 'low'], loss_cancel: ['ביטול אובדן', ''], loss_judged: ['נשפט / לא נשפט', ''], loss_received: ['פריט שאבד התקבל', 'confirm'], loss_unreceived: ['ביטול קבלה', 'low'], platoon_kit: ['ערכה מחלקתית', ''], summon: ['זימון לחתימה', 'confirm'],
   refill_sent: ['🔄 מלא מחדש – נשלח', 'refill'], refill_answered: ['🔄 הסמל מילא', 'refill'], refill_decision: ['🔄 החלטה', 'refill'], refill_closed: ['🔄 מלא מחדש – נסגר', 'refill'],
-  payment_request: ['💳 דרישת תשלום', 'pay'], payment_paid: ['💳 שולם', 'confirm'], payment_unpaid: ['💳 ביטול "שולם"', ''], payment_cancel: ['💳 דרישה בוטלה', 'low'], payment_message: ['💳 הודעת תשלום', 'pay'], bit_payee: ['💳 מספר ביט', ''],
+  payment_request: ['💳 דרישת תשלום', 'pay'], payment_paid: ['💳 שולם', 'confirm'], payment_unpaid: ['💳 ביטול "שולם"', ''], payment_purchased: ['🛒 נקנה', 'pay'], payment_delivered: ['📦 הועבר למחלקה', 'confirm'], payment_undo: ['💳 ביטול סימון', ''], payment_cancel: ['💳 דרישה בוטלה', 'low'], payment_message: ['💳 הודעת תשלום', 'pay'], bit_payee: ['💳 מספר ביט', ''],
   wear: ['🔧 בלאי', 'wear'], wear_sent: ['🔧 נשלח להחלפה', 'wear'], wear_replaced: ['🔧 בלאי הוחלף', 'wear'], wear_written_off: ['🔧 בלאי נגרע', 'wear'],
   platoon_update: ['עדכון מחלקה', ''], kit_update: ['ציוד לוחם מלא', 'stock'], broadcast: ['הודעה כללית', 'sign'],
   message: ['הודעה', ''], login: ['כניסה', ''], logout: ['יציאה', ''],
@@ -999,8 +1002,8 @@ async function refillDialog(id, after) {
       </form></td></tr>`;
     }
     const canPay = !locked && !l.payment && (!l.item_id || l.available < l.quantity) && l.decision !== 'later';
-    const payCell = l.payment ? html`<a class="rf-pay ${l.payment.paid_at ? 'paid' : 'open'}" href="#/soldier/${l.payment.soldier_id}" data-close
-        title="דרישת תשלום – לדף החייל">💳 ${fmtShekel(l.payment.amount)} · ${l.payment.paid_at ? '✓ שולם' : '⏳ ממתין לתשלום'}</a>`
+    const payCell = l.payment ? html`<a class="rf-pay ${payStatusOf(l.payment) === 'open' ? 'open' : 'paid'}" href="#/soldier/${l.payment.soldier_id}" data-close
+        title="דרישת תשלום – לדף החייל">💳 ${fmtShekel(l.payment.amount)} · ${PAY_STATUS[payStatusOf(l.payment)][0]}</a>`
       : canPay ? html`<button type="button" class="small secondary rf-pay-btn" data-rf-pay="${l.id}" title="הפריט לא במלאי – דרישת תשלום מהחייל בביט">💳 דרישת תשלום</button>` : '';
     return html`<tr class="rf-line ${l.decision ?? 'open'}">
       <td data-label="פריט"><b>${l.item_id ? html`<a href="#/item/${l.item_id}" data-close>${l.name}</a>` : l.name}</b>
@@ -1164,7 +1167,52 @@ function bindRefills(p, after) {
 }
 
 // ---------- דרישות תשלום (ביט) ----------
-const PAY_STATUS = { open: ['⏳ ממתין לתשלום', 'open'], paid: ['✓ שולם', 'paid'], cancelled: ['בוטל', 'cancelled'] };
+const PAY_STATUS = {
+  open: ['⏳ ממתין לתשלום', 'open'], paid: ['✓ שולם – לקנייה', 'paid'], purchased: ['🛒 נקנה – להעברה', 'purchased'],
+  delivered: ['📦 הועבר למחלקה', 'delivered'], cancelled: ['בוטל', 'cancelled'],
+};
+const payStatusOf = (p) => (p.cancelled_at ? 'cancelled' : p.delivered_at ? 'delivered' : p.purchased_at ? 'purchased' : p.paid_at ? 'paid' : 'open');
+/** כפתורי הפעולה לפי שלב: התשלום בוצע (ידני – בדרך כלל הסמל מאשר בקישור) ← נקנה ← הועבר למחלקה. */
+function payActions(p) {
+  if (p.status === 'open') return html`<button type="button" class="small secondary" data-pay-step="paid" data-pay="${p.id}" title="בדרך כלל סמל המחלקה מאשר בקישור שלו. סמנו ידנית רק אם הוא אישר בוואטסאפ">✓ התשלום בוצע</button>
+    <button type="button" class="small secondary danger-outline" data-pay-cancel="${p.id}">ביטול</button>`;
+  if (p.status === 'paid') return html`<button type="button" class="small" data-pay-step="purchased" data-pay="${p.id}">🛒 נקנה</button>
+    <button type="button" class="small secondary" data-pay-undo="paid" data-pay="${p.id}" title="ביטול הסימון התשלום בוצע">↩</button>`;
+  if (p.status === 'purchased') return html`<button type="button" class="small" data-pay-step="delivered" data-pay="${p.id}">📦 הועבר למחלקה</button>
+    <button type="button" class="small secondary" data-pay-undo="purchased" data-pay="${p.id}" title="ביטול הסימון נקנה">↩</button>`;
+  if (p.status === 'delivered') return html`<button type="button" class="small secondary" data-pay-undo="delivered" data-pay="${p.id}" title="ביטול הסימון הועבר">↩</button>`;
+  return '';
+}
+const payWho = (p) => {
+  const st = p.status;
+  const [at, by] = st === 'delivered' ? [p.delivered_at, p.delivered_by_name] : st === 'purchased' ? [p.purchased_at, p.purchased_by_name]
+    : st === 'paid' ? [p.paid_at, p.paid_source === 'sergeant' ? 'סמל המחלקה (בקישור)' : p.paid_by_name] : st === 'cancelled' ? [p.cancelled_at, p.cancelled_by_name] : [null, null];
+  return at ? html`<div class="sub" style="margin:0">${fmtDate(at)}${by ? ` · ${by}` : ''}</div>` : '';
+};
+/** קישור שלב הבא ופעולות (דף החייל ו"לקנייה ולהעברה"). */
+function bindPayActions(root, list, after) {
+  const find = (id) => list.find((p) => p.id === Number(id));
+  const call = (path, body, okMsg) => api(path, { method: 'POST', body }).then(() => { if (okMsg) toast(okMsg); after(); }).catch((err) => toast(err.message, true));
+  root.querySelectorAll('[data-pay-step]').forEach((b) => b.addEventListener('click', () => guarded(b, async () => {
+    const p = find(b.dataset.pay);
+    const step = b.dataset.payStep;
+    if (step === 'paid' && !(await askConfirm(`לסמן שהתשלום על ${p.item_name} (${fmtShekel(p.amount)}) בוצע? בדרך כלל סמל המחלקה מאשר זאת בקישור שלו. אחרי הסימון הפריט יוצא לקנייה.`, 'התשלום בוצע'))) return;
+    await call(`/payments/${p.id}/${step}`, step === 'paid' ? { paid: true } : { on: true },
+      { paid: '💳 התשלום בוצע – הפריט יוצא לקנייה', purchased: '🛒 סומן כנקנה', delivered: '📦 הועבר למחלקה' }[step]);
+  })));
+  root.querySelectorAll('[data-pay-undo]').forEach((b) => b.addEventListener('click', async () => {
+    const p = find(b.dataset.pay);
+    const step = b.dataset.payUndo;
+    const label = { paid: 'התשלום בוצע', purchased: 'נקנה', delivered: 'הועבר למחלקה' }[step];
+    if (!(await askConfirm(`לבטל את הסימון "${label}" על ${p.item_name}?`, 'ביטול הסימון'))) return;
+    await call(`/payments/${p.id}/${step}`, step === 'paid' ? { paid: false } : { on: false });
+  }));
+  root.querySelectorAll('[data-pay-cancel]').forEach((b) => b.addEventListener('click', async () => {
+    const p = find(b.dataset.payCancel);
+    if (!(await askConfirm(`לבטל את דרישת התשלום על ${p.item_name} (${fmtShekel(p.amount)})? ההיסטוריה נשמרת.`, 'ביטול הדרישה'))) return;
+    await call(`/payments/${p.id}/cancel`);
+  }));
+}
 /** פאנל "דרישות תשלום" בדף החייל: פריטים שנקנים עבורו (לא מהמלאי) והסכום להעברה בביט. */
 function paymentsPanel(s) {
   const open = s.payments.filter((p) => p.status === 'open');
@@ -1174,7 +1222,7 @@ function paymentsPanel(s) {
       <h2 style="margin:0">💳 דרישות תשלום${open.length ? html` <span class="pay-total">לתשלום: ${fmtShekel(total)}</span>` : ''}</h2>
       ${open.length && !READ_ONLY ? html`<button type="button" class="small edit-only" id="pay-remind" title="הודעה לחייל עם כל מה שפתוח והסכום להעברה בביט">📤 הודעת תשלום לחייל</button>` : ''}
     </div>
-    <p class="sub">פריטים שאין במלאי ונקנים עבור ${s.first_name}, מתוך "מלא מחדש". החייל מעביר את הסכום בביט, ואז מסמנים "שולם".</p>
+    <p class="sub">פריטים שאין במלאי ונקנים עבור ${s.first_name}, מתוך "מלא מחדש". החייל מעביר את הסכום בביט, סמל המחלקה מאשר בקישור שלו שהתשלום בוצע, ורק אז הפריט יוצא לקנייה ולהעברה למחלקה.</p>
     <table class="pay-table"><thead><tr><th>פריט</th><th class="num">כמות</th><th class="num">סכום</th><th>נדרש</th><th>מצב</th><th></th></tr></thead><tbody>
       ${s.payments.map((p) => html`<tr class="pay-row ${p.status}">
         <td data-label="פריט"><b>${p.item_name}</b>${p.note ? html`<div class="sub" style="margin:0">${p.note}</div>` : ''}
@@ -1182,31 +1230,14 @@ function paymentsPanel(s) {
         <td data-label="כמות" class="num">${p.quantity}</td>
         <td data-label="סכום" class="num"><b>${fmtShekel(p.amount)}</b></td>
         <td data-label="נדרש">${fmtDate(p.created_at)}${p.created_by_name ? html`<div class="sub" style="margin:0">ע"י ${p.created_by_name}</div>` : ''}</td>
-        <td data-label="מצב"><span class="pay-st ${PAY_STATUS[p.status][1]}">${PAY_STATUS[p.status][0]}</span>
-          ${p.paid_at ? html`<div class="sub" style="margin:0">${fmtDate(p.paid_at)}${p.paid_by_name ? ` · ${p.paid_by_name}` : ''}</div>` : ''}
-          ${p.cancelled_at ? html`<div class="sub" style="margin:0">${fmtDate(p.cancelled_at)}${p.cancelled_by_name ? ` · ${p.cancelled_by_name}` : ''}</div>` : ''}</td>
-        <td class="num row-actions edit-only">${p.status === 'open' ? html`<button type="button" class="small" data-pay-paid="${p.id}">✓ שולם</button>
-            <button type="button" class="small secondary danger-outline" data-pay-cancel="${p.id}">ביטול</button>`
-          : p.status === 'paid' ? html`<button type="button" class="small secondary" data-pay-unpaid="${p.id}" title="ביטול הסימון שולם">↩</button>` : ''}</td>
+        <td data-label="מצב"><span class="pay-st ${PAY_STATUS[p.status][1]}">${PAY_STATUS[p.status][0]}</span>${payWho(p)}</td>
+        <td class="num row-actions edit-only">${payActions(p)}</td>
       </tr>`)}
     </tbody></table>
   </div>`;
 }
 function bindPayments(s, after) {
-  const find = (id) => s.payments.find((p) => p.id === Number(id));
-  view.querySelectorAll('[data-pay-paid]').forEach((b) => b.addEventListener('click', () => guarded(b, async () => {
-    try { await api(`/payments/${b.dataset.payPaid}/paid`, { method: 'POST', body: { paid: true } }); toast('💳 סומן כשולם'); after(); } catch (err) { toast(err.message, true); }
-  })));
-  view.querySelectorAll('[data-pay-unpaid]').forEach((b) => b.addEventListener('click', async () => {
-    const p = find(b.dataset.payUnpaid);
-    if (!(await askConfirm(`לבטל את הסימון "שולם" על ${p.item_name} (${fmtShekel(p.amount)})?`, 'ביטול הסימון'))) return;
-    try { await api(`/payments/${p.id}/paid`, { method: 'POST', body: { paid: false } }); after(); } catch (err) { toast(err.message, true); }
-  }));
-  view.querySelectorAll('[data-pay-cancel]').forEach((b) => b.addEventListener('click', async () => {
-    const p = find(b.dataset.payCancel);
-    if (!(await askConfirm(`לבטל את דרישת התשלום על ${p.item_name} (${fmtShekel(p.amount)})? ההיסטוריה נשמרת.`, 'ביטול הדרישה'))) return;
-    try { await api(`/payments/${p.id}/cancel`, { method: 'POST' }); after(); } catch (err) { toast(err.message, true); }
-  }));
+  bindPayActions(document.getElementById('soldier-payments'), s.payments, after);
   const remind = document.getElementById('pay-remind');
   remind?.addEventListener('click', () => guarded(remind, async () => {
     try {
@@ -2835,12 +2866,16 @@ function stockBanners(summary) {
       <b>מלאי עומד להיגמר: ${summary.low_stock.length} פריטים</b> (${LOW_STOCK} יחידות זמינות ומטה) – ${names(summary.low_stock)}</a>` : ''}
     ${summary.loss_reminders ? html`<a class="stock-alert remind" href="#/alerts">
       <b>📞 ${summary.loss_reminders === 1 ? 'תזכורת אחת' : `${summary.loss_reminders} תזכורות`}: ליצור קשר עם הסמג"ד</b> – פריטים שאבדו (טרם נשפט / טרם התקבל)</a>` : ''}
+    ${summary.payments_to_buy || summary.payments_to_deliver ? html`<a class="stock-alert pay" href="#/alerts" data-scroll-pays>
+      <b>💳 ${summary.payments_to_buy ? `${summary.payments_to_buy === 1 ? 'פריט אחד שולם וממתין' : `${summary.payments_to_buy} פריטים שולמו וממתינים`} לקנייה` : ''}${summary.payments_to_buy && summary.payments_to_deliver ? ' · ' : ''}${summary.payments_to_deliver ? `${summary.payments_to_deliver === 1 ? 'פריט אחד נקנה וממתין' : `${summary.payments_to_deliver} פריטים נקנו וממתינים`} להעברה למחלקה` : ''}</b></a>` : ''}
     ${(summary.refills_pending ?? []).map((r) => html`<a class="stock-alert refill" href="#/platoon/${r.platoon_id}" data-scroll-refills>
       <b>🔄 ${r.platoon_name} מילאו דרישות "מלא מחדש"</b> – ${r.n === 1 ? 'פריט אחד ממתין' : `${r.n} פריטים ממתינים`} להחלטה מה יקבלו</a>`)}`;
 }
 
 async function renderAlerts() {
-  const [data, refills] = await Promise.all([api('/alerts'), api('/refills?open=1')]);
+  const [data, refills, pays] = await Promise.all([api('/alerts'), api('/refills?open=1'), api('/payments?stage=active')]);
+  const payOrder = { paid: 0, purchased: 1, open: 2 };
+  pays.sort((a, b) => payOrder[a.status] - payOrder[b.status] || a.id - b.id);
   const table = (list, empty) => (list.length ? html`
     <table><thead><tr><th>פריט</th><th>שיוך</th><th class="num">זמין</th><th class="num">בחתימה</th><th class="num">סה"כ</th></tr></thead><tbody>
     ${list.map((i) => html`<tr class="clickable ${stockRowClass(i)}" data-href="#/item/${i.id}">
@@ -2867,6 +2902,18 @@ async function renderAlerts() {
         ${((byItem) => html`<div class="loss-summary">${byItem.map(([name, n]) => html`<span class="loss-sum-chip">${name} <b>× ${n}</b></span>`)}</div>`)(
           Object.entries(data.lost_items.reduce((m, l) => ({ ...m, [l.item_name]: (m[l.item_name] ?? 0) + l.quantity }), {})).sort((a, b) => b[1] - a[1]))}
         ${lossesTable(data.lost_items, { withPlatoon: true })}` : raw('<div class="empty">לא דווחו פריטים שאבדו 👍</div>')}
+    </div>
+    <div class="panel pay-panel${pays.some((p) => p.status !== 'open') ? ' has-open' : ''}" id="alerts-pays" style="margin-top:16px">
+      <h2>💳 פריטים בתשלום – לקנייה ולהעברה (${pays.length})</h2>
+      <p class="sub">פריטים שנקנים עבור חיילים מתוך "מלא מחדש". קונים רק אחרי שסמל המחלקה אישר בקישור שהתשלום בוצע, ואז מעבירים למחלקה.</p>
+      ${pays.length ? html`<table class="pay-table"><thead><tr><th>פריט</th><th>חייל</th><th class="num">סכום</th><th>מצב</th><th></th></tr></thead><tbody>
+        ${pays.map((p) => html`<tr class="pay-row ${p.status}">
+          <td data-label="פריט"><b>${p.item_name}</b>${p.quantity > 1 ? ` × ${p.quantity}` : ''}${p.note ? html`<div class="sub" style="margin:0">${p.note}</div>` : ''}</td>
+          <td data-label="חייל">${p.soldier_id ? html`<a href="#/soldier/${p.soldier_id}">${p.soldier_name}</a>` : p.soldier_name}<div class="sub" style="margin:0">${p.platoon_name ?? ''}</div></td>
+          <td data-label="סכום" class="num"><b>${fmtShekel(p.amount)}</b></td>
+          <td data-label="מצב"><span class="pay-st ${PAY_STATUS[p.status][1]}">${PAY_STATUS[p.status][0]}</span>${payWho(p)}</td>
+          <td class="num row-actions edit-only">${payActions(p)}</td>
+        </tr>`)}</tbody></table>` : raw('<div class="empty">אין פריטים בתשלום שממתינים 👍</div>')}
     </div>
     <div class="panel refill-panel" id="alerts-refills" style="margin-top:16px">
       <h2>🔄 מלא מחדש – בקשות פתוחות (${refills.length})</h2>
@@ -2904,6 +2951,8 @@ async function renderAlerts() {
   bindRowLinks();
   bindLossActions(() => renderAlerts());
   bindWearActions(() => renderAlerts());
+  bindPayActions(document.getElementById('alerts-pays'), pays, () => renderAlerts());
+  if (sessionStorage.getItem('maflag-scroll') === 'pays') { sessionStorage.removeItem('maflag-scroll'); document.getElementById('alerts-pays')?.scrollIntoView({ block: 'start' }); }
   view.querySelectorAll('#alerts-refills tr[data-refill]').forEach((tr) => tr.addEventListener('click', (e) => {
     if (e.target.closest('a')) return;
     refillDialog(Number(tr.dataset.refill), () => renderAlerts());

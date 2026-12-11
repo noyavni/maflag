@@ -249,8 +249,13 @@ CREATE TABLE IF NOT EXISTS payment_requests (
   note            TEXT,
   created_at      TEXT NOT NULL DEFAULT (strftime('%Y-%m-%d %H:%M:%f', 'now')),
   created_by      INTEGER,
-  paid_at         TEXT,
+  paid_at         TEXT,                        -- התשלום בוצע (דיווח סמל המחלקה בקישור, או סימון ידני)
   paid_by         INTEGER,
+  paid_source     TEXT,                        -- sergeant: סמל המחלקה בקישור · user: משתמש במערכת
+  purchased_at    TEXT,                        -- נקנה (רק אחרי שהתשלום בוצע)
+  purchased_by    INTEGER,
+  delivered_at    TEXT,                        -- הועבר למחלקה
+  delivered_by    INTEGER,
   cancelled_at    TEXT,
   cancelled_by    INTEGER
 );
@@ -329,6 +334,9 @@ function migrate(db) {
   const refillLineCols = db.prepare('PRAGMA table_info(refill_lines)').all().map((c) => c.name);
   if (!refillLineCols.includes('for_soldier_id')) db.exec('ALTER TABLE refill_lines ADD COLUMN for_soldier_id INTEGER');
   if (!refillLineCols.includes('for_soldier_name')) db.exec('ALTER TABLE refill_lines ADD COLUMN for_soldier_name TEXT');
+  const payCols = db.prepare('PRAGMA table_info(payment_requests)').all().map((c) => c.name);
+  for (const [c, t] of [['paid_source', 'TEXT'], ['purchased_at', 'TEXT'], ['purchased_by', 'INTEGER'], ['delivered_at', 'TEXT'], ['delivered_by', 'INTEGER']])
+    if (!payCols.includes(c)) db.exec(`ALTER TABLE payment_requests ADD COLUMN ${c} ${t}`);
   const platoonCols = db.prepare('PRAGMA table_info(platoons)').all().map((c) => c.name);
   // מפקד המחלקה (חייל מהמחלקה) – מקבל דיווחי אובדן ציוד בוואטסאפ
   if (!platoonCols.includes('commander_id')) db.exec('ALTER TABLE platoons ADD COLUMN commander_id INTEGER');

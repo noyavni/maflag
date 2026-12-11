@@ -177,13 +177,16 @@ function setupPhone(api) {
   function render(sent = false) {
     const r = location.hash.match(/^#\/r\/([\w-]+)$/);
     if (r) { // "מלא מחדש": העמוד שסמל המחלקה רואה
-      const doc = new DOMParser().parseFromString(refillHtml(api.refillPage(r[1]), { sent }), 'text/html');
+      const doc = new DOMParser().parseFromString(refillHtml(api.refillPage(r[1]), sent === 'paid' ? { paid: true } : { sent }), 'text/html');
       const style = doc.querySelector('style').textContent.replace(/\bbody\b/g, ':host > .body');
       shadow.innerHTML = `<style>${style} :host > .body{padding:40px 12px 20px;min-height:100%}</style><div class="body" dir="rtl">${doc.querySelector('main').outerHTML}</div>`;
-      shadow.querySelector('form')?.addEventListener('submit', (e) => {
+      shadow.querySelectorAll('form').forEach((f) => f.addEventListener('submit', (e) => {
         e.preventDefault();
-        try { api.submitRefill(r[1], e.target.text.value); render(true); } catch (err) { alert(err.message); }
-      });
+        try {
+          if (e.target.paid) { api.reportRefillPaid(r[1], e.target.paid.value); render('paid'); }
+          else { api.submitRefill(r[1], e.target.text.value); render(true); }
+        } catch (err) { alert(err.message); }
+      }));
       const [p1, p2] = overlay.querySelectorAll('.phone-side p');
       p1.textContent = 'כך סמל המחלקה רואה את הקישור שקיבל בוואטסאפ, בטלפון שלו.';
       p2.textContent = 'אחרי השליחה, חזרו למערכת: הדרישות יופיעו מסודרות בעמוד המחלקה.';
@@ -251,8 +254,8 @@ async function startShared(db, { confirmLinks }) {
   // החייל פתח את קישור האישור שקיבל בוואטסאפ: מציגים רק את עמוד האישור, בלי התחברות
   // סמל המחלקה פתח את הקישור של "מלא מחדש": רק עמוד הדרישות, בלי התחברות
   const refillMatch = location.hash.match(/^#\/r\/([\w-]+)$/);
-  if (refillMatch && !readOnly) return refillPublicPage(refillMatch[1], () => api, (token, text) => sync.mutate(make, async () => {
-    const result = api.submitRefill(token, text);
+  if (refillMatch && !readOnly) return refillPublicPage(refillMatch[1], () => api, (token, fields) => sync.mutate(make, async () => {
+    const result = fields.paid ? api.reportRefillPaid(token, fields.paid) : api.submitRefill(token, fields.text);
     return { result, bytes: exportBytes() };
   }));
   const confirmMatch = location.hash.match(/^#\/c\/([\w-]+)$/);
@@ -358,7 +361,7 @@ function soldierConfirmPage(token, getApi, confirm) {
 function refillPublicPage(token, getApi, submit) {
   document.querySelectorAll('link[rel=stylesheet][href^="style.css"], header, .sync-pill').forEach((el) => el.remove());
   const render = (sent = false, error = '') => {
-    const doc = new DOMParser().parseFromString(refillHtml(getApi().refillPage(token), { sent }), 'text/html');
+    const doc = new DOMParser().parseFromString(refillHtml(getApi().refillPage(token), sent === 'paid' ? { paid: true } : { sent }), 'text/html');
     document.title = doc.title;
     document.head.querySelector('style[data-confirm]')?.remove();
     const style = document.createElement('style');
@@ -366,22 +369,23 @@ function refillPublicPage(token, getApi, submit) {
     style.textContent = doc.querySelector('style').textContent;
     document.head.appendChild(style);
     document.body.replaceChildren(doc.querySelector('main'));
-    if (error) document.querySelector('form')?.insertAdjacentHTML('afterbegin', `<p style="color:#b3261e">${error.replace(/</g, '&lt;')}</p>`);
-    document.querySelector('form')?.addEventListener('submit', async (e) => {
+    if (error) document.querySelector('main')?.insertAdjacentHTML('afterbegin', `<p style="color:#b3261e">${error.replace(/</g, '&lt;')}</p>`);
+    document.querySelectorAll('form').forEach((form) => form.addEventListener('submit', async (e) => {
       e.preventDefault();
       const btn = e.target.querySelector('button');
-      const text = e.target.text.value;
+      const paid = e.target.paid?.value ?? null;
+      const text = e.target.text?.value ?? '';
       btn.disabled = true;
       btn.textContent = 'שולח…';
-      try { await submit(token, text); } catch (err) {
+      try { await submit(token, paid ? { paid } : { text }); } catch (err) {
         console.error(err);
         btn.disabled = false;
         btn.textContent = 'לא הצלחנו לשמור, נסו שוב';
-        if (err?.status && err.message) { render(false, err.message); document.querySelector('textarea').value = text; }
+        if (err?.status && err.message) { render(false, err.message); const ta = document.querySelector('textarea'); if (ta) ta.value = text; }
         return;
       }
-      render(true);
-    });
+      render(paid ? 'paid' : true);
+    }));
   };
   render();
 }

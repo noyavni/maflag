@@ -3,8 +3,18 @@ const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 const ST = { give: ['✅ תקבלו', 'give'], later: ['⏸ לא לבינתיים', 'later'] };
 
 /** עמוד פשוט לטלפון, עובד גם בלי JavaScript (טופס POST עם שדה text). */
-export function refillHtml(page, { sent = false } = {}) {
+export function refillHtml(page, { sent = false, paid = false } = {}) {
   let content;
+  const PAY = { open: ['⏳ ממתין לתשלום', 'open'], paid: ['✓ שולם – יוצא לקנייה', 'give'], purchased: ['🛒 נקנה', 'give'], delivered: ['📦 הועבר למחלקה', 'give'] };
+  // תשלומים בביט: הסמל מסמן כשהחייל העביר, ורק אז הפריט יוצא לקנייה
+  const payments = page?.payments?.length ? `<section class="pays"><h2>💳 תשלומים בביט</h2>
+      <p class="muted">פריטים שנקנים עבור חיילים. כשהחייל העביר את התשלום – לחצו <b>"התשלום בוצע"</b>, ורק אז הפריט יוצא לקנייה ולהעברה למחלקה.</p>
+      <ul class="lines">${page.payments.map((p) => {
+        const [t, c] = PAY[p.status] ?? PAY.open;
+        return `<li><span>${esc(p.item_name)}${p.quantity > 1 ? ` × ${p.quantity}` : ''}<br><small>${esc(p.soldier_name)}</small><br><b class="amt">${esc(p.amount)} ₪</b></span>
+          ${p.status === 'open' ? `<form method="post" class="pay-form"><input type="hidden" name="paid" value="${p.id}"><button type="submit" class="pay-btn">✓ התשלום בוצע</button></form>`
+            : `<b class="${c}">${t}</b>`}</li>`;
+      }).join('')}</ul></section>` : '';
   const form = (label, button) => `<form method="post">
       <label for="text">${label}</label>
       <textarea id="text" name="text" rows="9" maxlength="4000" required placeholder="למשל:&#10;5 מחסניות&#10;2 שקי שינה&#10;אלונקה&#10;פנס ראש - יוסי כהן"></textarea>
@@ -23,10 +33,11 @@ export function refillHtml(page, { sent = false } = {}) {
         ${form('מה צריך?', 'שליחת הדרישות')}`;
     } else if (page.state === 'answered') {
       content = `${sent ? '<div class="ok">✓ הדרישות התקבלו, תודה!</div>' : '<h1>הדרישות של ' + esc(page.platoon_name) + '</h1>'}
-        <p class="muted">כך סידרנו את מה שכתבת. נעדכן מה תקבלו ומה לא לבינתיים.</p>${list}
+        ${paid ? '<div class="ok">✓ תודה! עדכנו שהתשלום בוצע – הפריט יוצא לקנייה.</div>' : ''}
+        <p class="muted">כך סידרנו את מה שכתבת. נעדכן מה תקבלו ומה לא לבינתיים.</p>${list}${payments}
         <details${sent ? '' : ' open'}><summary>שכחת משהו? הוספת דרישות</summary>${form('עוד משהו:', 'הוספה לרשימה')}</details>`;
     } else {
-      content = `<h1>הבקשה נסגרה</h1><p class="muted">${esc(page.platoon_name)} · לבקשה חדשה יש לפנות למפל"ג מסייעת.</p>${list}`;
+      content = `${paid ? '<div class="ok">✓ תודה! עדכנו שהתשלום בוצע – הפריט יוצא לקנייה.</div>' : ''}<h1>הבקשה נסגרה</h1><p class="muted">${esc(page.platoon_name)} · לבקשה חדשה יש לפנות למפל"ג מסייעת.</p>${list}${payments}`;
     }
   }
   return `<!DOCTYPE html><html lang="he" dir="rtl"><head><meta charset="utf-8">
@@ -46,5 +57,8 @@ button:disabled{opacity:.6}
 .lines b{font-size:.85rem;white-space:nowrap;border-radius:999px;padding:2px 10px;background:#f1efe8;color:#6b6450}
 .lines b.give{background:#e3efe0;color:#2e6b2e}.lines b.later{background:#ececec;color:#555}
 summary{cursor:pointer;font-weight:600;color:#4b5d3a;margin-top:10px}
+.pays{margin:18px 0;padding:12px;border:1px solid #c8d9f5;background:#f3f7ff;border-radius:10px}.pays h2{font-size:1.1rem;margin:0 0 6px}
+.pays li{align-items:center}.pays b.amt{background:none;padding:0;font-size:1rem;color:#1f2a1f}
+.pay-form{margin:0}.pay-btn{width:auto;margin:0;padding:10px 14px;font-size:1rem;white-space:nowrap}
 </style></head><body><main><p class="muted">ימ"ח מסייעת – מלא מחדש</p>${content}</main></body></html>`;
 }
