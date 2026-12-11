@@ -85,8 +85,19 @@ export function createSync(db, { onStatus = () => {} } = {}) {
     throw new Error('לא ניתן לטעון את הנתונים המשותפים');
   }
 
+  /** הגנה נוספת: אם מישהו שמר מאז שטענו (למשל נעילה שפגה ברשת איטית) – לא דורסים. */
+  async function assertNoNewerVersion() {
+    const m = await readMeta();
+    if (m && m.version > Math.max(version, meta?.version ?? 0)) {
+      const err = new Error('מישהו אחר שמר בדיוק עכשיו – הנתונים רועננו, נסו שוב');
+      err.code = 'conflict';
+      throw err;
+    }
+  }
+
   async function writeSnapshot(bytes) {
     const data = toBase64(await gzip(bytes));
+    await assertNoNewerVersion();
     const v = Math.max(version, meta?.version ?? 0) + 1;
     const n = Math.max(1, Math.ceil(data.length / CHUNK_SIZE));
     for (let i = 0; i < n; i++) {
@@ -94,6 +105,7 @@ export function createSync(db, { onStatus = () => {} } = {}) {
     }
     const prev = meta ? { version: meta.version, chunks: meta.chunks } : null;
     const next = { version: v, chunks: n, size: data.length, updated_at: new Date().toISOString(), prev };
+    await assertNoNewerVersion();
     await retry(() => db.doc(META).set(next));
     // מוחקים את הגרסה שלפני הקודמת (הקודמת נשארת למי שבאמצע קריאה)
     const old = meta?.prev;
@@ -135,7 +147,9 @@ export function createSync(db, { onStatus = () => {} } = {}) {
         onStatus('error');
         throw err;
       } finally {
-        unlock();
+        // מחכים לשחרור לפני הפעולה הבאה: אחרת בקשת השחרור עלולה להגיע אחרי הנעילה של הפעולה הבאה
+        // מאותו מכשיר ולקצר אותה באמצע – ומכשיר אחר ייכנס וידרוס שמירה
+        await unlock();
       }
     });
     queue = job.catch(() => {});
@@ -152,7 +166,7 @@ export function createSync(db, { onStatus = () => {} } = {}) {
       await writeSnapshot(bytes);
       return null;
     } finally {
-      unlock();
+      await unlock();
     }
   }
 

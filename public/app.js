@@ -804,22 +804,22 @@ function lossesTable(losses, { withSoldier = true, withPlatoon = false } = {}) {
     <thead><tr>${withSoldier ? html`<th>חייל</th>` : ''}${withPlatoon ? html`<th>מחלקה</th>` : ''}<th>פריט</th><th>מספר סידורי</th><th class="num">כמות</th><th>תאריך האובדן</th><th>דווח ע"י</th><th>הערה</th><th>מצב</th><th>נשפט</th><th>התקבל</th><th></th></tr></thead>
     <tbody>
     ${losses.map((l) => html`<tr class="${l.active ? '' : 'loss-found'}">
-      ${withSoldier ? html`<td>${l.soldier_exists ? html`<a href="#/soldier/${l.soldier_id}"><b>${l.soldier_name}</b></a>` : html`<b>${l.soldier_name}</b> <span class="sub" style="margin:0">(נמחק מהמערכת)</span>`}${l.personal_number ? html` <span class="mono sub" style="margin:0">${l.personal_number}</span>` : ''}</td>` : ''}
-      ${withPlatoon ? html`<td>${l.platoon_id ? html`<a href="#/platoon/${l.platoon_id}">${l.platoon_name ?? '—'}</a>` : l.platoon_name ?? '—'}</td>` : ''}
-      <td>${l.item_name}</td><td class="mono">${l.serial ?? '—'}</td><td class="num">${l.quantity}</td>
-      <td>${fmtDate(l.lost_at)}</td><td>${l.reported_by ?? '—'}</td><td>${l.note ?? ''}</td>
-      <td><span class="${LOSS_STATUS[l.status][1]}">${LOSS_STATUS[l.status][0]}</span>${!l.active && l.status !== 'found' ? html` <span class="lost-st past" title="הסימון אופס יום אחרי יום השחרור">תקופה קודמת</span>` : ''}${l.returned_at ? html`<div class="sub" style="margin:2px 0 0">${fmtDate(l.returned_at)}${l.returned_by_name ? ` · ${l.returned_by_name}` : ''}</div>`
+      ${withSoldier ? html`<td data-label="חייל" class="lc-head">${l.soldier_exists ? html`<a href="#/soldier/${l.soldier_id}"><b>${l.soldier_name}</b></a>` : html`<b>${l.soldier_name}</b> <span class="sub" style="margin:0">(נמחק מהמערכת)</span>`}${l.personal_number ? html` <span class="mono sub" style="margin:0">${l.personal_number}</span>` : ''}</td>` : ''}
+      ${withPlatoon ? html`<td data-label="מחלקה">${l.platoon_id ? html`<a href="#/platoon/${l.platoon_id}">${l.platoon_name ?? '—'}</a>` : l.platoon_name ?? '—'}</td>` : ''}
+      <td data-label="פריט" class="lc-item">${l.item_name}</td><td data-label="מספר סידורי" class="mono${l.serial ? '' : ' lc-hide'}">${l.serial ?? '—'}</td><td data-label="כמות" class="num">${l.quantity}</td>
+      <td data-label="תאריך האובדן">${fmtDate(l.lost_at)}</td><td data-label="דווח ע&quot;י">${l.reported_by ?? '—'}</td><td data-label="הערה" class="${l.note ? '' : 'lc-hide'}">${l.note ?? ''}</td>
+      <td data-label="מצב"><span class="${LOSS_STATUS[l.status][1]}">${LOSS_STATUS[l.status][0]}</span>${!l.active && l.status !== 'found' ? html` <span class="lost-st past" title="הסימון אופס יום אחרי יום השחרור">תקופה קודמת</span>` : ''}${l.returned_at ? html`<div class="sub" style="margin:2px 0 0">${fmtDate(l.returned_at)}${l.returned_by_name ? ` · ${l.returned_by_name}` : ''}</div>`
         : l.found_at ? html`<div class="sub" style="margin:2px 0 0">${fmtDate(l.found_at)}${l.found_by_name ? ` · ${l.found_by_name}` : ''}</div>` : ''}
         ${l.reminder ? html`<div class="loss-reminder">📞 ${l.reminder}</div>` : ''}</td>
-      <td>${l.status === 'found' ? '—' : ynCell(l.judged, {
+      <td data-label="נשפט" class="lc-yn${l.status === 'found' ? ' lc-hide' : ''}">${l.status === 'found' ? '—' : ynCell(l.judged, {
           yes: raw(`data-judge="${l.id}" data-v="1" data-held="${l.status === 'held' ? '1' : ''}" data-name="${esc(l.item_name)}" title="סימון: החייל נשפט"`),
           no: raw(`data-judge="${l.id}" data-v="0" title="נעול – לביטול &quot;נשפט&quot; נדרשת הסיסמה שלך"`),
           label: 'נשפט', date: l.judged_at && fmtDate(l.judged_at) })}</td>
-      <td>${l.status === 'found' ? '—' : ynCell(l.received, {
+      <td data-label="התקבל" class="lc-yn${l.status === 'found' ? ' lc-hide' : ''}">${l.status === 'found' ? '—' : ynCell(l.received, {
           yes: raw(`data-received="${l.id}" data-serial="${l.status === 'written_off' ? esc(l.serial ?? '') : ''}" data-name="${esc(l.item_name)}" data-qty="${l.quantity}" title="סימון: הפריט התקבל – חוזר למלאי"`),
           no: raw(`data-unreceive="${l.id}" data-name="${esc(l.item_name)}" title="נעול – לביטול &quot;התקבל&quot; נדרשת הסיסמה שלך (הפריט יירד שוב מהמלאי)"`),
           label: 'התקבל', date: l.received && `${fmtDate(l.received_at)}${l.received_by_name ? ` · ${l.received_by_name}` : ''}` })}</td>
-      <td class="num row-actions"><button type="button" class="small secondary" data-loss-pdf="${l.id}" title="דו&quot;ח PDF על הפריט שאבד">📄 PDF</button>
+      <td class="num row-actions lc-actions"><button type="button" class="small secondary" data-loss-pdf="${l.id}" title="דו&quot;ח PDF על הפריט שאבד">📄 PDF</button>
         ${l.status === 'held' ? html`<button type="button" class="small secondary edit-only" data-found="${l.id}" title="הפריט נמצא – מבטל את סימון האובדן">נמצא</button>` : ''}</td>
     </tr>`)}
     </tbody>
