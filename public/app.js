@@ -166,7 +166,7 @@ const ACTION_LABEL = {
   schedule_update: ['יום גיוס/שחרור', 'confirm'], loss: ['אובדן ציוד', 'low'], loss_cancel: ['ביטול אובדן', ''], loss_judged: ['נשפט / לא נשפט', ''], loss_received: ['פריט שאבד התקבל', 'confirm'], loss_unreceived: ['ביטול קבלה', 'low'], platoon_kit: ['ערכה מחלקתית', ''], summon: ['זימון לחתימה', 'confirm'],
   refill_sent: ['🔄 מלא מחדש – נשלח', 'refill'], refill_answered: ['🔄 הסמל מילא', 'refill'], refill_decision: ['🔄 החלטה', 'refill'], refill_closed: ['🔄 מלא מחדש – נסגר', 'refill'],
   payment_request: ['💳 דרישת תשלום', 'pay'], payment_paid: ['💳 שולם', 'confirm'], payment_unpaid: ['💳 ביטול "שולם"', ''], payment_cancel: ['💳 דרישה בוטלה', 'low'], payment_message: ['💳 הודעת תשלום', 'pay'], bit_payee: ['💳 מספר ביט', ''],
-  payment_purchased: ['🛒 נקנה', 'stock'], payment_delivered: ['📦 הועבר למחלקה', 'confirm'], payment_stage_undo: ['↩ ביטול שלב', ''],
+  payment_purchased: ['🛒 נקנה', 'stock'], payment_delivered: ['📦 הועבר למחלקה', 'confirm'], payment_stage_undo: ['↩ ביטול שלב', ''], payment_undo: ['↩ ביטול שלב', ''],
   wear: ['🔧 בלאי', 'wear'], wear_sent: ['🔧 נשלח להחלפה', 'wear'], wear_replaced: ['🔧 בלאי הוחלף', 'wear'], wear_written_off: ['🔧 בלאי נגרע', 'wear'],
   platoon_update: ['עדכון מחלקה', ''], kit_update: ['ציוד לוחם מלא', 'stock'], broadcast: ['הודעה כללית', 'sign'],
   message: ['הודעה', ''], login: ['כניסה', ''], logout: ['יציאה', ''],
