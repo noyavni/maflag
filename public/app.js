@@ -158,6 +158,7 @@ const ACTION_LABEL = {
   soldier_create: ['הוספת חייל', ''], soldier_update: ['עדכון פרטים', ''], soldier_delete: ['מחיקת חייל', 'low'],
   item_create: ['פריט חדש', 'stock'], item_update: ['עריכת פריט', 'stock'], item_delete: ['מחיקת פריט', 'low'],
   schedule_update: ['יום גיוס/שחרור', 'confirm'], loss: ['אובדן ציוד', 'low'], loss_cancel: ['ביטול אובדן', ''], loss_judged: ['נשפט / לא נשפט', ''], loss_received: ['פריט שאבד התקבל', 'confirm'], loss_unreceived: ['ביטול קבלה', 'low'], platoon_kit: ['ערכה מחלקתית', ''], summon: ['זימון לחתימה', 'confirm'],
+  wear: ['🔧 בלאי', 'wear'], wear_sent: ['🔧 נשלח להחלפה', 'wear'], wear_replaced: ['🔧 בלאי הוחלף', 'wear'], wear_written_off: ['🔧 בלאי נגרע', 'wear'],
   platoon_update: ['עדכון מחלקה', ''], kit_update: ['ציוד לוחם מלא', 'stock'], broadcast: ['הודעה כללית', 'sign'],
   message: ['הודעה', ''], login: ['כניסה', ''], logout: ['יציאה', ''],
   confirm: ['אישור החייל', 'confirm'],
@@ -752,6 +753,132 @@ function showPdfModal(blob, fileName, downloadName) {
   }
 }
 
+// ---------- בלאי ----------
+const WEAR_STATUS = {
+  pending: ['ממתין להחלפה', 'wear-st'], sent: ['נשלח להחלפה', 'wear-st sent'],
+  replaced: ['הוחלף', 'wear-st replaced'], written_off: ['נגרע', 'wear-st written_off'],
+};
+const wearSource = (w) => (w.source === 'return'
+  ? html`זיכוי · ${w.soldier_id ? html`<a href="#/soldier/${w.soldier_id}">${w.soldier_name}</a>` : w.soldier_name ?? '—'}${w.platoon_name ? html` <span class="sub" style="margin:0">(${w.platoon_name})</span>` : ''}`
+  : 'סימון במחסן');
+/** טבלת בלאי (בטלפון – כרטיסים). withItem: עמודת פריט עם קישור לעמוד הפריט. */
+function wearTable(list, { withItem = true } = {}) {
+  return html`<table class="losses-table wear-table">
+    <thead><tr>${withItem ? html`<th>פריט</th>` : ''}<th>מספר סידורי</th><th class="num">כמות</th><th>מקור</th><th>דווח</th><th>הערה</th><th>מצב</th><th class="edit-only"></th></tr></thead>
+    <tbody>
+    ${list.map((w) => html`<tr>
+      ${withItem ? html`<td data-label="פריט" class="lc-item"><a href="#/item/${w.item_id}">🔧 ${w.item_name}</a></td>` : ''}
+      <td data-label="מספר סידורי" class="mono${w.serial ? '' : ' lc-hide'}">${w.serial ?? '—'}${w.new_serial ? ` → ${w.new_serial}` : ''}</td>
+      <td data-label="כמות" class="num">${w.quantity}</td>
+      <td data-label="מקור">${wearSource(w)}</td>
+      <td data-label="דווח">${fmtDate(w.reported_at)}${w.reported_by_name ? html`<div class="sub" style="margin:0">${w.reported_by_name}</div>` : ''}</td>
+      <td data-label="הערה" class="${w.note || w.sent_note ? '' : 'lc-hide'}">${w.note ?? ''}${w.sent_note ? html`<div class="sub" style="margin:0">משלוח: ${w.sent_note}</div>` : ''}</td>
+      <td data-label="מצב"><span class="${WEAR_STATUS[w.status][1]}">${WEAR_STATUS[w.status][0]}</span>
+        ${((d, by) => (d ? html`<div class="sub" style="margin:2px 0 0">${fmtDate(d)}${by ? ` · ${by}` : ''}</div>` : ''))(
+          w.replaced_at ?? w.written_off_at ?? w.sent_at, w.replaced_by_name ?? w.written_off_by_name ?? w.sent_by_name)}</td>
+      <td class="num row-actions lc-actions edit-only${w.pending ? '' : ' lc-hide'}">${w.pending ? html`
+        ${w.status === 'pending' ? html`<button type="button" class="small secondary" data-wear-sent="${w.id}" title="תיעוד: הפריט נשלח להחלפה (לא חובה)">נשלח להחלפה</button>` : ''}
+        <button type="button" class="small" data-wear-replaced="${w.id}" data-serialized="${w.serialized ? '1' : ''}" data-name="${itemLabel(w)}" title="הגיע פריט חדש – נכנס למלאי">הוחלף</button>
+        <button type="button" class="small secondary danger-outline" data-wear-off="${w.id}" data-name="${itemLabel(w)}" title="לא תהיה החלפה – הפריט יורד סופית מהמלאי">נגרע</button>` : ''}</td>
+    </tr>`)}
+    </tbody></table>`;
+}
+/** כפתורי הפעולה בטבלאות הבלאי: נשלח להחלפה / הוחלף / נגרע. */
+function bindWearActions(after) {
+  view.querySelectorAll('[data-wear-sent]').forEach((b) => b.addEventListener('click', () => guarded(b, async () => {
+    try {
+      await api(`/wear/${b.dataset.wearSent}/sent`, { method: 'POST', body: {} });
+      toast('סומן: נשלח להחלפה');
+      await after();
+    } catch (err) { toast(err.message, true); }
+  })));
+  view.querySelectorAll('[data-wear-replaced]').forEach((b) => b.addEventListener('click', () => guarded(b, async () => {
+    let serial;
+    if (b.dataset.serialized) {
+      serial = await askText(`🔧 ${b.dataset.name} הוחלף`, 'המספר הסידורי של הפריט החדש שנכנס למלאי');
+      if (serial == null || !serial.trim()) return;
+    } else if (!await askConfirm(`${b.dataset.name} הוחלף? הפריט השחוק יוצא, פריט חדש נכנס למלאי וחוזר להיות זמין.`, 'הוחלף')) return;
+    try {
+      await api(`/wear/${b.dataset.wearReplaced}/replaced`, { method: 'POST', body: serial ? { serial: serial.trim() } : {} });
+      toast('הבלאי הוחלף – הפריט החדש נכנס למלאי');
+      await after();
+    } catch (err) { toast(err.message, true); }
+  })));
+  view.querySelectorAll('[data-wear-off]').forEach((b) => b.addEventListener('click', () => guarded(b, async () => {
+    if (!await askConfirm(`לגרוע את ${b.dataset.name} סופית מהמלאי? לא תהיה החלפה, והפריט יורד מסה"כ המלאי.`, 'נגרע')) return;
+    try {
+      await api(`/wear/${b.dataset.wearOff}/written-off`, { method: 'POST', body: {} });
+      toast('הפריט נגרע מהמלאי');
+      await after();
+    } catch (err) { toast(err.message, true); }
+  })));
+}
+/** סימון בלאי לפריט במחסן (לא בחתימה). item: מלא (מ-/items/:id) – לפריט סדרתי בוחרים מספר סידורי זמין. */
+function reportWearDialog(item, after) {
+  const free = item.serialized ? item.units.filter((u) => !u.soldier_id && !u.worn) : [];
+  if (item.serialized ? !free.length : item.available < 1) return toast(`${item.name}: אין יחידות זמינות במחסן לסימון בלאי`, true);
+  openModal(html`<h2>🔧 סימון בלאי – ${item.name}</h2>
+    <p class="sub" style="margin-top:0">פריט שחוק במחסן. הוא יוצא מהמלאי הזמין (לא נמחק) ונכנס לרשימת הבלאי עד שיוחלף או ייגרע.</p>
+    <form id="wear-form" class="stack">
+      ${item.serialized ? html`<label>מספר סידורי<select name="serial" required>
+          <option value="">בחרו…</option>${free.map((u) => html`<option>${u.serial}</option>`)}</select></label>`
+        : html`<label>כמות (זמינות ${item.available})<input name="quantity" type="number" min="1" max="${item.available}" value="1" required></label>`}
+      <label>הערה (לא חובה)<input name="note" maxlength="300" placeholder="למשל: רצועה קרועה"></label>
+      <div class="actions"><button type="submit">🔧 סימון בלאי</button><button type="button" class="secondary" data-close>ביטול</button></div>
+    </form>`);
+  const form = document.getElementById('wear-form');
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const btn = form.querySelector('[type=submit]');
+    if (btn.disabled) return;
+    btn.disabled = true;
+    const d = formData(form);
+    if (d.quantity !== undefined) d.quantity = Number(d.quantity);
+    try {
+      await api(`/items/${item.id}/wear`, { method: 'POST', body: d });
+      modal.close();
+      toast('הפריט סומן בבלאי');
+      await after();
+    } catch (err) { toast(err.message, true); btn.disabled = false; }
+  });
+}
+/** ייצוא רשימת הבלאי הממתין לאקסל (CSV עם BOM לעברית). */
+function exportWearCsv(items) {
+  const cell = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+  const lines = [['פריט', 'קטגוריה', 'מספר סידורי', 'כמות', 'מקור', 'חייל', 'מחלקה', 'תאריך דיווח', 'דווח ע"י', 'מצב', 'הערה'].map(cell).join(',')];
+  for (const w of items) {
+    lines.push([w.item_name, w.category, w.serial, w.quantity, w.source === 'return' ? 'זיכוי' : 'סימון במחסן', w.soldier_name, w.platoon_name,
+      fmtDate(w.reported_at), w.reported_by_name, WEAR_STATUS[w.status][0], w.note].map(cell).join(','));
+  }
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob(['﻿' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' }));
+  a.download = `wear-${new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Jerusalem' })}.csv`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+/** דו"ח PDF של הבלאי הממתין להחלפה. */
+async function exportWearPdf(btn) {
+  const label = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = 'מכין דו"ח...';
+  try {
+    const [{ wearReportPdf }, data] = await Promise.all([import('./report-pdf.js'), api('/wear')]);
+    const nowUtc = new Date().toISOString().slice(0, 19).replace('T', ' ');
+    const blob = await wearReportPdf(data, {
+      user: currentUser?.display_name, logoUrl: 'logo.png', fmtDate, nowText: fmtDate(nowUtc).slice(0, -3), unitTitle: 'ימ"ח מסייעת · פלוגה מסייעת',
+    });
+    showPdfModal(blob, `בלאי ממתין להחלפה ${fmtDate(nowUtc).replace(/[, ].*$/, '').replace(/\//g, '-')}.pdf`, `maflag-wear-${nowUtc.slice(0, 10)}.pdf`);
+  } catch (err) {
+    console.error(err);
+    toast(err.message || 'לא ניתן להפיק את הדו"ח', true);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = label;
+  }
+}
+/** סיכום הבלאי לפי פריט: "4 קסדות · 2 שקי שינה". */
+const wearSummaryChips = (summary) => html`<div class="wear-summary">${summary.map((r) => html`<a class="wear-chip" href="#/item/${r.item_id}">${r.item_name} × ${r.quantity}</a>`)}</div>`;
+
 const LOSS_STATUS = {
   held: ['בחתימת החייל', 'lost-st held'],
   written_off: ['זוכה – נגרע מהמלאי', 'lost-st off'],
@@ -1264,7 +1391,7 @@ async function renderSoldier(soldierId) {
       ${s.equipment.length ? html`
       <form id="return-form">
         <table>
-          <thead><tr><th style="width:36px" class="edit-only"></th><th>פריט</th><th>קטגוריה</th><th>מספר סידורי</th><th class="num">כמות</th><th>תאריך חתימה</th><th class="num edit-only">כמות לזיכוי</th></tr></thead>
+          <thead><tr><th style="width:36px" class="edit-only"></th><th>פריט</th><th>קטגוריה</th><th>מספר סידורי</th><th class="num">כמות</th><th>תאריך חתימה</th><th class="num edit-only">כמות לזיכוי</th><th class="edit-only">מצב בזיכוי</th></tr></thead>
           <tbody>
           ${s.equipment.map((e) => html`
             <tr class="${e.lost_at ? 'lost-item' : ''}">
@@ -1273,6 +1400,9 @@ async function renderSoldier(soldierId) {
               <td class="mono">${e.serial ?? '—'}</td><td class="num">${e.quantity}</td>
               <td>${fmtDate(e.signed_at)}</td>
               <td class="num edit-only">${e.lost_at ? e.quantity : e.serialized || e.quantity === 1 ? '1' : raw(`<input type="number" name="q-${e.assignment_id}" min="1" max="${e.quantity}" value="${e.quantity}" style="width:70px">`)}</td>
+              <td class="edit-only">${e.lost_at ? '—' : html`<div class="cond" role="radiogroup" aria-label="מצב הפריט בזיכוי">
+                <label><input type="radio" name="cond-${e.assignment_id}" value="ok" checked><span>תקין</span></label>
+                <label class="w"><input type="radio" name="cond-${e.assignment_id}" value="wear"><span>🔧 בלאי</span></label></div>`}</td>
             </tr>`)}
           </tbody>
         </table>
@@ -1600,6 +1730,13 @@ async function renderSoldier(soldierId) {
       const all = boxes.every((b) => b.checked);
       boxes.forEach((b) => (b.checked = !all));
     }));
+    // מצב הפריט בזיכוי: תקין (ברירת מחדל) / בלאי. בחירת "בלאי" מסמנת גם את השורה לזיכוי
+    const isWorn = (aid) => returnForm.querySelector(`input[name="cond-${aid}"]:checked`)?.value === 'wear';
+    returnForm.querySelectorAll('.cond input').forEach((r) => r.addEventListener('change', () => {
+      const aid = r.name.slice(5);
+      if (r.value === 'wear') { const box = returnForm.querySelector(`input[name=ret][value="${aid}"]`); if (box) box.checked = true; }
+      r.closest('tr').classList.toggle('worn-row', r.value === 'wear');
+    }));
     const doReturn = async (lines, title) => {
       try {
         const result = await api(`/soldiers/${soldierId}/return`, { method: 'POST', body: { lines } });
@@ -1611,20 +1748,23 @@ async function renderSoldier(soldierId) {
       e.preventDefault();
       const lines = [...returnForm.querySelectorAll('input[name=ret]:checked')].map((b) => {
         const qInput = returnForm.querySelector(`[name="q-${b.value}"]`);
-        return { assignment_id: Number(b.value), ...(qInput ? { quantity: Number(qInput.value) } : {}) };
+        return { assignment_id: Number(b.value), ...(qInput ? { quantity: Number(qInput.value) } : {}), ...(isWorn(b.value) ? { wear: true } : {}) };
       });
       if (!lines.length) return toast('לא סומנו פריטים לזיכוי', true);
       const lost = s.equipment.filter((x) => x.lost_at && lines.some((l) => l.assignment_id === x.assignment_id));
       if (lost.length && !(await askConfirm(`${lost.length === 1
         ? `פריט שסומן כאבד (${lost[0].item_name}) יזוכה אך לא יחזור למחסן – הוא ייגרע מהמלאי.`
         : `${lost.length} פריטים שסומנו כאבודים (${lost.map((x) => x.item_name).join(', ')}) יזוכו אך לא יחזרו למחסן – הם ייגרעו מהמלאי.`} היסטוריית האובדן והסימון האדום יישארו.`, 'זיכוי'))) return;
-      doReturn(lines, lost.length ? 'הזיכוי בוצע (פריטים שאבדו נגרעו מהמלאי)' : 'הזיכוי בוצע והציוד הוחזר למלאי');
+      doReturn(lines, lost.length ? 'הזיכוי בוצע (פריטים שאבדו נגרעו מהמלאי)'
+        : lines.some((l) => l.wear) ? 'הזיכוי בוצע · פריטים בבלאי נכנסו לרשימת הבלאי' : 'הזיכוי בוצע והציוד הוחזר למלאי');
     });
     document.getElementById('return-all').addEventListener('click', async () => {
       const lostN = s.equipment.filter((e) => e.lost_at).length;
       const ok = await askConfirm(`לזכות את ${fullName(s)} על כל הציוד שבחתימתו (${s.equipment.length} שורות)?${lostN ? ` ${lostN === 1 ? 'פריט אחד שאבד' : `${lostN} פריטים שאבדו`} לא יחזרו למחסן אלא ייגרעו מהמלאי; היסטוריית האובדן תישמר.` : ''} תישלח אליו הודעה על הזיכוי.`, 'זיכוי כל הציוד');
       if (!ok) return;
-      doReturn(s.equipment.map((e) => ({ assignment_id: e.assignment_id, quantity: e.quantity })), lostN ? 'כל הציוד זוכה (פריטים שאבדו נגרעו מהמלאי)' : 'כל הציוד זוכה והוחזר למלאי');
+      const all = s.equipment.map((e) => ({ assignment_id: e.assignment_id, quantity: e.quantity, ...(isWorn(e.assignment_id) ? { wear: true } : {}) }));
+      doReturn(all, lostN ? 'כל הציוד זוכה (פריטים שאבדו נגרעו מהמלאי)'
+        : all.some((l) => l.wear) ? 'כל הציוד זוכה · פריטים בבלאי נכנסו לרשימת הבלאי' : 'כל הציוד זוכה והוחזר למלאי');
     });
     document.getElementById('lost-btn').addEventListener('click', async () => {
       const lines = [...returnForm.querySelectorAll('input[name=ret]:checked')].map((b) => {
@@ -1980,20 +2120,22 @@ function deleteItemFlow(item, after) {
 
 // ---------- מלאי ----------
 async function renderInventory() {
-  const [items, platoons] = await Promise.all([api('/items'), api('/platoons')]);
-  const isAdmin = !READ_ONLY; // מלאי: לכל המשתמשים אותן הרשאות כמו למנהל (חוץ מתצוגה בלבד)
+  const [items, platoons, wear] = await Promise.all([api('/items'), api('/platoons'), api('/wear')]);
+  const isAdmin = !READ_ONLY;
+  const wearQty = wear.items.reduce((n, w) => n + w.quantity, 0); // מלאי: לכל המשתמשים אותן הרשאות כמו למנהל (חוץ מתצוגה בלבד)
   const general = items.filter((i) => !i.platoon_id);
   const units = platoons.map((p) => ({ ...p, items: items.filter((i) => i.platoon_id === p.id) }));
   const unitTotal = units.reduce((n, u) => n + u.items.length, 0);
 
   const itemTable = (list, id = '') => html`
     <table class="inv-table" ${raw(id ? `id="${id}"` : '')}>
-      <thead><tr><th>פריט</th><th>קטגוריה</th><th>ניהול</th><th class="num">סה"כ</th><th class="num">בחתימה</th><th class="num">זמין</th>${isAdmin ? html`<th></th>` : ''}</tr></thead>
+      <thead><tr><th>פריט</th><th>קטגוריה</th><th>ניהול</th><th class="num">סה"כ</th><th class="num">בחתימה</th><th class="num">בבלאי</th><th class="num">זמין</th>${isAdmin ? html`<th></th>` : ''}</tr></thead>
       <tbody>
       ${list.map((i) => html`
         <tr class="clickable ${stockRowClass(i)}" data-href="#/item/${i.id}" data-text="${normalize(`${i.name} ${i.category} ${i.platoon_name ?? 'כללי'} ${{ out: 'אזל', low: 'נמוך' }[stockLevelOf(i)] ?? ''}`)}">
           <td>${i.name}</td><td>${i.category}</td><td>${i.serialized ? 'לפי מספר סידורי' : 'כמותי'}</td>
           <td class="num">${i.total}</td><td class="num">${i.assigned}</td>
+          <td class="num">${i.worn ? html`<span class="wear-chip" title="ממתין להחלפה">🔧 ${i.worn}</span>` : '—'}</td>
           <td class="num">${stockCell(i)}</td>
           ${isAdmin ? html`<td class="num row-actions"><button class="small secondary" data-edit-item="${i.id}" title="עריכת שם, קטגוריה ושיוך">עריכה</button>
             <button class="small secondary danger-outline" data-del-item="${i.id}"
@@ -2013,6 +2155,7 @@ async function renderInventory() {
       <nav class="inv-jump">
         <a href="#inv-general" data-jump>מלאי כללי (${general.length})</a>
         <a href="#inv-units" data-jump>ציוד מחלקתי (${unitTotal})</a>
+        <a href="#inv-wear" data-jump>🔧 ציוד בבלאי (${wearQty})</a>
       </nav>
     </div>
 
@@ -2037,6 +2180,15 @@ async function renderInventory() {
           ${u.items.length ? itemTable(u.items) : raw('<div class="empty">אין ציוד ייעודי למחלקה</div>')}
         </div>`)}
       <div class="empty" data-none hidden>אין ציוד מחלקתי מתאים</div>
+    </section>
+
+    <section class="panel wear-panel" id="inv-wear" style="margin-top:16px">
+      <div class="actions" style="justify-content:space-between;align-items:center">
+        <h2 style="margin:0">🔧 ציוד בבלאי (${wearQty})</h2>
+        <button class="secondary small edit-only" id="inv-wear-add">+ סימון בלאי</button>
+      </div>
+      <p class="sub">פריטים שחוקים שממתינים להחלפה. הם לא חלק מהמלאי הזמין, אבל עדיין נספרים בסה"כ עד שיוחלפו או ייגרעו.</p>
+      ${wear.items.length ? html`${wearSummaryChips(wear.summary)}${wearTable(wear.items)}` : raw('<div class="empty">אין ציוד בבלאי 👍</div>')}
     </section>
 
     <div class="panel edit-only" style="margin-top:16px">
@@ -2081,6 +2233,18 @@ async function renderInventory() {
   invSearch.addEventListener('input', filterInventory);
   filterInventory();
   bindNewItemForm(document.getElementById('add-item'), {}, renderInventory);
+  bindWearActions(renderInventory);
+  document.getElementById('inv-wear-add')?.addEventListener('click', () => {
+    openModal(html`<h2>🔧 סימון בלאי</h2>
+      <form id="wear-pick" class="stack"><label>פריט<select name="item" required><option value="">בחרו פריט…</option>
+        ${items.filter((i) => i.available > 0).map((i) => html`<option value="${i.id}">${i.name} · ${i.platoon_name ?? 'מלאי כללי'} (זמין ${i.available})</option>`)}
+      </select></label>
+      <div class="actions"><button type="submit">המשך</button><button type="button" class="secondary" data-close>ביטול</button></div></form>`);
+    document.getElementById('wear-pick').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      try { reportWearDialog(await api('/items/' + e.target.item.value), renderInventory); } catch (err) { toast(err.message, true); }
+    });
+  });
 }
 
 async function renderItem(itemId) {
@@ -2090,6 +2254,7 @@ async function renderItem(itemId) {
     <div class="actions" style="justify-content:space-between">
       <h1>${item.name}</h1>
       <div class="actions edit-only">
+        <button class="secondary" id="wear-item-btn" title="פריט שחוק במחסן – יוצא מהמלאי הזמין עד החלפה">🔧 סימון בלאי</button>
         <button class="secondary" id="edit-item-btn">עריכת פריט ושיוך</button>
         <button class="secondary danger-outline" id="delete-item">מחיקת פריט</button></div>
     </div>
@@ -2097,6 +2262,7 @@ async function renderItem(itemId) {
     <div class="stats">
       <div class="stat"><div class="v">${item.total}</div><div class="l">סה"כ במלאי</div></div>
       <div class="stat"><div class="v">${item.assigned}</div><div class="l">בחתימה</div></div>
+      ${item.worn ? html`<div class="stat wear"><div class="v">${item.worn}</div><div class="l">🔧 בבלאי</div></div>` : ''}
       <div class="stat ${stockLevelOf(item)}"><div class="v">${item.available}</div><div class="l">${{ out: 'זמין · אזל מהמלאי', low: 'זמין · מלאי נמוך' }[stockLevelOf(item)] ?? 'זמין'}</div></div>
     </div>
     <div class="grid two">
@@ -2124,7 +2290,11 @@ async function renderItem(itemId) {
     ${item.serialized ? html`
     <div class="panel" style="margin-top:16px">
       <h2>יחידות זמינות (${item.available})</h2>
-      <div class="mono" style="line-height:1.9">${item.units.filter((u) => !u.soldier_id).map((u) => u.serial).join(' · ') || '—'}</div>
+      <div class="mono" style="line-height:1.9">${item.units.filter((u) => !u.soldier_id && !u.worn).map((u) => u.serial).join(' · ') || '—'}</div>
+    </div>` : ''}
+    ${item.wear.length ? html`<div class="panel wear-panel" style="margin-top:16px">
+      <h2>🔧 בבלאי – ממתין להחלפה (${item.worn})</h2>
+      ${wearTable(item.wear, { withItem: false })}
     </div>` : ''}
     <div class="panel" style="margin-top:16px">
       <h2>היסטוריית הפריט</h2>
@@ -2145,6 +2315,8 @@ async function renderItem(itemId) {
   bindRowLinks();
   document.getElementById('delete-item')?.addEventListener('click', () =>
     deleteItemFlow(item, () => { location.hash = '#/inventory'; }));
+  bindWearActions(() => renderItem(itemId));
+  document.getElementById('wear-item-btn')?.addEventListener('click', () => reportWearDialog(item, () => renderItem(itemId)));
   document.getElementById('edit-item-btn')?.addEventListener('click', () =>
     editItemDialog(item, () => renderItem(itemId)).catch((err) => toast(err.message, true)));
   document.getElementById('stock').addEventListener('submit', async (e) => {
@@ -2345,6 +2517,14 @@ async function renderAlerts() {
           Object.entries(data.lost_items.reduce((m, l) => ({ ...m, [l.item_name]: (m[l.item_name] ?? 0) + l.quantity }), {})).sort((a, b) => b[1] - a[1]))}
         ${lossesTable(data.lost_items, { withPlatoon: true })}` : raw('<div class="empty">לא דווחו פריטים שאבדו 👍</div>')}
     </div>
+    <div class="panel wear-panel" id="alerts-wear" style="margin-top:16px">
+      <div class="actions" style="justify-content:space-between;align-items:center">
+        <h2 style="margin:0">🔧 בלאי ממתין להחלפה (${data.wear.reduce((n, w) => n + w.quantity, 0)})</h2>
+        ${data.wear.length ? html`<div class="actions"><button class="secondary small" id="wear-pdf">📄 PDF</button><button class="secondary small" id="wear-csv">ייצוא לאקסל (CSV)</button></div>` : ''}
+      </div>
+      <p class="sub">פריטים שזוכו שחוקים או סומנו בבלאי במחסן, וממתינים להחלפה. הרשימה מוכנה לשליחה לגדוד.</p>
+      ${data.wear.length ? html`${wearSummaryChips(data.wear_summary)}${wearTable(data.wear)}` : raw('<div class="empty">אין בלאי ממתין 👍</div>')}
+    </div>
     <div class="panel" style="margin-top:16px">
       <h2>היסטוריית התראות</h2>
       ${data.notifications.length ? html`<ul class="alert-list">
@@ -2359,6 +2539,9 @@ async function renderAlerts() {
     </div>`;
   bindRowLinks();
   bindLossActions(() => renderAlerts());
+  bindWearActions(() => renderAlerts());
+  document.getElementById('wear-csv')?.addEventListener('click', () => exportWearCsv(data.wear));
+  document.getElementById('wear-pdf')?.addEventListener('click', (e) => exportWearPdf(e.currentTarget));
   if (!READ_ONLY && data.notifications.some((n) => n.unread)) await api('/alerts/seen', { method: 'POST' });
 }
 

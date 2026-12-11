@@ -173,6 +173,34 @@ CREATE TABLE IF NOT EXISTS platoon_kits (
 );
 CREATE INDEX IF NOT EXISTS ix_platoon_kits_platoon ON platoon_kits(platoon_id);
 
+-- בלאי: ציוד שחוק שממתין להחלפה. נפרד מאובדן ציוד (לא קשור לסימונים, לשיפוט או לאיפוס).
+-- מחזור חיים: דווח (יוצא מהמלאי הזמין, לא נמחק) ← נשלח להחלפה (לא חובה) ← הוחלף (פריט חדש נכנס) / נגרע (יורד סופית).
+CREATE TABLE IF NOT EXISTS wear (
+  id              INTEGER PRIMARY KEY,
+  item_id         INTEGER NOT NULL,
+  item_name       TEXT NOT NULL,
+  unit_id         INTEGER,                     -- פריט סדרתי: היחידה (נשארת במלאי עד החלפה / גריעה)
+  serial          TEXT,
+  quantity        INTEGER NOT NULL CHECK (quantity > 0),
+  note            TEXT,
+  source          TEXT NOT NULL DEFAULT 'stock', -- return: התגלה בזיכוי מחייל; stock: נמצא שחוק במחסן
+  soldier_id      INTEGER,
+  soldier_name    TEXT,
+  platoon_id      INTEGER,
+  platoon_name    TEXT,
+  reported_at     TEXT NOT NULL DEFAULT (strftime('%Y-%m-%d %H:%M:%f', 'now')),
+  reported_by     INTEGER,
+  sent_at         TEXT,                        -- נמסר לגדוד / לטכני להחלפה
+  sent_by         INTEGER,
+  sent_note       TEXT,
+  replaced_at     TEXT,                        -- פריט חדש נכנס למלאי
+  replaced_by     INTEGER,
+  new_serial      TEXT,
+  written_off_at  TEXT,                        -- לא תהיה החלפה: ירד סופית מהמלאי
+  written_off_by  INTEGER
+);
+CREATE INDEX IF NOT EXISTS ix_wear_item ON wear(item_id);
+
 CREATE TABLE IF NOT EXISTS messages (
   id              INTEGER PRIMARY KEY,
   soldier_id      INTEGER NOT NULL REFERENCES soldiers(id),

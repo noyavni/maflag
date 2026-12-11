@@ -189,6 +189,12 @@ export function createApp({ db, notifier, secureCookies = false, publicUrl = '',
   api.post('/platoons/:id/kits', (req, res) => res.status(201).json(store.createPlatoonKit(req.user, id(req), req.body ?? {})));
   api.put('/kits/:id', (req, res) => res.json(store.updatePlatoonKit(req.user, id(req), req.body ?? {})));
   api.delete('/kits/:id', (req, res) => { store.deletePlatoonKit(req.user, id(req)); res.status(204).end(); });
+  // בלאי
+  api.get('/wear', (req, res) => res.json({ items: store.listWear({ all: req.query.all === '1' }), summary: store.wearSummary() }));
+  api.post('/items/:id/wear', (req, res) => res.status(201).json(store.reportWear(req.user, id(req), req.body ?? {})));
+  api.post('/wear/:id/sent', (req, res) => res.json(store.markWearSent(req.user, id(req), req.body ?? {})));
+  api.post('/wear/:id/replaced', (req, res) => res.json(store.markWearReplaced(req.user, id(req), req.body ?? {})));
+  api.post('/wear/:id/written-off', (req, res) => res.json(store.writeOffWear(req.user, id(req), req.body ?? {})));
   api.get('/losses/:id/report', (req, res) => res.json(store.lossReport(id(req))));
   api.put('/losses/:id', (req, res) => res.json(store.setLossJudged(req.user, id(req), req.body.judged, req.body.password)));
   api.post('/losses/:id/received', (req, res) => res.json(store.markLossReceived(req.user, id(req), req.body ?? {})));

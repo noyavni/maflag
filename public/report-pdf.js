@@ -185,6 +185,10 @@ export async function platoonReportPdf(report, opts) {
     text(label, x + boxW / 2, y + 94, { size: 19, color: C.muted, align: 'center' });
   });
   y += 140;
+  if (report.wear_count) { // מונה בלאי קטן בלבד – בלי פירוט ובלי סימון חיילים
+    text(`🔧 בלאי ממתין להחלפה מהמחלקה: ${report.wear_count} פריטים`, RIGHT, y - 6, { size: 19, color: '#6b5233' });
+    y += 30;
+  }
 
   // ---------- ציוד מחלקתי ----------
   sectionTitle(`ציוד מחלקתי – ${report.name}`, 'ציוד ששייך למחלקה ונחתם על חיילי המחלקה.');
@@ -421,4 +425,125 @@ export async function lossReportPdf(data, opts) {
   ctx.fillStyle = C.line; ctx.fillRect(LEFT, H - 70, CONTENT_W, 1);
   text(`${opts.unitTitle} · דו"ח אובדן ציוד מס' ${l.id}`, RIGHT, H - 40, { size: 18, color: C.muted });
   return buildPdf([await toJpeg(canvas)]);
+}
+
+/**
+ * דו"ח PDF של הבלאי הממתין להחלפה: סיכום לפי פריט ורשימה מפורטת – לשליחה לגדוד.
+ * data: { items, summary } מ-/wear. opts: { user, logoUrl, fmtDate(utc), nowText, unitTitle }
+ */
+export async function wearReportPdf(data, opts) {
+  try { await Promise.all([document.fonts.load(`24px ${FONT}`), document.fonts.load(`bold 24px ${FONT}`)]); } catch { /* גופן ברירת מחדל */ }
+  const logo = await loadImage(opts.logoUrl);
+  const BROWN = '#6b5233', BROWN_LIGHT = '#f3ece1';
+  const pages = [];
+  let ctx, y;
+  const text = (s, x, yy, { size = 22, weight = 'normal', color = C.ink, align = 'right', maxWidth } = {}) => {
+    ctx.font = `${weight} ${size}px ${FONT}`;
+    ctx.fillStyle = color;
+    ctx.textAlign = align;
+    let str = String(s ?? '');
+    if (maxWidth && ctx.measureText(str).width > maxWidth) {
+      while (str.length > 1 && ctx.measureText(str + '…').width > maxWidth) str = str.slice(0, -1);
+      str += '…';
+    }
+    ctx.fillText(str, x, yy);
+  };
+  const rect = (x, yy, w, h, fill, stroke) => {
+    if (fill) { ctx.fillStyle = fill; ctx.fillRect(x, yy, w, h); }
+    if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = 1.5; ctx.strokeRect(x + 0.5, yy + 0.5, w - 1, h - 1); }
+  };
+  const newPage = () => {
+    const canvas = document.createElement('canvas');
+    canvas.width = W; canvas.height = H;
+    ctx = canvas.getContext('2d');
+    ctx.direction = 'rtl';
+    rect(0, 0, W, H, '#fff');
+    const first = pages.length === 0;
+    const logoSize = first ? 130 : 84;
+    if (logo) ctx.drawImage(logo, RIGHT - logoSize, M - 20, logoSize, logoSize);
+    const tx = RIGHT - logoSize - 24;
+    text(opts.unitTitle, tx, M + (first ? 18 : 10), { size: first ? 24 : 20, color: C.muted });
+    text('🔧 בלאי ממתין להחלפה', tx, M + (first ? 66 : 48), { size: first ? 44 : 30, weight: 'bold', color: BROWN });
+    if (first) text(`הופק ${opts.nowText}${opts.user ? ` ע"י ${opts.user}` : ''}`, tx, M + 104, { size: 20, color: C.muted });
+    ctx.fillStyle = BROWN; ctx.fillRect(LEFT, first ? 205 : 170, CONTENT_W, 4);
+    pages.push(canvas);
+    y = first ? 250 : 210;
+  };
+  const ensure = (h) => { if (y + h > BOTTOM) { newPage(); return true; } return false; };
+  const table = (cols, rows, rowH = 44) => {
+    const scale = CONTENT_W / cols.reduce((n, c) => n + c.w, 0);
+    const xs = [];
+    let x = RIGHT;
+    for (const c of cols) { xs.push(x); x -= c.w * scale; }
+    const cell = (c, k, value, yy, opt) => {
+      const w = c.w * scale;
+      const ax = c.align === 'center' ? xs[k] - w / 2 : xs[k] - 12;
+      text(value, ax, yy, { align: c.align === 'center' ? 'center' : 'right', maxWidth: w - 24, ...opt });
+    };
+    const header = () => {
+      rect(LEFT, y, CONTENT_W, rowH, BROWN_LIGHT, C.line);
+      cols.forEach((c, k) => cell(c, k, c.title, y + rowH - 14, { size: 19, weight: 'bold', color: BROWN }));
+      y += rowH;
+    };
+    header();
+    rows.forEach((r, i) => {
+      if (ensure(rowH)) header();
+      rect(LEFT, y, CONTENT_W, rowH, i % 2 ? '#fbfaf7' : '#fff');
+      ctx.fillStyle = C.line; ctx.fillRect(LEFT, y + rowH - 1, CONTENT_W, 1);
+      cols.forEach((c, k) => cell(c, k, c.get(r, i), y + rowH - 14, { size: 21, ...(c.style?.(r) ?? {}) }));
+      y += rowH;
+    });
+  };
+  const day = (s) => (s ? opts.fmtDate(s).replace(/[, ].*$/, '') : '');
+
+  newPage();
+  const items = data.items ?? [];
+  const total = items.reduce((n, w) => n + w.quantity, 0);
+  text(`סה"כ ${total} פריטים ממתינים להחלפה (${items.length} רשומות)`, RIGHT, y + 26, { size: 24, weight: 'bold' });
+  y += 56;
+
+  text('סיכום לפי פריט', RIGHT, y + 30, { size: 30, weight: 'bold', color: BROWN });
+  y += 52;
+  if (data.summary?.length) {
+    table([
+      { title: 'פריט', w: 34, get: (r) => r.item_name, style: () => ({ weight: 'bold' }) },
+      { title: 'קטגוריה', w: 18, get: (r) => r.category ?? '' },
+      { title: 'כמות', w: 10, align: 'center', get: (r) => r.quantity },
+      { title: "מספרים סידוריים", w: 38, get: (r) => r.serials ?? '—' },
+    ], data.summary);
+  } else text('אין בלאי ממתין 👍', RIGHT, y + 26, { color: C.muted });
+  y += 40;
+
+  if (items.length) {
+    ensure(120);
+    text('פירוט', RIGHT, y + 30, { size: 30, weight: 'bold', color: BROWN });
+    y += 52;
+    const ST = { pending: 'ממתין', sent: 'נשלח להחלפה' };
+    table([
+      { title: '#', w: 5, align: 'center', get: (w, i) => i + 1 },
+      { title: 'פריט', w: 22, get: (w) => w.item_name },
+      { title: "מס' צ'", w: 12, align: 'center', get: (w) => w.serial ?? '—' },
+      { title: 'כמות', w: 7, align: 'center', get: (w) => w.quantity },
+      { title: 'מקור', w: 22, get: (w) => (w.source === 'return' ? `זיכוי · ${w.soldier_name ?? ''}` : 'סימון במחסן') },
+      { title: 'דווח', w: 12, align: 'center', get: (w) => day(w.reported_at) },
+      { title: 'מצב', w: 12, get: (w) => ST[w.status] ?? '' },
+      { title: 'הערה', w: 14, get: (w) => w.note ?? '' },
+    ], items);
+  }
+
+  ensure(140);
+  y += 60;
+  text('חתימת האחראי: ______________________', RIGHT, y + 30, { size: 22 });
+  text('תאריך: ______________', LEFT + 330, y + 30, { size: 22 });
+
+  pages.forEach((canvas, k) => {
+    ctx = canvas.getContext('2d');
+    ctx.direction = 'rtl';
+    ctx.fillStyle = C.line; ctx.fillRect(LEFT, H - 70, CONTENT_W, 1);
+    text(`עמוד ${k + 1} מתוך ${pages.length}`, LEFT, H - 40, { size: 18, color: C.muted, align: 'left' });
+    text(`${opts.unitTitle} · בלאי ממתין להחלפה`, RIGHT, H - 40, { size: 18, color: C.muted });
+  });
+  const jpegs = [];
+  for (const canvas of pages) jpegs.push(await toJpeg(canvas));
+  return buildPdf(jpegs);
 }

@@ -510,3 +510,30 @@ tr.loss-found td { opacity: .7; }
 
 /* זימון לחתימה */
 .summon-btn { background: linear-gradient(135deg, #1f6f8b, #2a8fb0); color: #fff; font-weight: 700; }
+
+/* בלאי – צבע ניטרלי (חום/אפור), שלא יתבלבל עם האדום של האובדן */
+.cond { display: inline-flex; border: 1px solid #d6d1c4; border-radius: 999px; overflow: hidden; white-space: nowrap; }
+.cond label { display: inline-flex; margin: 0; cursor: pointer; position: relative; }
+.cond input { position: absolute; opacity: 0; pointer-events: none; }
+.cond span { padding: 3px 11px; font-size: .82rem; font-weight: 700; color: #7a7466; }
+.cond label + label span { border-inline-start: 1px solid #d6d1c4; }
+.cond input:checked + span { background: #e8f0e2; color: #3f5a2e; }
+.cond label.w input:checked + span { background: #8a6d4b; color: #fff; }
+.cond input:focus-visible + span { outline: 2px solid #8a6d4b; outline-offset: -2px; }
+tr.worn-row td { background: #f6f1e8; }
+.wear-chip { display: inline-block; background: #efe7da; color: #6b5233; border: 1px solid #dccbb0; border-radius: 999px; padding: 1px 9px; font-size: .8rem; font-weight: 700; white-space: nowrap; }
+.wear-st { display: inline-block; border-radius: 999px; padding: 1px 9px; font-size: .78rem; font-weight: 700; white-space: nowrap; background: #efe7da; color: #6b5233; }
+.wear-st.sent { background: #e5ecf3; color: #2f4f6b; }
+.wear-st.replaced { background: #e3efe0; color: #2e6b2e; }
+.wear-st.written_off { background: #ececec; color: #555; }
+.wear-panel h2 { color: #6b5233; }
+.wear-summary { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 12px; }
+
+.badge.wear { background: #efe7da; color: #6b5233; }
+.stat.wear { background: #f6f1e8; border-color: #dccbb0; }
+.stat.wear .v { color: #6b5233; }
+.wear-panel { border-top: 4px solid #8a6d4b; }
+a.wear-chip { text-decoration: none; }
+@media (max-width: 700px) {
+  .wear-table tr { border-color: #dccbb0 !important; }
+}

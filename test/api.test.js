@@ -1011,3 +1011,74 @@ test('summon a soldier to come sign equipment: a short fixed WhatsApp message, j
   assert.equal(r2.data.message.status, 'no_phone');
   assert.ok(r2.data.message.body.includes('יש להגיע'));
 });
+
+test('wear (בלאי): separate from losses; return as worn, stock "worn" count, replaced / written off, from-stock marking', async () => {
+  const platoon = (await admin('/platoons')).data[2];
+  const soldier = (await admin('/soldiers', { method: 'POST', body: { platoon_id: platoon.id, first_name: 'בלאי', last_name: 'בדיקה', personal_number: '7000971', phone: '0521112233' } })).data;
+  const bulk = (await admin('/items', { method: 'POST', body: { name: 'שק שינה בדיקה', category: 'בדיקה', quantity: 10 } })).data;
+  const ser = (await admin('/items', { method: 'POST', body: { name: 'קסדה בדיקה', category: 'בדיקה', serialized: true, serials: ['H-1', 'H-2', 'H-3'] } })).data;
+  await operator(`/soldiers/${soldier.id}/sign`, { method: 'POST', body: { notify: false, lines: [{ item_id: bulk.id, quantity: 3 }, { item_id: ser.id, serial: 'H-1' }] } });
+  const eq = (await admin(`/soldiers/${soldier.id}`)).data.equipment;
+  const eb = eq.find((e) => e.item_id === bulk.id), es = eq.find((e) => e.item_id === ser.id);
+  // זיכוי: 2 שקי שינה בבלאי (מתוך 3 – אחד תקין), הקסדה בבלאי
+  const r = await operator(`/soldiers/${soldier.id}/return`, { method: 'POST', body: { lines: [
+    { assignment_id: eb.assignment_id, quantity: 2, wear: true }, { assignment_id: es.assignment_id, wear: true }] } });
+  assert.equal(r.status, 201);
+  assert.ok(r.data.message.body.includes('שק שינה בדיקה × 2 (בלאי)'));
+  assert.ok(r.data.message.body.includes("קסדה בדיקה (צ' H-1) (בלאי)"));
+  let b = (await admin(`/items/${bulk.id}`)).data;
+  assert.deepEqual([b.total, b.assigned, b.worn, b.available], [10, 1, 2, 7]);
+  let s = (await admin(`/items/${ser.id}`)).data;
+  assert.deepEqual([s.total, s.worn, s.available], [3, 1, 2]);
+  assert.ok(!(await admin(`/items/${ser.id}/available-serials`)).data.includes('H-1'));
+  assert.ok(s.units.find((u) => u.serial === 'H-1').worn);
+  // אין שום סימון אובדן
+  const sol = (await admin(`/soldiers/${soldier.id}`)).data;
+  assert.equal(sol.losses.length, 0);
+  assert.ok(sol.journal.some((j) => j.action === 'wear'));
+  assert.equal((await admin(`/platoons/${platoon.id}`)).data.soldiers.find((x) => x.id === soldier.id).items_lost, 0);
+  assert.equal((await admin(`/platoons/${platoon.id}/report`)).data.wear_count, 3);
+  // לא ניתן להחתים / להוציא יחידה בבלאי
+  assert.equal((await operator(`/soldiers/${soldier.id}/sign`, { method: 'POST', body: { notify: false, lines: [{ item_id: ser.id, serial: 'H-1' }] } })).status, 409);
+  assert.equal((await admin(`/items/${ser.id}/stock`, { method: 'POST', body: { remove_serials: ['H-1'] } })).status, 409);
+  assert.equal((await admin(`/items/${ser.id}`, { method: 'DELETE' })).status, 409);
+  // הודעות מערכת: רשימה וסיכום לפי פריט
+  const al = (await admin('/alerts')).data;
+  assert.equal(al.wear_summary.find((x) => x.item_id === bulk.id).quantity, 2);
+  const wb = al.wear.find((w) => w.item_id === bulk.id), ws = al.wear.find((w) => w.item_id === ser.id);
+  assert.equal(wb.source, 'return');
+  assert.equal(wb.soldier_name, 'בלאי בדיקה');
+  // נשלח להחלפה (לא חובה), הוחלף – סדרתי עם צ' חדש
+  assert.equal((await operator(`/wear/${ws.id}/sent`, { method: 'POST', body: { note: 'גדוד' } })).data.status, 'sent');
+  assert.equal((await operator(`/wear/${ws.id}/replaced`, { method: 'POST', body: {} })).status, 400);
+  assert.equal((await operator(`/wear/${ws.id}/replaced`, { method: 'POST', body: { serial: 'H-2' } })).status, 409); // צ' שכבר קיים
+  const rep = await operator(`/wear/${ws.id}/replaced`, { method: 'POST', body: { serial: 'H-9' } });
+  assert.equal(rep.data.status, 'replaced');
+  s = (await admin(`/items/${ser.id}`)).data;
+  assert.deepEqual([s.total, s.worn, s.available], [3, 0, 3]);
+  assert.ok(s.units.some((u) => u.serial === 'H-9') && !s.units.some((u) => u.serial === 'H-1'));
+  assert.equal((await operator(`/wear/${ws.id}/replaced`, { method: 'POST', body: { serial: 'H-10' } })).status, 409); // לא פעמיים
+  // כמותי: אחד מוחלף... רשומה אחת של 2 – נגרע
+  const wo = await operator(`/wear/${wb.id}/written-off`, { method: 'POST', body: {} });
+  assert.equal(wo.data.status, 'written_off');
+  b = (await admin(`/items/${bulk.id}`)).data;
+  assert.deepEqual([b.total, b.worn, b.available], [8, 0, 7]);
+  // סימון בלאי במחסן (בלי חייל)
+  assert.equal((await operator(`/items/${bulk.id}/wear`, { method: 'POST', body: { quantity: 99 } })).status, 409);
+  const st = await operator(`/items/${bulk.id}/wear`, { method: 'POST', body: { quantity: 3, note: 'קרוע' } });
+  assert.equal(st.status, 201);
+  assert.equal(st.data.source, 'stock');
+  b = (await admin(`/items/${bulk.id}`)).data;
+  assert.deepEqual([b.total, b.worn, b.available], [8, 3, 4]);
+  const rb = await operator(`/wear/${st.data.id}/replaced`, { method: 'POST', body: {} });
+  assert.equal(rb.data.status, 'replaced');
+  b = (await admin(`/items/${bulk.id}`)).data;
+  assert.deepEqual([b.total, b.worn, b.available], [8, 0, 7]);
+  assert.equal((await operator(`/items/${ser.id}/wear`, { method: 'POST', body: { serial: 'H-9' } })).status, 201);
+  assert.equal((await operator(`/items/${ser.id}/wear`, { method: 'POST', body: { serial: 'H-9' } })).status, 409);
+  const all = (await admin('/wear?all=1')).data.items.filter((w) => [bulk.id, ser.id].includes(w.item_id));
+  assert.equal(all.length, 4);
+  assert.equal((await admin('/wear')).data.items.filter((w) => [bulk.id, ser.id].includes(w.item_id)).length, 1);
+  const log = (await admin('/audit?category=wear')).data.map((a) => a.action);
+  for (const a of ['wear', 'wear_sent', 'wear_replaced', 'wear_written_off']) assert.ok(log.includes(a), a);
+});

@@ -30,6 +30,7 @@ export const AUDIT_CATEGORIES = [
   { key: 'return', label: 'זיכויים', actions: ['return'] },
   { key: 'add', label: 'הוספות', actions: ['soldier_create', 'soldier_import', 'item_create', 'user_create', 'user_register', 'user_approve'] },
   { key: 'update', label: 'עדכונים', actions: ['soldier_update', 'item_update', 'user_update', 'password_change', 'schedule_update', 'kit_update', 'platoon_update', 'platoon_kit'] },
+  { key: 'wear', label: 'בלאי', actions: ['wear', 'wear_sent', 'wear_replaced', 'wear_written_off'] },
   { key: 'loss', label: 'אובדן ציוד', actions: ['loss', 'loss_cancel', 'loss_judged', 'loss_received', 'loss_unreceived'] },
   { key: 'stock', label: 'עדכוני מלאי', actions: ['stock'] },
   { key: 'delete', label: 'מחיקות', actions: ['soldier_delete', 'item_delete', 'user_reject'] },
@@ -132,19 +133,24 @@ export function createStore(db) {
     FROM audit_log l LEFT JOIN users u ON u.id = l.user_id LEFT JOIN soldiers s ON s.id = l.soldier_id
     LEFT JOIN items i ON i.id = l.item_id`;
 
+  const PENDING_WEAR = 'w.replaced_at IS NULL AND w.written_off_at IS NULL';
+  const unitWorn = (unitId) => !!q(`SELECT 1 FROM wear w WHERE w.unit_id = ? AND ${PENDING_WEAR}`).get(unitId);
+
   function itemStock(itemId) {
     return q(`
       SELECT i.id, i.name, i.category, i.serialized, i.platoon_id, i.deleted_at,
              (SELECT name FROM platoons p WHERE p.id = i.platoon_id) AS platoon_name,
              CASE WHEN i.serialized = 1 THEN (SELECT COUNT(*) FROM item_units u WHERE u.item_id = i.id)
                   ELSE i.total_qty END AS total,
-             COALESCE((SELECT SUM(a.quantity) FROM assignments a WHERE a.item_id = i.id), 0) AS assigned
+             COALESCE((SELECT SUM(a.quantity) FROM assignments a WHERE a.item_id = i.id), 0) AS assigned,
+             COALESCE((SELECT SUM(w.quantity) FROM wear w WHERE w.item_id = i.id AND ${PENDING_WEAR}), 0) AS worn
       FROM items i WHERE i.id = ?`).get(itemId);
   }
 
   function withAvailable(row) {
     if (!row) return row;
-    const available = row.total - row.assigned;
+    // זמין = סה"כ פחות מה שבחתימה ופחות מה שבבלאי (ממתין להחלפה)
+    const available = row.total - row.assigned - (row.worn ?? 0);
     return { ...row, serialized: !!row.serialized, available, stock_level: stockLevel(available) };
   }
 
@@ -237,6 +243,8 @@ export function createStore(db) {
       const p = store.getPlatoon(id);
       return {
         id: p.id, name: p.name, equipment: p.equipment, losses: p.losses,
+        // מונה בלאי בלבד: פריטים שחיילי המחלקה החזירו שחוקים וממתינים להחלפה
+        wear_count: q(`SELECT COALESCE(SUM(w.quantity), 0) AS n FROM wear w WHERE w.platoon_id = ? AND ${PENDING_WEAR}`).get(p.id).n,
         soldiers: p.soldiers.map((s) => ({ ...s, equipment: store.soldierEquipment(s.id)
           .map((e) => (e.lost_at ? { ...e, item_name: `${e.item_name} – אבד` } : e)) })),
       };
@@ -376,6 +384,7 @@ export function createStore(db) {
         q('UPDATE transactions SET soldier_id = NULL WHERE soldier_id = ?').run(id);
         q('UPDATE platoons SET commander_id = NULL WHERE commander_id = ?').run(id);
         q('UPDATE losses SET soldier_id = NULL, assignment_id = NULL WHERE soldier_id = ?').run(id); // ההיסטוריה נשמרת
+        q('UPDATE wear SET soldier_id = NULL WHERE soldier_id = ?').run(id);
         q('DELETE FROM soldiers WHERE id = ?').run(id);
         // החייל נמחק, אך יומן הביקורת נשמר (כולל פרטיו) לצורך מעקב.
         audit(actor, 'soldier_delete', { soldier_id: id, details: `נמחק חייל מ${soldier.platoon_name}: ${soldierText(soldier)}` });
@@ -430,6 +439,7 @@ export function createStore(db) {
             q('UPDATE transactions SET soldier_id = NULL WHERE soldier_id = ?').run(old.id);
             q('UPDATE platoons SET commander_id = NULL WHERE commander_id = ?').run(old.id);
             q('UPDATE losses SET soldier_id = NULL, assignment_id = NULL WHERE soldier_id = ?').run(old.id); // ההיסטוריה נשמרת
+            q('UPDATE wear SET soldier_id = NULL WHERE soldier_id = ?').run(old.id);
             q('DELETE FROM soldiers WHERE id = ?').run(old.id);
             removed++;
           }
@@ -476,15 +486,18 @@ export function createStore(db) {
         LEFT JOIN item_units u ON u.id = a.unit_id
         WHERE a.item_id = ? ORDER BY p.id, s.last_name`).all(id);
       const units = item.serialized
-        ? q(`SELECT u.id, u.serial, a.soldier_id FROM item_units u
-             LEFT JOIN assignments a ON a.unit_id = u.id WHERE u.item_id = ? ORDER BY u.serial`).all(id)
+        ? q(`SELECT u.id, u.serial, a.soldier_id,
+                    EXISTS (SELECT 1 FROM wear w WHERE w.unit_id = u.id AND ${PENDING_WEAR}) AS worn
+             FROM item_units u LEFT JOIN assignments a ON a.unit_id = u.id WHERE u.item_id = ? ORDER BY u.serial`).all(id)
+          .map((u) => ({ ...u, worn: !!u.worn }))
         : [];
-      return { ...item, holders, units, history: store.itemHistory(id) };
+      return { ...item, holders, units, wear: store.listWear({ itemId: id }), history: store.itemHistory(id) };
     },
 
     availableSerials(itemId) {
       return q(`SELECT u.serial FROM item_units u
                 WHERE u.item_id = ? AND NOT EXISTS (SELECT 1 FROM assignments a WHERE a.unit_id = u.id)
+                  AND NOT EXISTS (SELECT 1 FROM wear w WHERE w.unit_id = u.id AND ${PENDING_WEAR})
                 ORDER BY u.serial`).all(itemId).map((r) => r.serial);
     },
 
@@ -573,6 +586,8 @@ export function createStore(db) {
       const item = requireItem(id);
       if (item.assigned > 0)
         throw new ValidationError(`לא ניתן למחוק את ${item.name}: ${item.assigned} יחידות עדיין בחתימת חיילים. יש לזכות אותן קודם.`, 409);
+      if (item.worn > 0)
+        throw new ValidationError(`לא ניתן למחוק את ${item.name}: ${item.worn} יחידות בבלאי. יש לסמן אותן "הוחלף" או "נגרע" קודם.`, 409);
       tx(db, () => {
         // משחררים את השם כדי שאפשר יהיה ליצור בעתיד פריט חדש באותו שם
         q(`UPDATE items SET deleted_at = strftime('%Y-%m-%d %H:%M:%f', 'now'), name = ? WHERE id = ?`)
@@ -616,6 +631,7 @@ export function createStore(db) {
           if (!unit) throw new ValidationError(`מספר סידורי ${serial} לא נמצא`, 404);
           if (q('SELECT 1 FROM assignments WHERE unit_id = ?').get(unit.id))
             throw new ValidationError(`מספר סידורי ${serial} נמצא בחתימת חייל`, 409);
+          if (unitWorn(unit.id)) throw new ValidationError(`מספר סידורי ${serial} בבלאי – סמנו "נגרע" ברשימת הבלאי`, 409);
           q('DELETE FROM item_units WHERE id = ?').run(unit.id);
           line.run(trx, id, 1, `${serial} (הוצא מהמלאי)`);
           log.push(`-${serial}`);
@@ -661,6 +677,7 @@ export function createStore(db) {
             if (!unit) throw new ValidationError(`${item.name}: מספר סידורי ${serial} לא קיים במלאי`, 404);
             if (q('SELECT 1 FROM assignments WHERE unit_id = ?').get(unit.id))
               throw new ValidationError(`${item.name} מס' ${serial} כבר חתום על חייל אחר`, 409);
+            if (unitWorn(unit.id)) throw new ValidationError(`${item.name} מס' ${serial} בבלאי וממתין להחלפה`, 409);
             q('INSERT INTO assignments (soldier_id, item_id, unit_id, quantity, transaction_id, kit_name) VALUES (?, ?, ?, 1, ?, ?)')
               .run(soldierId, item.id, unit.id, trx, kitName(raw));
             lineStmt.run(trx, item.id, 1, serial);
@@ -706,6 +723,14 @@ export function createStore(db) {
           if (qty > a.quantity) throw new ValidationError(`${a.item_name}: בחתימה רק ${a.quantity} יחידות`, 409);
           if (qty === a.quantity) q('DELETE FROM assignments WHERE id = ?').run(a.id);
           else q('UPDATE assignments SET quantity = quantity - ? WHERE id = ?').run(qty, a.id);
+          // בלאי: הפריט חוזר מהחייל אבל לא למלאי הזמין – נכנס לרשימת הבלאי עד החלפה / גריעה
+          const worn = !a.lost_at && !!raw.wear;
+          if (worn) {
+            q(`INSERT INTO wear (item_id, item_name, unit_id, serial, quantity, note, source, soldier_id, soldier_name, platoon_id, platoon_name, reported_by)
+               VALUES (?, ?, ?, ?, ?, ?, 'return', ?, ?, ?, ?, ?)`)
+              .run(a.item_id, a.item_name, a.unit_id ?? null, a.serial ?? null, qty, String(raw.wear_note ?? '').trim().slice(0, 300) || null,
+                soldier.id, `${soldier.first_name} ${soldier.last_name}`, soldier.platoon_id, soldier.platoon_name, actor?.id ?? null);
+          }
           if (a.lost_at) {
             if (a.unit_id) q('DELETE FROM item_units WHERE id = ?').run(a.unit_id);
             else q('UPDATE items SET total_qty = MAX(total_qty - ?, 0) WHERE id = ?').run(qty, a.item_id);
@@ -714,10 +739,13 @@ export function createStore(db) {
           }
           q('INSERT INTO transaction_lines (transaction_id, item_id, quantity, serial) VALUES (?, ?, ?, ?)')
             .run(trx, a.item_id, qty, a.serial);
-          returned.push({ item_name: a.item_name, quantity: qty, serial: a.serial, lost: !!a.lost_at });
+          returned.push({ item_name: a.item_name, quantity: qty, serial: a.serial, lost: !!a.lost_at, wear: worn });
         }
         audit(actor, 'return', { soldier_id: soldierId,
-          details: `${soldierText(soldier)} זוכה על: ${returned.map((r) => `${lineText(r)}${r.lost ? ' (אבד – נגרע מהמלאי, לא חזר למחסן)' : ''}`).join(', ')}${note ? ` – ${note}` : ''}` });
+          details: `${soldierText(soldier)} זוכה על: ${returned.map((r) => `${lineText(r)}${r.lost ? ' (אבד – נגרע מהמלאי, לא חזר למחסן)' : r.wear ? ' (בלאי)' : ''}`).join(', ')}${note ? ` – ${note}` : ''}` });
+        const wornLines = returned.filter((r) => r.wear);
+        if (wornLines.length) audit(actor, 'wear', { soldier_id: soldierId,
+          details: `בלאי בזיכוי מ${soldierText(soldier)}: ${wornLines.map(lineText).join(', ')} – ממתין להחלפה` });
         checkStock(actor);
         return { transaction_id: trx, lines: returned };
       });
@@ -993,6 +1021,9 @@ export function createStore(db) {
         // כל הפריטים שאבדו (בלי מה שנמצא), מכל המחלקות
         lost_items: store.listLosses().filter((l) => l.status !== 'found'),
         reminders: store.listLosses().filter((l) => l.reminder),
+        // בלאי ממתין להחלפה, וסיכום לפי פריט (רשימה מוכנה לגדוד)
+        wear: store.listWear(),
+        wear_summary: store.wearSummary(),
         notifications,
       };
     },
@@ -1084,6 +1115,126 @@ export function createStore(db) {
 
     // ---------- ציוד לוחם מלא ----------
     /** רשימת הציוד שמוחתמת בלחיצה אחת. אם לא נשמרה רשימה – ברירת מחדל מתוך פריטי המלאי הקיימים. */
+    // ---------- בלאי ----------
+    /** סימון בלאי לפריט שנמצא שחוק במחסן (לא היה אצל חייל). פריט סדרתי: { serial }, כמותי: { quantity }. */
+    reportWear(actor, itemId, { serial, quantity, note } = {}) {
+      const item = requireItem(Number(itemId));
+      const text = String(note ?? '').trim().slice(0, 300) || null;
+      return tx(db, () => {
+        let unitId = null, sn = null, qty = 1;
+        if (item.serialized) {
+          sn = String(serial ?? '').trim();
+          if (!sn) throw new ValidationError('יש לבחור מספר סידורי');
+          const unit = q('SELECT id FROM item_units WHERE item_id = ? AND serial = ?').get(item.id, sn);
+          if (!unit) throw new ValidationError(`מספר סידורי ${sn} לא קיים במלאי`, 404);
+          if (q('SELECT 1 FROM assignments WHERE unit_id = ?').get(unit.id)) throw new ValidationError(`${item.name} מס' ${sn} בחתימת חייל – סמנו בלאי בזיכוי`, 409);
+          if (unitWorn(unit.id)) throw new ValidationError(`${item.name} מס' ${sn} כבר בבלאי`, 409);
+          unitId = unit.id;
+        } else {
+          qty = positiveInt(quantity ?? 1, item.name);
+          if (qty > item.available) throw new ValidationError(`${item.name}: במחסן זמינות רק ${item.available} יחידות`, 409);
+        }
+        const id = Number(q(`INSERT INTO wear (item_id, item_name, unit_id, serial, quantity, note, source, reported_by) VALUES (?, ?, ?, ?, ?, ?, 'stock', ?)`)
+          .run(item.id, item.name, unitId, sn, qty, text, actor?.id ?? null).lastInsertRowid);
+        audit(actor, 'wear', { item_id: item.id, details: `בלאי במחסן: ${lineText({ item_name: item.name, serial: sn, quantity: qty })}${text ? ` – ${text}` : ''} – ממתין להחלפה` });
+        checkStock(actor);
+        return store.getWear(id);
+      });
+    },
+
+    getWear(id) {
+      const w = store.listWear({ wearId: Number(id), all: true })[0];
+      if (!w) throw new ValidationError('רשומת הבלאי לא נמצאה', 404);
+      return w;
+    },
+
+    /** רשימת הבלאי. ברירת מחדל: רק מה שממתין להחלפה. */
+    listWear({ itemId = null, wearId = null, soldierId = null, platoonId = null, all = false } = {}) {
+      const cond = [];
+      const args = [];
+      if (wearId) { cond.push('w.id = ?'); args.push(wearId); }
+      if (itemId) { cond.push('w.item_id = ?'); args.push(itemId); }
+      if (soldierId) { cond.push('w.soldier_id = ?'); args.push(soldierId); }
+      if (platoonId) { cond.push('w.platoon_id = ?'); args.push(platoonId); }
+      if (!all && !wearId) cond.push(PENDING_WEAR);
+      return q(`SELECT w.*, i.category, i.serialized, COALESCE(i.name, w.item_name) AS item_name,
+                       ur.display_name AS reported_by_name, us.display_name AS sent_by_name,
+                       up.display_name AS replaced_by_name, uw.display_name AS written_off_by_name
+                FROM wear w LEFT JOIN items i ON i.id = w.item_id
+                LEFT JOIN users ur ON ur.id = w.reported_by LEFT JOIN users us ON us.id = w.sent_by
+                LEFT JOIN users up ON up.id = w.replaced_by LEFT JOIN users uw ON uw.id = w.written_off_by
+                ${cond.length ? `WHERE ${cond.join(' AND ')}` : ''} ORDER BY w.reported_at DESC, w.id DESC`).all(...args)
+        .map((w) => ({ ...w, serialized: !!w.serialized,
+          status: w.replaced_at ? 'replaced' : w.written_off_at ? 'written_off' : w.sent_at ? 'sent' : 'pending',
+          pending: !w.replaced_at && !w.written_off_at }));
+    },
+
+    /** סיכום הבלאי הממתין לפי פריט – רשימה מוכנה לשליחה לגדוד. */
+    wearSummary() {
+      return q(`SELECT w.item_id, COALESCE(i.name, w.item_name) AS item_name, i.category, SUM(w.quantity) AS quantity,
+                       GROUP_CONCAT(w.serial, ', ') AS serials
+                FROM wear w LEFT JOIN items i ON i.id = w.item_id WHERE ${PENDING_WEAR}
+                GROUP BY w.item_id ORDER BY i.category, item_name`).all();
+    },
+
+    _pendingWear(id) {
+      const w = q('SELECT * FROM wear WHERE id = ?').get(Number(id));
+      if (!w) throw new ValidationError('רשומת הבלאי לא נמצאה', 404);
+      if (w.replaced_at || w.written_off_at) throw new ValidationError('הפריט כבר טופל (הוחלף / נגרע)', 409);
+      return w;
+    },
+
+    /** נשלח להחלפה (לגדוד / לטכני). לא חובה – רק לתיעוד. */
+    markWearSent(actor, id, { note } = {}) {
+      const w = store._pendingWear(id);
+      if (w.sent_at) throw new ValidationError('כבר סומן שנשלח להחלפה', 409);
+      const text = String(note ?? '').trim().slice(0, 200) || null;
+      tx(db, () => {
+        q(`UPDATE wear SET sent_at = strftime('%Y-%m-%d %H:%M:%f', 'now'), sent_by = ?, sent_note = ? WHERE id = ?`).run(actor?.id ?? null, text, w.id);
+        audit(actor, 'wear_sent', { item_id: w.item_id, soldier_id: w.soldier_id,
+          details: `נשלח להחלפה: ${lineText(w)}${text ? ` – ${text}` : ''}` });
+      });
+      return store.getWear(w.id);
+    },
+
+    /** הוחלף: הפריט השחוק יוצא, פריט חדש נכנס למלאי. סדרתי – מספר סידורי חדש (כמו "התקבל" באובדן). */
+    markWearReplaced(actor, id, { serial } = {}) {
+      const w = store._pendingWear(id);
+      const item = requireItem(w.item_id);
+      return tx(db, () => {
+        let newSerial = null;
+        if (item.serialized) {
+          newSerial = String(serial ?? '').trim();
+          if (!newSerial) throw new ValidationError('יש להזין את המספר הסידורי של הפריט החדש');
+          if (w.unit_id) q('DELETE FROM item_units WHERE id = ?').run(w.unit_id);
+          store._addStock(actor, item.id, { add_serials: [newSerial], note: `הוחלף פריט בבלאי (צ' ${w.serial ?? '?'})` });
+        }
+        // פריט כמותי: יחידה שחוקה יוצאת ויחידה חדשה נכנסת – הסה"כ לא משתנה, והיחידות חוזרות להיות זמינות
+        q(`UPDATE wear SET replaced_at = strftime('%Y-%m-%d %H:%M:%f', 'now'), replaced_by = ?, new_serial = ?, unit_id = NULL WHERE id = ?`)
+          .run(actor?.id ?? null, newSerial, w.id);
+        audit(actor, 'wear_replaced', { item_id: w.item_id,
+          details: `בלאי הוחלף – פריט חדש נכנס למלאי: ${lineText(w)}${newSerial ? ` → צ' ${newSerial}` : ''}` });
+        checkStock(actor);
+        return store.getWear(w.id);
+      });
+    },
+
+    /** נגרע: לא תהיה החלפה – הפריט יורד סופית מהמלאי. */
+    writeOffWear(actor, id, { note } = {}) {
+      const w = store._pendingWear(id);
+      const text = String(note ?? '').trim().slice(0, 200) || null;
+      return tx(db, () => {
+        if (w.unit_id) q('DELETE FROM item_units WHERE id = ?').run(w.unit_id);
+        else q('UPDATE items SET total_qty = MAX(total_qty - ?, 0) WHERE id = ?').run(w.quantity, w.item_id);
+        q(`UPDATE wear SET written_off_at = strftime('%Y-%m-%d %H:%M:%f', 'now'), written_off_by = ?, unit_id = NULL,
+             note = COALESCE(?, note) WHERE id = ?`).run(actor?.id ?? null, text, w.id);
+        audit(actor, 'wear_written_off', { item_id: w.item_id,
+          details: `בלאי נגרע סופית מהמלאי: ${lineText(w)}${text ? ` – ${text}` : ''}` });
+        checkStock(actor);
+        return store.getWear(w.id);
+      });
+    },
+
     // ---------- ערכות מחלקתיות ----------
     /** הערכות של מחלקה, עם פרטי כל רכיב וכמה ערכות שלמות אפשר להחתים עכשיו. */
     listPlatoonKits(platoonId) {
@@ -1290,7 +1441,7 @@ export function buildLossMessage(soldier, platoonName, lines, note, { reporter =
 }
 
 export function buildEquipmentMessage(soldier, action, equipment, confirmUrl, { replyConfirm = false, sender = null } = {}) {
-  const fmt = (r) => `• ${r.item_name}${r.serial ? ` (צ' ${r.serial})` : ''}${r.quantity > 1 ? ` × ${r.quantity}` : ''}${r.lost_at ? ' – דווח כאבד' : ''}`;
+  const fmt = (r) => `• ${r.item_name}${r.serial ? ` (צ' ${r.serial})` : ''}${r.quantity > 1 ? ` × ${r.quantity}` : ''}${r.lost_at ? ' – דווח כאבד' : ''}${r.wear ? ' (בלאי)' : ''}`;
   const head = `${GREETING}\n(${soldier.first_name} ${soldier.last_name}${soldier.personal_number ? `, מ.א. ${soldier.personal_number}` : ''})`;
   const actionText = {
     sign: `חתמת כעת בימ"ח מסייעת על:\n${action.lines.map(fmt).join('\n')}\n`,
