@@ -1324,9 +1324,9 @@ test('on the way ("בדרך אליך"): ready items go out to the platoon, the s
   assert.equal(req.lines.length, 3);
   // לפני "יקבל" – אין מה לשלוח
   assert.equal((await operator(`/refills/${r.id}/ship`, { method: 'POST' })).status, 409);
-  const [a, b, c] = req.lines;
   const forBuyer = req.lines.find((l) => l.for_soldier_id === buyer.id);
-  for (const l of req.lines) await operator(`/refill-lines/${l.id}`, { method: 'PUT', body: { decision: l === b && l !== forBuyer ? 'later' : 'give' } });
+  const notNow = req.lines.find((l) => l !== forBuyer); // אחד הפריטים – "לא לבינתיים" (משלוח חלקי)
+  for (const l of req.lines) await operator(`/refill-lines/${l.id}`, { method: 'PUT', body: { decision: l === notNow ? 'later' : 'give' } });
   const pay = (await operator(`/refill-lines/${forBuyer.id}/payment`, { method: 'POST', body: { amount: 50 } })).data.payment;
   req = (await admin(`/refills/${r.id}`)).data;
   // פריט שנקנה עבור חייל יוצא רק אחרי שנקנה
@@ -1339,6 +1339,11 @@ test('on the way ("בדרך אליך"): ready items go out to the platoon, the s
   assert.equal(out.status, 201);
   const msg = out.data.message.body;
   assert.ok(msg.includes('בדרך אליך') && msg.includes('נא אשר הגעת הציוד') && msg.includes(url));
+  // משלוח חלקי: מה שסומן "לא לבינתיים" לא יוצא, וההודעה אומרת לסמל; פריט שממתין לקנייה – "יגיע בהמשך"
+  const laterLine = req.lines.find((l) => l.decision === 'later');
+  assert.ok(laterLine && !out.data.shipment.lines.some((l) => l.id === laterLine.id));
+  assert.ok(msg.includes('לא לבינתיים') && msg.split('לא לבינתיים')[1].includes(laterLine.name));
+  assert.ok(msg.includes('יגיע בהמשך') && msg.split('יגיע בהמשך')[1].includes(forBuyer.name));
   assert.equal(out.data.shipment.lines.length, ready.length);
   assert.equal(out.data.shipment.received_at, null);
   req = out.data.request;

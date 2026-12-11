@@ -1164,7 +1164,8 @@ async function refillDialog(id, after) {
     });
     $('[data-rf-ship]')?.addEventListener('click', (e) => guarded(e.currentTarget, async () => {
       const items = r.lines.filter((l) => r.to_ship.includes(l.id)).map((l) => `${l.name}${l.quantity > 1 ? ` × ${l.quantity}` : ''}`).join(', ');
-      if (!(await askConfirm(`הציוד יוצא למחלקה: ${items}.\nלסמל תישלח הודעה "בדרך אליך – נא אשר הגעת הציוד" עם קישור לאישור.`, '🚚 יצא – שליחה לסמל'))) return render();
+      const notNow = r.lines.filter((l) => !l.shipment_id && l.decision === 'later').map((l) => l.name).join(', ');
+      if (!(await askConfirm(`הציוד יוצא למחלקה: ${items}.${notNow ? `\nלא יוצא (לא לבינתיים): ${notNow} – יופיע בהודעה לסמל.` : ''}\nלסמל תישלח הודעה "בדרך אליך – נא אשר הגעת הציוד" עם קישור לאישור.`, '🚚 יצא – שליחה לסמל'))) return render();
       try {
         const out = await api(`/refills/${r.id}/ship`, { method: 'POST' });
         r = out.request;

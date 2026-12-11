@@ -1893,8 +1893,15 @@ export function buildSummonMessage(soldier, { sender = null } = {}) {
 /** "בדרך אליך": הציוד יצא למחלקה – הסמל מאשר בקישור שהגיע. */
 export function buildRefillShipMessage(request, shipment, url, { sender = null } = {}) {
   const first = (request.soldier_name ?? '').split(' ')[0];
+  const item = (l) => `• ${l.name}${l.quantity > 1 ? ` × ${l.quantity}` : ''}${l.for_soldier_name ? ` (ל${l.for_soldier_name})` : ''}`;
+  const rest = (request.lines ?? []).filter((l) => !l.shipment_id);
+  const later = rest.filter((l) => l.decision === 'later');
+  const pending = rest.filter((l) => l.decision !== 'later');
   return `${GREETING}${first ? ` (${first})` : ''}\n\n🚚 *בדרך אליך – ${request.platoon_name}*\nהציוד יצא אליכם:\n`
-    + shipment.lines.map((l) => `• ${l.name}${l.quantity > 1 ? ` × ${l.quantity}` : ''}${l.for_soldier_name ? ` (ל${l.for_soldier_name})` : ''}`).join('\n')
+    + shipment.lines.map(item).join('\n')
+    // משלוח חלקי: מה לא מגיע עכשיו, כדי שהסמל יידע
+    + (later.length ? `\n\n⏸ *לא לבינתיים:*\n${later.map(item).join('\n')}` : '')
+    + (pending.length ? `\n\n⏳ *עוד בטיפול – יגיע בהמשך:*\n${pending.map(item).join('\n')}` : '')
     + (url ? `\n\n✅ *נא אשר הגעת הציוד* – לחצו על הקישור כשהציוד אצלכם:\n${url}` : '\n\n✅ *נא אשר הגעת הציוד* – השיבו "הגיע" כשהציוד אצלכם.')
     + `\n\n${senderSignature(sender)}`;
 }
