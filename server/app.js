@@ -229,7 +229,7 @@ export function createApp({ db, notifier, secureCookies = false, publicUrl = '',
     const soldierId = id(req);
     const soldier = store.getSoldier(soldierId);
     if (soldier.role === GUARDIAN_ROLE) return res.status(400).json({ error: 'לא ניתן לזמן מלאך שומר' });
-    const body = buildSummonMessage(soldier, req.body ?? {}, { sender: req.user?.display_name });
+    const body = buildSummonMessage(soldier, { sender: req.user?.display_name });
     let message;
     if (!soldier.phone) message = noPhoneMessage(soldier, body);
     else {
@@ -239,7 +239,7 @@ export function createApp({ db, notifier, secureCookies = false, publicUrl = '',
         channel: notifier.channel, status: outcome.status, error: outcome.error, quiet: true });
       message = { ...m, whatsapp_url: whatsappLink(soldier.phone, body) };
     }
-    store.auditSummon(req.user, soldierId, req.body ?? {}, message.status);
+    store.auditSummon(req.user, soldierId, message.status);
     res.status(201).json({ message });
   });
   api.post('/soldiers/:id/confirm', (req, res) => res.json(store.confirmByReply(req.user, id(req))));

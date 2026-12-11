@@ -1018,11 +1018,10 @@ export function createStore(db) {
     },
 
     /** תיעוד זימון לחתימה ביומן (ההודעה עצמה נרשמת ב-logMessage). */
-    auditSummon(actor, soldierId, { when, items } = {}, status) {
+    auditSummon(actor, soldierId, status) {
       const soldier = requireSoldier(soldierId);
-      const list = (Array.isArray(items) ? items : []).filter(Boolean);
       audit(actor, 'summon', { soldier_id: soldier.id,
-        details: `זימון לחתימה: ${soldierText(soldier)}${when ? ` – ${String(when).slice(0, 80)}` : ''}${list.length ? ` (${list.slice(0, 10).join(', ')})` : ''}${status === 'no_phone' ? ' – אין טלפון, לא נשלח' : ''}` });
+        details: `זימון לחתימה: ${soldierText(soldier)}${status === 'no_phone' ? ' – אין טלפון, לא נשלח' : ''}` });
     },
 
     logMessage(actor, { soldier_id, transaction_id, phone, body, channel, status, error, quiet = false }) {
@@ -1242,21 +1241,10 @@ function normalizeSerials(value) {
  *  replyConfirm: כשאין קישור אישור, החייל מאשר בתשובה "מאשר" בוואטסאפ.
  *  sender: השם המלא של המשתמש ששולח – ההודעה נפתחת ונחתמת בשמו הפרטי. */
 /** תשובה במקום הודעה, כשלחייל אין טלפון במערכת: ההודעה לא נשלחה ולא נרשמה. */
-/**
- * זימון חייל להגיע לחתום על ציוד. input: { when, place, items: [שמות], note } – הכל לא חובה.
- */
-export function buildSummonMessage(soldier, { when, place, items, note } = {}, { sender = null } = {}) {
-  const clean = (v, n = 200) => String(v ?? '').trim().slice(0, n);
-  const list = (Array.isArray(items) ? items : []).map((x) => clean(x, 80)).filter(Boolean).slice(0, 30);
-  const w = clean(when, 80), pl = clean(place, 80), nt = clean(note, 400);
+/** זימון חייל להגיע לחתום על ציוד – הודעה קצרה וקבועה. */
+export function buildSummonMessage(soldier, { sender = null } = {}) {
   return `${GREETING}\n(${soldier.first_name} ${soldier.last_name}${soldier.personal_number ? `, מ.א. ${soldier.personal_number}` : ''})\n\n`
-    + '📣 זימון לחתימה על ציוד\n'
-    + 'יש להגיע למפל"ג מסייעת כדי לחתום על ציוד.'
-    + (w ? `\n🕒 מתי: ${w}` : '')
-    + (pl ? `\n📍 איפה: ${pl}` : '')
-    + (list.length ? `\n\n📦 הציוד:\n${list.map((x) => `• ${x}`).join('\n')}` : '')
-    + (nt ? `\n\n📝 ${nt}` : '')
-    + '\n\nנא לאשר הגעה בהודעה חוזרת 🙏'
+    + '📣 יש להגיע למפל"ג מסייעת לחתום על ציוד.'
     + `\n\n${senderSignature(sender)}`;
 }
 

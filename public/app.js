@@ -1676,7 +1676,7 @@ async function renderSoldier(soldierId) {
 
   // --- זימון לחתימה ---
   // אחרי השליחה מרעננים את הדף (רשימת ההודעות), אלא אם יש פריטים ברשימת ההחתמה – כדי לא לאבד אותם
-  document.getElementById('summon').addEventListener('click', () => summonDialog(s, cart, () => { if (!cart.length) renderSoldier(soldierId); }));
+  document.getElementById('summon').addEventListener('click', () => summonSoldier(s, () => { if (!cart.length) renderSoldier(soldierId); }));
 
   // --- עריכה / מחיקה ---
   document.getElementById('edit-soldier').addEventListener('click', () => {
@@ -1708,74 +1708,14 @@ async function renderSoldier(soldierId) {
   });
 }
 
-/** "יום ג׳ 15.12 בשעה 18:00" מתוך ערך של datetime-local. */
-function summonWhenText(v) {
-  if (!v) return '';
-  const [d, t] = v.split('T');
-  const date = new Date(d + 'T12:00:00');
-  const today = new Date(); today.setHours(12, 0, 0, 0);
-  const diff = Math.round((date - today) / 864e5);
-  const days = ['א׳', 'ב׳', 'ג׳', 'ד׳', 'ה׳', 'ו׳', 'שבת'];
-  const dayName = diff === 0 ? 'היום' : diff === 1 ? 'מחר' : date.getDay() === 6 ? 'שבת' : `יום ${days[date.getDay()]}`;
-  return `${dayName} ${d.slice(8, 10)}.${d.slice(5, 7)}${t ? ` בשעה ${t.slice(0, 5)}` : ''}`;
-}
-
-/** זימון החייל להגיע לחתום על ציוד: מתי, איפה, איזה ציוד והערה – והודעה בוואטסאפ. */
-function summonDialog(s, cart, after) {
-  const PLACE_KEY = 'maflag-summon-place';
-  const pad = (n) => String(n).padStart(2, '0');
-  const t = new Date(Date.now() + 2 * 36e5);
-  const defWhen = `${t.getFullYear()}-${pad(t.getMonth() + 1)}-${pad(t.getDate())}T${pad(t.getHours())}:00`;
-  const cartNames = [...new Set(cart.filter((c) => !c.kit_name).map((c) => c.name))];
-  const cartKits = new Set(cart.map((c) => c.kit_name).filter(Boolean));
-  const opts = [
-    ['🎖️ ציוד לוחם מלא', 'ציוד לוחם מלא', false],
-    ...(s.kits ?? []).map((k) => [`🧰 ${k.name}`, k.name, cartKits.has(k.name)]),
-    ...cartNames.map((n) => [n, n, true]),
-  ];
-  openModal(html`<h2>📣 זימון ${fullName(s)} לחתימה</h2>
-    <p class="sub" style="margin-top:0">החייל יקבל הודעה להגיע לחתום על ציוד. כל השדות לא חובה.</p>
-    <form id="summon-form" class="stack">
-      <div class="row">
-        <label>מתי<input type="datetime-local" name="when" value="${defWhen}"></label>
-        <label style="flex:2">איפה<input name="place" maxlength="80" value="${localStorage.getItem(PLACE_KEY) ?? 'מחסן מפל"ג'}"></label>
-      </div>
-      <fieldset class="summon-items"><legend>איזה ציוד</legend>
-        ${opts.map(([label, value, checked], k) => html`<label class="check"><input type="checkbox" name="item" value="${value}" ${checked ? raw('checked') : ''}> ${label}</label>`)}
-        <input name="extra" maxlength="120" placeholder="ציוד נוסף (לא חובה)">
-      </fieldset>
-      <label>הערה<input name="note" maxlength="400" placeholder="לדוגמה: להביא תעודת חוגר"></label>
-      <details><summary class="link-btn">תצוגה מקדימה של ההודעה</summary><pre class="msg-preview" id="summon-preview"></pre></details>
-      ${s.phone ? '' : html`<p class="lost-note">⚠️ לחייל אין מספר טלפון במערכת – אפשר להעתיק את ההודעה ולשלוח ידנית.</p>`}
-      <div class="actions"><button type="submit">📣 שליחת הזימון</button><button type="button" class="secondary" data-close>ביטול</button></div>
-    </form>`);
-  const form = document.getElementById('summon-form');
-  const values = () => ({
-    when: summonWhenText(form.when.value),
-    place: form.place.value.trim(),
-    items: [...[...form.querySelectorAll('[name=item]:checked')].map((x) => x.value), form.extra.value.trim()].filter(Boolean),
-    note: form.note.value.trim(),
-  });
-  const preview = () => {
-    const v = values();
-    document.getElementById('summon-preview').textContent = ['📣 זימון לחתימה על ציוד', 'יש להגיע למפל"ג מסייעת כדי לחתום על ציוד.',
-      v.when && `🕒 מתי: ${v.when}`, v.place && `📍 איפה: ${v.place}`, v.items.length && `📦 הציוד:\n${v.items.map((x) => `• ${x}`).join('\n')}`,
-      v.note && `📝 ${v.note}`].filter(Boolean).join('\n');
-  };
-  form.addEventListener('input', preview); preview();
-  form.addEventListener('submit', async (e) => {
-    e.preventDefault();
-    const btn = form.querySelector('[type=submit]');
-    if (btn.disabled) return;
-    btn.disabled = true;
-    const v = values();
-    if (v.place) localStorage.setItem(PLACE_KEY, v.place);
-    try {
-      const { message } = await api(`/soldiers/${s.id}/summon`, { method: 'POST', body: v });
-      showMessageResult('📣 זימון לחתימה', message);
-      after?.();
-    } catch (err) { toast(err.message, true); btn.disabled = false; }
-  });
+/** זימון החייל להגיע למפל"ג מסייעת לחתום על ציוד – הודעה קצרה בוואטסאפ. */
+async function summonSoldier(s, after) {
+  if (!await askConfirm(`לשלוח ל${fullName(s)} הודעה להגיע למפל"ג מסייעת לחתום על ציוד?${s.phone ? '' : ' (לחייל אין טלפון במערכת – ההודעה תוצג להעתקה)'}`, '📣 שליחת הזימון')) return;
+  try {
+    const { message } = await api(`/soldiers/${s.id}/summon`, { method: 'POST' });
+    showMessageResult('📣 זימון לחתימה', message);
+    after?.();
+  } catch (err) { toast(err.message, true); }
 }
 
 function showMessageResult(title, message, { commander } = {}) {

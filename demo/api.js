@@ -138,14 +138,14 @@ export function createDemoApi({ confirmBase, shared = false, persistLocal = true
   add('POST', '/soldiers/:id/summon', (ctx, b, id) => {
     const soldier = store.getSoldier(id);
     if (soldier.role === GUARDIAN_ROLE) return [400, { error: 'לא ניתן לזמן מלאך שומר' }];
-    const body = buildSummonMessage(soldier, b ?? {}, { sender: ctx.user?.display_name });
+    const body = buildSummonMessage(soldier, { sender: ctx.user?.display_name });
     let message;
     if (!soldier.phone) message = noPhoneMessage(soldier, body);
     else {
       const m = store.logMessage(ctx.user, { soldier_id: id, transaction_id: null, phone: soldier.phone, body, channel: 'simulated', status: 'simulated', quiet: true });
       message = { ...m, whatsapp_url: shared ? whatsappLink(soldier.phone, body) : '#' };
     }
-    store.auditSummon(ctx.user, id, b ?? {}, message.status);
+    store.auditSummon(ctx.user, id, message.status);
     return [201, { message }];
   });
   add('POST', '/soldiers/:id/confirm', (ctx, b, id) => store.confirmByReply(ctx.user, id));

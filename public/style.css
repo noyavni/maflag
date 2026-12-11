@@ -510,9 +510,3 @@ tr.loss-found td { opacity: .7; }
 
 /* זימון לחתימה */
 .summon-btn { background: linear-gradient(135deg, #1f6f8b, #2a8fb0); color: #fff; font-weight: 700; }
-.summon-items { border: 1px solid #dfe2d6; border-radius: 10px; padding: 8px 12px 10px; display: flex; flex-wrap: wrap; gap: 6px 14px; }
-.summon-items legend { font-size: .85rem; color: #6b7064; padding: 0 4px; }
-.summon-items input[name=extra] { flex-basis: 100%; }
-.summon-items label.check { display: inline-flex; flex-direction: row; align-items: center; gap: 6px; font-weight: 600; margin: 0; }
-.summon-items label.check input { width: 20px; height: 20px; margin: 0; }
-#summon-preview { font-family: inherit; white-space: pre-wrap; }
