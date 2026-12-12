@@ -191,7 +191,6 @@ export function createApp({ db, notifier, secureCookies = false, publicUrl = '',
   api.put('/kits/:id', (req, res) => res.json(store.updatePlatoonKit(req.user, id(req), req.body ?? {})));
   api.delete('/kits/:id', (req, res) => { store.deletePlatoonKit(req.user, id(req)); res.status(204).end(); });
   // בלאי
-  api.get('/distribution', (req, res) => res.json(store.distribution()));
   api.get('/wear', (req, res) => res.json({ items: store.listWear({ all: req.query.all === '1' }), summary: store.wearSummary() }));
   api.post('/items/:id/wear', (req, res) => res.status(201).json(store.reportWear(req.user, id(req), req.body ?? {})));
   api.post('/wear/:id/sent', (req, res) => res.json(store.markWearSent(req.user, id(req), req.body ?? {})));

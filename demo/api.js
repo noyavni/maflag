@@ -131,7 +131,6 @@ export function createDemoApi({ confirmBase, shared = false, persistLocal = true
   add('DELETE', '/kits/:id', (ctx, b, id) => { store.deletePlatoonKit(ctx.user, id); return [204, null]; });
   add('GET', '/wear', (ctx, b, id, query) => ({ items: store.listWear({ all: query?.get?.('all') === '1' }), summary: store.wearSummary() }));
   add('POST', '/items/:id/wear', (ctx, b, id) => [201, store.reportWear(ctx.user, id, b ?? {})]);
-  add('GET', '/distribution', () => store.distribution());
   add('POST', '/wear/:id/sent', (ctx, b, id) => store.markWearSent(ctx.user, id, b ?? {}));
   add('POST', '/wear/:id/replaced', (ctx, b, id) => store.markWearReplaced(ctx.user, id, b ?? {}));
   add('POST', '/wear/:id/written-off', (ctx, b, id) => store.writeOffWear(ctx.user, id, b ?? {}));

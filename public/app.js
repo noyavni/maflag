@@ -2671,17 +2671,12 @@ function deleteItemFlow(item, after) {
 }
 
 // ---------- מלאי ----------
+/** תפזורת: ציוד כללי בלי קטגוריה (ריק או ברירת המחדל "כללי") ובלי שיוך למחלקה. */
+const isLoose = (i) => !i.platoon_id && (!i.category || i.category.trim() === 'כללי');
 async function renderInventory() {
-  const [items, platoons, wear, dist] = await Promise.all([api('/items'), api('/platoons'), api('/wear'), api('/distribution').catch(() => [])]);
-  // תפזורת: מה בחתימת חיילים, לפי פריט ומחלקה
-  const spread = [];
-  for (const d of dist) {
-    let e = spread.find((x) => x.item_id === d.item_id);
-    if (!e) { e = { item_id: d.item_id, name: d.item_name, category: d.category, item_platoon_id: d.item_platoon_id, quantity: 0, soldiers: 0, by: [] }; spread.push(e); }
-    e.quantity += d.quantity; e.soldiers += d.soldiers;
-    e.by.push(d);
-  }
-  const spreadQty = spread.reduce((n, e) => n + e.quantity, 0);
+  const [items, platoons, wear] = await Promise.all([api('/items'), api('/platoons'), api('/wear')]);
+  // תפזורת: ציוד כללי בלי קטגוריה (ברירת המחדל "כללי") ובלי שיוך למחלקה
+  const spread = items.filter(isLoose);
   const isAdmin = !READ_ONLY;
   const wearQty = wear.items.reduce((n, w) => n + w.quantity, 0); // מלאי: לכל המשתמשים אותן הרשאות כמו למנהל (חוץ מתצוגה בלבד)
   // המלאי הכללי כולל גם את הציוד הייעודי של המחלקות (מסומן "ייעודי"), ובנוסף יש פירוט לפי מחלקה
@@ -2695,8 +2690,8 @@ async function renderInventory() {
       <thead><tr><th>פריט</th><th>קטגוריה</th>${withOwner ? html`<th>שיוך</th>` : ''}<th>ניהול</th><th class="num">סה"כ</th><th class="num">בחתימה</th><th class="num">בבלאי</th><th class="num">זמין</th>${isAdmin ? html`<th></th>` : ''}</tr></thead>
       <tbody>
       ${list.map((i) => html`
-        <tr class="clickable ${stockRowClass(i)}" data-href="#/item/${i.id}" data-text="${normalize(`${i.name} ${i.category} ${i.platoon_name ?? 'כללי'} ${{ out: 'אזל', low: 'נמוך' }[stockLevelOf(i)] ?? ''}`)}">
-          <td>${i.platoon_id && withOwner ? html`<span class="badge dedicated">ייעודי</span> ` : ''}${i.name}</td><td>${i.category}</td>
+        <tr class="clickable ${stockRowClass(i)}" data-href="#/item/${i.id}" data-text="${normalize(`${i.name} ${i.category} ${isLoose(i) ? 'תפזורת' : ''} ${i.platoon_name ?? 'כללי'} ${{ out: 'אזל', low: 'נמוך' }[stockLevelOf(i)] ?? ''}`)}">
+          <td>${i.platoon_id && withOwner ? html`<span class="badge dedicated">ייעודי</span> ` : ''}${i.name}</td><td>${isLoose(i) ? html`<span class="sub" style="margin:0">🧺 תפזורת</span>` : i.category}</td>
           ${withOwner ? html`<td>${i.platoon_id ? html`<a href="#/platoon/${i.platoon_id}">${i.platoon_name}</a>` : html`<span class="sub" style="margin:0">כללי</span>`}</td>` : ''}
           <td>${i.serialized ? 'לפי מספר סידורי' : 'כמותי'}</td>
           <td class="num">${i.total}</td><td class="num">${i.assigned}</td>
@@ -2711,7 +2706,7 @@ async function renderInventory() {
 
   view.innerHTML = html`
     <h1>מלאי המחסן</h1>
-    <p class="sub">המלאי הזמין מתעדכן אוטומטית בכל חתימה וזיכוי. המלאי הכללי כולל את כל הציוד, וממנו נגזרות שאר הלשוניות: תפזורת (מה בחתימת חיילים), בלאי וציוד מחלקתי.</p>
+    <p class="sub">המלאי הזמין מתעדכן אוטומטית בכל חתימה וזיכוי. המלאי הכללי כולל את כל הציוד, וממנו נגזרות שאר הלשוניות: תפזורת (ציוד כללי בלי קטגוריה ובלי שיוך), בלאי וציוד מחלקתי.</p>
     <div class="panel inv-toolbar">
       <label style="flex:1 1 320px">חיפוש פריט
         <input id="inv-search" type="search" placeholder="הקלידו שם פריט, קטגוריה או מחלקה" autocomplete="off">
@@ -2720,7 +2715,7 @@ async function renderInventory() {
     </div>
     <nav class="inv-tabs" role="tablist">
       <button type="button" role="tab" data-tab="inv-general">📦 מלאי כללי <span>${general.length}</span></button>
-      <button type="button" role="tab" data-tab="inv-spread">📤 תפזורת <span>${spreadQty}</span></button>
+      <button type="button" role="tab" data-tab="inv-spread">🧺 תפזורת <span>${spread.length}</span></button>
       <button type="button" role="tab" data-tab="inv-wear">🔧 בלאי <span>${wearQty}</span></button>
       <button type="button" role="tab" data-tab="inv-units">🏷️ ציוד מחלקתי <span>${unitTotal}</span></button>
     </nav>
@@ -2733,15 +2728,9 @@ async function renderInventory() {
     </section>
 
     <section class="panel inv-section" id="inv-spread" style="margin-top:16px">
-      <h2>📤 תפזורת <span class="sub inv-section-count" data-count-for="inv-spread"></span></h2>
-      <p class="sub" style="margin-top:0">הציוד שנמצא בחתימת חיילים, לפי פריט ומחלקה: סה"כ ${spreadQty} יחידות. לחצו על שורה כדי לראות אצל מי.</p>
-      ${spread.length ? html`<table class="inv-table">
-        <thead><tr><th>פריט</th><th>קטגוריה</th><th class="num">בחתימה</th><th class="num">חיילים</th><th>לפי מחלקה</th></tr></thead>
-        <tbody>${spread.map((e) => html`<tr class="clickable" data-href="#/item/${e.item_id}" data-text="${normalize(`${e.name} ${e.category} ${e.by.map((b) => b.platoon_name).join(' ')}`)}">
-          <td>${e.item_platoon_id ? html`<span class="badge dedicated">ייעודי</span> ` : ''}${e.name}</td><td>${e.category}</td>
-          <td class="num"><b>${e.quantity}</b></td><td class="num">${e.soldiers}</td>
-          <td><div class="spread-by">${e.by.map((b) => html`<a class="spread-chip" href="#/platoon/${b.platoon_id}">${b.platoon_name} <b>${b.quantity}</b></a>`)}</div></td>
-        </tr>`)}</tbody></table>` : raw('<div class="empty">אין ציוד בחתימת חיילים</div>')}
+      <h2>🧺 תפזורת <span class="sub inv-section-count" data-count-for="inv-spread"></span></h2>
+      <p class="sub" style="margin-top:0">ציוד כללי שאין לו קטגוריה ואין לו שיוך למחלקה. כדי להוציא פריט מהתפזורת, נותנים לו קטגוריה ב"עריכה".</p>
+      ${spread.length ? itemTable(spread) : raw('<div class="empty">אין פריטים בתפזורת</div>')}
       <div class="empty" data-none hidden>אין פריטים מתאימים בתפזורת</div>
     </section>
 
