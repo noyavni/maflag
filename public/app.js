@@ -1922,7 +1922,8 @@ async function renderSoldier(soldierId) {
               </div>
             </label>
             <label id="qty-wrap">כמות<input name="quantity" type="number" min="1" value="1"></label>
-            <label id="serial-wrap" hidden>מספר סידורי<select name="serial"></select></label>
+            <label id="serial-wrap" hidden>מספר סידורי<input name="serial" list="serial-opts" placeholder="הקלידו או בחרו מהרשימה" autocomplete="off" inputmode="text"></label>
+            <datalist id="serial-opts"></datalist>
           </div>
           <div class="actions"><button type="submit" class="secondary">הוסף לרשימה</button></div>
         </form>
@@ -2028,8 +2029,8 @@ async function renderSoldier(soldierId) {
       const serials = await serialsOf(item.id);
       serialLists[item.id] = serials;
       const taken = new Set(cart.filter((c) => c.item_id === item.id).map((c) => c.serial));
-      serialSelect.innerHTML = serials.filter((x) => !taken.has(x)).map((x) => `<option>${esc(x)}</option>`).join('');
-      if (wantedSerial) serialSelect.value = wantedSerial;
+      document.getElementById('serial-opts').innerHTML = serials.filter((x) => !taken.has(x)).map((x) => `<option value="${esc(x)}">`).join('');
+      serialSelect.value = wantedSerial ?? '';
       wantedSerial = null;
     }
   });
@@ -2059,11 +2060,20 @@ async function renderSoldier(soldierId) {
       const serialized = signable.filter((i) => i.serialized && i.available > 0);
       const lists = await Promise.all(serialized.map((i) => serialsOf(i.id)));
       if (seq !== searchSeq || document.activeElement !== search) return; // בוטל בינתיים
+      const words = q.split(' ');
       serialized.forEach((i, k) => lists[k]
-        .filter((sn) => normalize(sn).includes(q) && !inCart.has(sn))
+        .filter((sn) => {
+          if (inCart.has(sn)) return false;
+          const n = normalize(sn);
+          const text = normalize(`${i.name} ${i.category}`);
+          // מספר צ' מלא או חלקי, ואפשר בצירוף שם הפריט (למשל "רובה 0951")
+          return words.some((w) => w.length >= 2 && n.includes(w)) && words.every((w) => n.includes(w) || text.includes(w));
+        })
         .slice(0, 8)
         .forEach((sn) => options.push({ item: i, serial: sn })));
     }
+    // הקלדה של מספר (או צירוף שיש בו ספרה): התאמות מספר צ' קודמות לשמות הפריטים
+    if (/\d/.test(q)) options.sort((a, b) => !!b.serial - !!a.serial);
     options = options.slice(0, 40);
     active = options.findIndex((o) => o.item.available > 0);
     drawList();
@@ -2223,8 +2233,24 @@ async function renderSoldier(soldierId) {
     const item = itemById[itemSelect.value];
     if (!item) return;
     if (item.serialized) {
-      const serial = serialSelect.value;
-      if (!serial) return toast('אין יחידות זמינות לפריט זה', true);
+      // מספר צ' מוקלד: התאמה מלאה, או חלק מהמספר שמתאים ליחידה זמינה אחת בלבד
+      const typed = normalize(serialSelect.value);
+      const taken = new Set(cart.filter((c) => c.item_id === item.id).map((c) => c.serial));
+      const free = (serialLists[item.id] ?? []).filter((x) => !taken.has(x));
+      if (!free.length) return toast('אין יחידות זמינות לפריט זה', true);
+      if (!typed) { serialSelect.focus(); return toast(`הקלידו מספר צ' של ${item.name}, או בחרו מהרשימה`, true); }
+      const exact = free.find((x) => normalize(x) === typed);
+      const partial = free.filter((x) => normalize(x).includes(typed));
+      const serial = exact ?? (partial.length === 1 ? partial[0] : null);
+      if (!serial) {
+        const unit = item.units?.find((u) => normalize(u.serial) === typed);
+        serialSelect.focus();
+        if (partial.length > 1) return toast(`יש ${partial.length} יחידות שמתאימות ל-${serialSelect.value}: ${partial.slice(0, 5).join(', ')}${partial.length > 5 ? '…' : ''}. הקלידו עוד ספרות`, true);
+        if (taken.has(unit?.serial)) return toast(`צ' ${unit.serial} כבר ברשימת ההחתמה`, true);
+        if (unit?.holder) return toast(`${item.name} צ' ${unit.serial} כבר חתום על ${unit.holder}`, true);
+        if (unit?.worn) return toast(`${item.name} צ' ${unit.serial} בבלאי וממתין להחלפה`, true);
+        return toast(`לא נמצא ${item.name} זמין עם מספר צ' ${serialSelect.value}`, true);
+      }
       cart.push({ item_id: item.id, name: item.name, serial, quantity: 1 });
     } else {
       const qty = Number(lineForm.quantity.value);
