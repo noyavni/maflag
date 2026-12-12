@@ -1190,7 +1190,10 @@ async function refillDialog(id, after) {
       ${r.shipments.length ? html`<div class="rf-shipments"><h3>🚚 יצא למחלקה</h3>${r.shipments.map((s) => html`<div class="rf-shipment ${s.received_at ? 'done' : 'pending'}">
           <div><b>${fmtDate(s.created_at)}</b>${s.created_by_name ? ` · ע"י ${s.created_by_name}` : ''}
             <div class="sub" style="margin:0">${s.lines.map((l) => `${l.name}${l.quantity > 1 ? ` × ${l.quantity}` : ''}`).join(', ')}</div></div>
-          ${s.received_at ? html`<span class="rf-ship done">✓ הסמל אישר הגעה · ${fmtDate(s.received_at)}</span>` : html`<span class="rf-ship pending">⏳ ממתין לאישור הסמל</span>`}
+          ${s.received_at ? html`<span class="rf-ship done">✓ הסמל אישר הגעה · ${fmtDate(s.received_at)}</span>` : html`<div class="rf-ship-wait">
+            <span class="rf-ship pending">⏳ ממתין לאישור הסמל</span>
+            ${s.resent_count ? html`<div class="sub" style="margin:2px 0 0">נשלח שוב ${s.resent_count === 1 ? 'פעם אחת' : `${s.resent_count} פעמים`} · אחרונה ${fmtDate(s.last_resent_at)}</div>` : ''}
+            ${!READ_ONLY && r.soldier_id ? html`<button type="button" class="small secondary" data-rf-resend="${s.id}">📤 שליחה חוזרת לסמל</button>` : ''}</div>`}
         </div>`)}</div>` : ''}
       ${!READ_ONLY && r.waiting_purchase ? html`<p class="sub">🛒 ${r.waiting_purchase === 1 ? 'פריט אחד ממתין' : `${r.waiting_purchase} פריטים ממתינים`} לקנייה – ייצאו למחלקה אחרי שיסומנו "נקנה".</p>` : ''}
       <div class="actions" style="margin-top:14px">
@@ -1286,6 +1289,16 @@ async function refillDialog(id, after) {
         done();
       } catch (err) { toast(err.message, true); render(); }
     }));
+    // "בדרך אליך" – שליחה חוזרת עד שהסמל מאשר הגעה
+    all('[data-rf-resend]').forEach((b) => b.addEventListener('click', () => guarded(b, async () => {
+      try {
+        const out = await api(`/refill-shipments/${b.dataset.rfResend}/resend`, { method: 'POST' });
+        r = out.request;
+        modal.classList.remove('wide');
+        showMessageResult('🚚 בדרך אליך – נשלח שוב לסמל', out.message);
+        done();
+      } catch (err) { toast(err.message, true); }
+    })));
     $('[data-rf-msg]')?.addEventListener('click', (e) => guarded(e.currentTarget, async () => {
       try {
         const { message } = await api(`/refills/${r.id}/message`, { method: 'POST' });

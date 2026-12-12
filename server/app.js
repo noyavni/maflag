@@ -284,6 +284,13 @@ export function createApp({ db, notifier, secureCookies = false, publicUrl = '',
     const message = soldier ? await sendToSoldier(req, soldier, body) : null;
     res.status(201).json({ request, shipment, message: message ? { ...message, refill_url: refillUrl(req, request) } : null });
   });
+  api.post('/refill-shipments/:id/resend', async (req, res) => {
+    const { request, shipment } = store.resendShipment(req.user, id(req));
+    if (!request.soldier_id) return res.status(400).json({ error: 'החייל שקיבל את הבקשה כבר לא במערכת' });
+    const soldier = store.getSoldier(request.soldier_id);
+    const message = await sendToSoldier(req, soldier, buildRefillShipMessage(request, shipment, refillUrl(req, request), { sender: req.user?.display_name }));
+    res.status(201).json({ request, shipment, message: { ...message, refill_url: refillUrl(req, request) } });
+  });
   api.get('/refills', (req, res) => res.json(store.listRefills({ open: req.query.open === '1' })));
   api.get('/refills/:id', (req, res) => res.json(store.getRefill(id(req))));
   api.post('/refills/:id/answer', (req, res) => res.json(store.answerRefill(req.user, id(req), req.body?.text, req.body?.kind)));

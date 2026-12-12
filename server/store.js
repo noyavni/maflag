@@ -1668,6 +1668,21 @@ export function createStore(db) {
       return { request, shipment: request.shipments.find((s) => s.id === shipmentId) };
     },
 
+    /** שליחה חוזרת של "בדרך אליך" – אפשרית רק עד שהסמל מאשר שהציוד הגיע. */
+    resendShipment(actor, shipmentId) {
+      const s = q('SELECT * FROM refill_shipments WHERE id = ?').get(Number(shipmentId));
+      if (!s) throw new ValidationError('המשלוח לא נמצא', 404);
+      const r = store._refillRow(s.request_id);
+      if (s.received_at) throw new ValidationError('הסמל כבר אישר שהציוד הגיע – אין צורך לשלוח שוב', 409);
+      tx(db, () => {
+        q(`UPDATE refill_shipments SET resent_count = resent_count + 1, last_resent_at = strftime('%Y-%m-%d %H:%M:%f', 'now') WHERE id = ?`).run(s.id);
+        audit(actor, 'refill_sent', { soldier_id: r.soldier_id,
+          details: `🚚 מלא מחדש – ${r.platoon_name}: נשלחה שוב הודעת "בדרך אליך" ל${r.soldier_name ?? 'הסמל'} (פעם ${s.resent_count + 2}) – ממתין לאישור הגעה` });
+      });
+      const request = store.getRefill(r.id);
+      return { request, shipment: request.shipments.find((x) => x.id === s.id) };
+    },
+
     /** הסמל אישר בקישור שהציוד הגיע (כמו חייל שמאשר חתימה). */
     sergeantConfirmArrived(token, shipmentId) {
       const r = token && q('SELECT id, soldier_id, soldier_name, platoon_name FROM refill_requests WHERE token = ?').get(String(token));

@@ -245,7 +245,9 @@ CREATE TABLE IF NOT EXISTS refill_shipments (
   request_id      INTEGER NOT NULL,
   created_at      TEXT NOT NULL DEFAULT (strftime('%Y-%m-%d %H:%M:%f', 'now')),
   created_by      INTEGER,
-  received_at     TEXT                         -- הסמל אישר בקישור שהציוד הגיע
+  received_at     TEXT,                        -- הסמל אישר בקישור שהציוד הגיע
+  resent_count    INTEGER NOT NULL DEFAULT 0,  -- כמה פעמים נשלחה שוב ההודעה (עד שמתקבל אישור)
+  last_resent_at  TEXT
 );
 CREATE INDEX IF NOT EXISTS ix_refill_ship_request ON refill_shipments(request_id);
 
@@ -351,6 +353,9 @@ function migrate(db) {
   if (!refillLineCols.includes('for_soldier_name')) db.exec('ALTER TABLE refill_lines ADD COLUMN for_soldier_name TEXT');
   if (!refillLineCols.includes('kind')) db.exec('ALTER TABLE refill_lines ADD COLUMN kind TEXT');
   if (!refillLineCols.includes('shipment_id')) db.exec('ALTER TABLE refill_lines ADD COLUMN shipment_id INTEGER');
+  const shipCols = db.prepare('PRAGMA table_info(refill_shipments)').all().map((c) => c.name);
+  if (!shipCols.includes('resent_count')) db.exec('ALTER TABLE refill_shipments ADD COLUMN resent_count INTEGER NOT NULL DEFAULT 0');
+  if (!shipCols.includes('last_resent_at')) db.exec('ALTER TABLE refill_shipments ADD COLUMN last_resent_at TEXT');
   const refillCols = db.prepare('PRAGMA table_info(refill_requests)').all().map((c) => c.name);
   if (!refillCols.includes('kind')) db.exec('ALTER TABLE refill_requests ADD COLUMN kind TEXT');
   // התראות: סוג חדש (מלא מחדש מבצעי) – SQLite לא משנה CHECK קיים, לכן בונים את הטבלה מחדש ושומרים את ההיסטוריה

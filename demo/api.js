@@ -183,6 +183,13 @@ export function createDemoApi({ confirmBase, shared = false, persistLocal = true
     const message = soldier ? sendToSoldier(ctx, soldier, buildRefillShipMessage(request, shipment, refillUrl(request), { sender: ctx.user?.display_name })) : null;
     return [201, { request, shipment, message: message ? { ...message, refill_url: refillUrl(request) } : null }];
   });
+  add('POST', '/refill-shipments/:id/resend', (ctx, b, id) => {
+    const { request, shipment } = store.resendShipment(ctx.user, id);
+    if (!request.soldier_id) return [400, { error: 'החייל שקיבל את הבקשה כבר לא במערכת' }];
+    const soldier = store.getSoldier(request.soldier_id);
+    const message = sendToSoldier(ctx, soldier, buildRefillShipMessage(request, shipment, refillUrl(request), { sender: ctx.user?.display_name }));
+    return [201, { request, shipment, message: { ...message, refill_url: refillUrl(request) } }];
+  });
   add('GET', '/refills', (ctx, b, id, qs) => store.listRefills({ open: qs.get('open') === '1' }));
   add('GET', '/refills/:id', (ctx, b, id) => store.getRefill(id));
   add('POST', '/refills/:id/answer', (ctx, b, id) => store.answerRefill(ctx.user, id, b?.text, b?.kind));

@@ -1387,6 +1387,15 @@ test('on the way ("בדרך אליך"): ready items go out to the platoon, the s
   const otherUrl = other.message.refill_url ?? sent.at(-1).body.match(/http\S+\/r\/\S+/)[0];
   const bad = await fetch(otherUrl, { method: 'POST', redirect: 'manual', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: `arrived=${out.data.shipment.id}` });
   assert.equal(bad.status, 404);
+  // שליחה חוזרת עד שמתקבל אישור
+  sent.length = 0;
+  const again = await operator(`/refill-shipments/${out.data.shipment.id}/resend`, { method: 'POST' });
+  assert.equal(again.status, 201);
+  assert.ok(again.data.message.body.includes('בדרך אליך') && again.data.message.body.includes(url));
+  assert.equal(again.data.shipment.resent_count, 1);
+  assert.ok(again.data.shipment.last_resent_at);
+  assert.equal(sent.length, 1);
+  assert.equal((await operator(`/refill-shipments/${out.data.shipment.id}/resend`, { method: 'POST' })).data.shipment.resent_count, 2);
   // הסמל מאשר שהגיע
   const ok = await form({ arrived: String(out.data.shipment.id) });
   assert.equal(ok.status, 303);
@@ -1397,6 +1406,9 @@ test('on the way ("בדרך אליך"): ready items go out to the platoon, the s
   assert.doesNotMatch(page, /name="arrived"/);
   req = (await admin(`/refills/${r.id}`)).data;
   assert.ok(req.shipments[0].received_at);
+  // אחרי האישור – אין שליחה חוזרת
+  assert.equal((await operator(`/refill-shipments/${out.data.shipment.id}/resend`, { method: 'POST' })).status, 409);
+  assert.equal((await operator('/refill-shipments/99999/resend', { method: 'POST' })).status, 404);
   // אישור כפול – לא משנה כלום
   assert.equal((await form({ arrived: String(out.data.shipment.id) })).status, 303);
   // הפריט שנקנה עבור החייל: אחרי תשלום וקנייה – יוצא במשלוח שני ומסומן "הועבר למחלקה"
