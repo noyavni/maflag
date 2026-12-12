@@ -2675,17 +2675,21 @@ async function renderInventory() {
   const [items, platoons, wear] = await Promise.all([api('/items'), api('/platoons'), api('/wear')]);
   const isAdmin = !READ_ONLY;
   const wearQty = wear.items.reduce((n, w) => n + w.quantity, 0); // מלאי: לכל המשתמשים אותן הרשאות כמו למנהל (חוץ מתצוגה בלבד)
-  const general = items.filter((i) => !i.platoon_id);
+  // המלאי הכללי כולל גם את הציוד הייעודי של המחלקות (מסומן "ייעודי"), ובנוסף יש פירוט לפי מחלקה
+  const general = items;
+  const dedicatedCount = items.filter((i) => i.platoon_id).length;
   const units = platoons.map((p) => ({ ...p, items: items.filter((i) => i.platoon_id === p.id) }));
   const unitTotal = units.reduce((n, u) => n + u.items.length, 0);
 
-  const itemTable = (list, id = '') => html`
+  const itemTable = (list, id = '', withOwner = false) => html`
     <table class="inv-table" ${raw(id ? `id="${id}"` : '')}>
-      <thead><tr><th>פריט</th><th>קטגוריה</th><th>ניהול</th><th class="num">סה"כ</th><th class="num">בחתימה</th><th class="num">בבלאי</th><th class="num">זמין</th>${isAdmin ? html`<th></th>` : ''}</tr></thead>
+      <thead><tr><th>פריט</th><th>קטגוריה</th>${withOwner ? html`<th>שיוך</th>` : ''}<th>ניהול</th><th class="num">סה"כ</th><th class="num">בחתימה</th><th class="num">בבלאי</th><th class="num">זמין</th>${isAdmin ? html`<th></th>` : ''}</tr></thead>
       <tbody>
       ${list.map((i) => html`
         <tr class="clickable ${stockRowClass(i)}" data-href="#/item/${i.id}" data-text="${normalize(`${i.name} ${i.category} ${i.platoon_name ?? 'כללי'} ${{ out: 'אזל', low: 'נמוך' }[stockLevelOf(i)] ?? ''}`)}">
-          <td>${i.name}</td><td>${i.category}</td><td>${i.serialized ? 'לפי מספר סידורי' : 'כמותי'}</td>
+          <td>${i.platoon_id && withOwner ? html`<span class="badge dedicated">ייעודי</span> ` : ''}${i.name}</td><td>${i.category}</td>
+          ${withOwner ? html`<td>${i.platoon_id ? html`<a href="#/platoon/${i.platoon_id}">${i.platoon_name}</a>` : html`<span class="sub" style="margin:0">כללי</span>`}</td>` : ''}
+          <td>${i.serialized ? 'לפי מספר סידורי' : 'כמותי'}</td>
           <td class="num">${i.total}</td><td class="num">${i.assigned}</td>
           <td class="num">${i.worn ? html`<span class="wear-chip" title="ממתין להחלפה">🔧 ${i.worn}</span>` : '—'}</td>
           <td class="num">${stockCell(i)}</td>
@@ -2698,7 +2702,7 @@ async function renderInventory() {
 
   view.innerHTML = html`
     <h1>מלאי המחסן</h1>
-    <p class="sub">המלאי הזמין מתעדכן אוטומטית בכל חתימה וזיכוי. המלאי מחולק למלאי כללי (לכל היחידות) ולציוד מחלקתי (ייעודי לכל מחלקה).</p>
+    <p class="sub">המלאי הזמין מתעדכן אוטומטית בכל חתימה וזיכוי. המלאי הכללי כולל את כל הציוד, גם את הציוד הייעודי של המחלקות (מסומן "ייעודי"). מתחתיו יש פירוט של הציוד הייעודי לפי מחלקה.</p>
     <div class="panel inv-toolbar">
       <label style="flex:1 1 320px">חיפוש פריט
         <input id="inv-search" type="search" placeholder="הקלידו שם פריט, קטגוריה או מחלקה" autocomplete="off">
@@ -2713,14 +2717,14 @@ async function renderInventory() {
 
     <section class="panel inv-section" id="inv-general" style="margin-top:16px">
       <h2>מלאי כללי <span class="sub inv-section-count" data-count-for="inv-general"></span></h2>
-      <p class="sub" style="margin-top:0">ציוד של הפלוגה שכל חייל, מכל מחלקה, יכול לחתום עליו.</p>
-      ${general.length ? itemTable(general, 'inv-table') : raw('<div class="empty">אין פריטים במלאי הכללי</div>')}
+      <p class="sub" style="margin-top:0">כל הציוד של הפלוגה. ${dedicatedCount ? `${dedicatedCount} פריטים מסומנים "ייעודי": הם שייכים למחלקה, ורק חיילי המחלקה יכולים לחתום עליהם.` : 'על ציוד כללי כל חייל, מכל מחלקה, יכול לחתום.'}</p>
+      ${general.length ? itemTable(general, 'inv-table', true) : raw('<div class="empty">אין פריטים במלאי</div>')}
       <div class="empty" data-none hidden>אין פריטים מתאימים במלאי הכללי</div>
     </section>
 
     <section class="panel inv-section" id="inv-units" style="margin-top:16px">
-      <h2>ציוד מחלקתי <span class="sub inv-section-count" data-count-for="inv-units"></span></h2>
-      <p class="sub" style="margin-top:0">ציוד ייעודי של כל מחלקה, בנפרד מהמלאי הכללי. רק חיילי המחלקה יכולים לחתום עליו.</p>
+      <h2>ציוד מחלקתי – לפי מחלקה <span class="sub inv-section-count" data-count-for="inv-units"></span></h2>
+      <p class="sub" style="margin-top:0">הציוד הייעודי של כל מחלקה. הוא נכלל גם במלאי הכללי שלמעלה, ורק חיילי המחלקה יכולים לחתום עליו.</p>
       ${units.map((u) => html`
         <div class="unit-group" data-unit-group>
           <div class="unit-group-head">
