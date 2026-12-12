@@ -2694,20 +2694,47 @@ function showInstallBanner() {
 }
 
 // ---------- טופס פריט חדש (משותף לעמוד המלאי ולעמוד היחידה) ----------
+/**
+ * בחירת קטגוריה מתוך הקטגוריות הקיימות (וציוד לוחם / ציוד לוגיסטי), או "קטגוריה חדשה" בהקלדה.
+ * הערך הנבחר נשמר בשדה מוסתר בשם category – מחברים עם bindCategoryPicker(form).
+ */
+function categoryPicker(categories, current, label = 'קטגוריה') {
+  const cats = withMainCategories([...categories, current]);
+  return html`
+    <label>${label}<select name="category_pick" data-cat-pick>
+      ${cats.map((c) => html`<option value="${c}" ${c === current ? 'selected' : ''}>${c === 'כללי' ? 'כללי (תפזורת)' : c}</option>`)}
+      <option value="__new">➕ קטגוריה חדשה…</option>
+    </select></label>
+    <label data-cat-new hidden>שם הקטגוריה החדשה<input name="category_new" maxlength="40" autocomplete="off"></label>
+    <input type="hidden" name="category" value="${current}">`;
+}
+function bindCategoryPicker(form) {
+  const pick = form.category_pick;
+  const sync = () => {
+    const isNew = pick.value === '__new';
+    form.querySelector('[data-cat-new]').hidden = !isNew;
+    form.category_new.required = isNew;
+    form.category.value = isNew ? form.category_new.value.trim() : pick.value;
+  };
+  pick.addEventListener('change', () => { sync(); if (pick.value === '__new') form.category_new.focus(); });
+  form.category_new.addEventListener('input', sync);
+  sync();
+}
+
 function newItemFields(categories, platoonSelect = '', defaultCategory = 'כללי') {
   return html`
     <div class="row">
       <label style="flex:2">שם הפריט<input name="name" required></label>
-      <label>קטגוריה<input name="category" list="cats" placeholder="${defaultCategory}"></label>
+      ${categoryPicker(categories, defaultCategory)}
       <label>אופן ניהול<select name="serialized"><option value="">כמותי</option><option value="1">לפי מספר סידורי</option></select></label>
       ${raw(platoonSelect)}
     </div>
-    <datalist id="cats">${withMainCategories(categories).map((c) => html`<option value="${c}">`)}</datalist>
     <label data-new="qty">כמות התחלתית<input name="quantity" type="number" min="0" value="0"></label>
     <label data-new="serials" hidden>מספרים סידוריים (מופרדים בפסיק, רווח או שורה חדשה)<textarea name="serials" rows="3"></textarea></label>`;
 }
 
 function bindNewItemForm(form, fixed, done) {
+  bindCategoryPicker(form);
   form.serialized.addEventListener('change', () => {
     form.querySelector('[data-new=qty]').hidden = !!form.serialized.value;
     form.querySelector('[data-new=serials]').hidden = !form.serialized.value;
@@ -2717,7 +2744,7 @@ function bindNewItemForm(form, fixed, done) {
     const d = formData(form);
     try {
       await api('/items', { method: 'POST', body: {
-        name: d.name, category: d.category || form.category.placeholder, serialized: !!d.serialized, quantity: Number(d.quantity) || 0, serials: d.serials,
+        name: d.name, category: form.category.value || 'כללי', serialized: !!d.serialized, quantity: Number(d.quantity) || 0, serials: d.serials,
         platoon_id: Number(d.platoon_id) || null, ...fixed,
       } });
       toast(`הפריט ${d.name} נוסף`);
@@ -2737,8 +2764,7 @@ async function editItemDialog(item, after) {
     <h2>עריכת פריט</h2>
     <form id="edit-item" class="stack">
       <label>שם הפריט<input name="name" required maxlength="80" value="${item.name}"></label>
-      <label>קטגוריה<input name="category" list="edit-cats" maxlength="40" value="${item.category}"></label>
-      <datalist id="edit-cats">${withMainCategories(items.map((i) => i.category)).map((c) => html`<option value="${c}">`)}</datalist>
+      ${categoryPicker(items.map((i) => i.category), item.category, 'קטגוריה (העברה לקטגוריה אחרת)')}
       <label>שיוך
         <select name="platoon_id">
           <option value="">מלאי כללי – כל המחלקות יכולות לחתום</option>
@@ -2751,12 +2777,13 @@ async function editItemDialog(item, after) {
       <div class="actions"><button type="submit">שמירת שינויים</button><button type="button" class="secondary" data-close>ביטול</button></div>
     </form>`);
   const form = document.getElementById('edit-item');
+  bindCategoryPicker(form);
   form.name.select();
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
     const d = formData(form);
     try {
-      const updated = await api('/items/' + item.id, { method: 'PUT', body: { name: d.name, category: d.category, platoon_id: Number(d.platoon_id) || null } });
+      const updated = await api('/items/' + item.id, { method: 'PUT', body: { name: d.name, category: form.category.value, platoon_id: Number(d.platoon_id) || null } });
       modal.close();
       toast(`${updated.name} עודכן`);
       after(updated);
@@ -2807,6 +2834,7 @@ async function renderInventory() {
   const wearQty = wear.items.reduce((n, w) => n + w.quantity, 0); // מלאי: לכל המשתמשים אותן הרשאות כמו למנהל (חוץ מתצוגה בלבד)
   // המלאי הכללי כולל גם את הציוד הייעודי של המחלקות (מסומן "ייעודי"), ובנוסף יש פירוט לפי מחלקה
   const general = items;
+  const allCats = withMainCategories(items.map((i) => i.category));
   const mainCats = MAIN_CATEGORIES.map((c) => ({ ...c, items: items.filter((i) => i.category === c.name) }));
   const dedicatedCount = items.filter((i) => i.platoon_id).length;
   const units = platoons.map((p) => ({ ...p, items: items.filter((i) => i.platoon_id === p.id) }));
@@ -2818,7 +2846,10 @@ async function renderInventory() {
       <tbody>
       ${list.map((i) => html`
         <tr class="clickable ${stockRowClass(i)}" data-href="#/item/${i.id}" data-item="${i.id}" data-text="${normalize(`${i.name} ${i.category} ${isLoose(i) ? 'תפזורת' : ''} ${i.platoon_name ?? 'כללי'} ${{ out: 'אזל', low: 'נמוך' }[stockLevelOf(i)] ?? ''}`)}">
-          <td>${i.platoon_id && withOwner ? html`<span class="badge dedicated">ייעודי</span> ` : ''}${i.name}${i.serialized ? html`<div class="serial-hits" hidden></div>` : ''}</td><td>${isLoose(i) ? html`<span class="sub" style="margin:0">🧺 תפזורת</span>` : i.category}</td>
+          <td>${i.platoon_id && withOwner ? html`<span class="badge dedicated">ייעודי</span> ` : ''}${i.name}${i.serialized ? html`<div class="serial-hits" hidden></div>` : ''}</td><td>${isAdmin ? html`<select class="cat-inline" data-cat-item="${i.id}" title="העברה לקטגוריה אחרת" aria-label="קטגוריה של ${i.name}">
+            ${allCats.map((c) => html`<option value="${c}" ${c === i.category ? 'selected' : ''}>${c === 'כללי' ? 'כללי (תפזורת)' : c}</option>`)}
+            <option value="__new">➕ קטגוריה חדשה…</option></select>`
+            : isLoose(i) ? html`<span class="sub" style="margin:0">🧺 תפזורת</span>` : i.category}</td>
           ${withOwner ? html`<td>${i.platoon_id ? html`<a href="#/platoon/${i.platoon_id}">${i.platoon_name}</a>` : html`<span class="sub" style="margin:0">כללי</span>`}</td>` : ''}
           <td>${i.serialized ? 'לפי מספר סידורי' : 'כמותי'}</td>
           <td class="num">${i.total}</td><td class="num">${i.assigned}</td>
@@ -2962,6 +2993,22 @@ async function renderInventory() {
   bindNewItemForm(document.getElementById('add-item'), {}, renderInventory);
   bindWearActions(renderInventory);
   document.getElementById('cat-rename').addEventListener('click', () => renameCategoryDialog(items, renderInventory));
+  // העברת פריט לקטגוריה ישירות מהטבלה
+  view.querySelectorAll('[data-cat-item]').forEach((sel) => {
+    const item = items.find((i) => i.id === Number(sel.dataset.catItem));
+    sel.addEventListener('change', async () => {
+      let category = sel.value;
+      if (category === '__new') {
+        category = (await askText(`קטגוריה חדשה ל${item.name}`, 'שם הקטגוריה'))?.trim();
+        if (!category) { sel.value = item.category; return; }
+      }
+      try {
+        await api('/items/' + item.id, { method: 'PUT', body: { category } });
+        toast(`${item.name} הועבר לקטגוריה ${category}`);
+        renderInventory();
+      } catch (err) { toast(err.message, true); sel.value = item.category; }
+    });
+  });
   view.querySelectorAll('[data-add-to-cat]').forEach((b) => b.addEventListener('click', () => addToCategoryDialog(b.dataset.addToCat, items, renderInventory)));
   document.getElementById('inv-wear-add')?.addEventListener('click', () => {
     openModal(html`<h2>🔧 סימון בלאי</h2>

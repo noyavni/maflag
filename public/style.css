@@ -703,3 +703,7 @@ dialog.wide { width: min(860px, 96vw); }
 .cat-add-row { display: flex; gap: 8px; align-items: center; padding: 8px 10px; border-bottom: 1px solid var(--line); font-weight: normal; cursor: pointer; }
 .cat-add-row:last-child { border-bottom: 0; }
 .cat-add-row span:nth-of-type(2) { margin-inline-start: auto !important; }
+
+/* העברת פריט לקטגוריה מתוך טבלת המלאי */
+.cat-inline { padding: 3px 6px; font-size: .9rem; max-width: 170px; background: transparent; border: 1px dashed var(--line); }
+.cat-inline:hover, .cat-inline:focus { border-style: solid; border-color: var(--accent); background: var(--surface); }
