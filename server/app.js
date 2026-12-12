@@ -232,6 +232,7 @@ export function createApp({ db, notifier, secureCookies = false, publicUrl = '',
   api.get('/items/:id', (req, res) => res.json(store.getItem(id(req))));
   api.get('/items/:id/available-serials', (req, res) => res.json(store.availableSerials(id(req))));
   api.delete('/items/:id', (req, res) => { store.deleteItem(req.user, id(req), req.body?.reason); res.status(204).end(); });
+  api.post('/items/category', (req, res) => res.json(store.setItemsCategory(req.user, req.body?.ids, req.body?.category)));
   api.post('/categories/rename', (req, res) => res.json(store.renameCategory(req.user, req.body?.from, req.body?.to)));
   api.put('/items/:id', (req, res) => res.json(store.updateItem(req.user, id(req), req.body ?? {})));
   api.post('/items/:id/stock', (req, res) => res.json(store.adjustStock(req.user, id(req), req.body)));

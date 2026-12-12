@@ -621,6 +621,25 @@ export function createStore(db) {
     },
 
 
+    /** העברת כמה פריטים לקטגוריה אחת. */
+    setItemsCategory(actor, ids, category) {
+      const name = String(category ?? '').trim();
+      if (!name) throw new ValidationError('יש לבחור קטגוריה');
+      if (name.length > 40) throw new ValidationError('שם הקטגוריה ארוך מדי (עד 40 תווים)');
+      if (!Array.isArray(ids) || !ids.length) throw new ValidationError('לא נבחרו פריטים');
+      return tx(db, () => {
+        const moved = [];
+        for (const id of ids) {
+          const item = requireItem(Number(id));
+          if (item.category === name) continue;
+          q('UPDATE items SET category = ? WHERE id = ?').run(name, item.id);
+          moved.push(item.name);
+        }
+        if (moved.length) audit(actor, 'item_update', { details: `העברה לקטגוריה ${name}: ${moved.join(', ')}` });
+        return { changed: moved.length, category: name };
+      });
+    },
+
     /** שינוי שם קטגוריה – לכל הפריטים שבה. */
     renameCategory(actor, from, to) {
       const oldName = String(from ?? '').trim();

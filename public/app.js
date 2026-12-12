@@ -2676,7 +2676,7 @@ function newItemFields(categories, platoonSelect = '', defaultCategory = 'כלל
       <label>אופן ניהול<select name="serialized"><option value="">כמותי</option><option value="1">לפי מספר סידורי</option></select></label>
       ${raw(platoonSelect)}
     </div>
-    <datalist id="cats">${categories.map((c) => html`<option value="${c}">`)}</datalist>
+    <datalist id="cats">${withMainCategories(categories).map((c) => html`<option value="${c}">`)}</datalist>
     <label data-new="qty">כמות התחלתית<input name="quantity" type="number" min="0" value="0"></label>
     <label data-new="serials" hidden>מספרים סידוריים (מופרדים בפסיק, רווח או שורה חדשה)<textarea name="serials" rows="3"></textarea></label>`;
 }
@@ -2712,7 +2712,7 @@ async function editItemDialog(item, after) {
     <form id="edit-item" class="stack">
       <label>שם הפריט<input name="name" required maxlength="80" value="${item.name}"></label>
       <label>קטגוריה<input name="category" list="edit-cats" maxlength="40" value="${item.category}"></label>
-      <datalist id="edit-cats">${[...new Set(items.map((i) => i.category))].map((c) => html`<option value="${c}">`)}</datalist>
+      <datalist id="edit-cats">${withMainCategories(items.map((i) => i.category)).map((c) => html`<option value="${c}">`)}</datalist>
       <label>שיוך
         <select name="platoon_id">
           <option value="">מלאי כללי – כל המחלקות יכולות לחתום</option>
@@ -2765,6 +2765,12 @@ function deleteItemFlow(item, after) {
 }
 
 // ---------- מלאי ----------
+/** קטגוריות קבועות במלאי – מוצעות תמיד, ולכל אחת לשונית משלה. */
+const MAIN_CATEGORIES = [
+  { name: 'ציוד לוחם', tab: 'inv-fighter', icon: '🪖', text: 'ציוד אישי של הלוחם.' },
+  { name: 'ציוד לוגיסטי', tab: 'inv-logistic', icon: '🚛', text: 'ציוד לוגיסטי של הפלוגה.' },
+];
+const withMainCategories = (cats) => [...new Set([...MAIN_CATEGORIES.map((c) => c.name), ...cats.filter(Boolean)])];
 /** תפזורת: ציוד כללי בלי קטגוריה (ריק או ברירת המחדל "כללי") ובלי שיוך למחלקה. */
 const isLoose = (i) => !i.platoon_id && (!i.category || i.category.trim() === 'כללי');
 async function renderInventory() {
@@ -2775,6 +2781,7 @@ async function renderInventory() {
   const wearQty = wear.items.reduce((n, w) => n + w.quantity, 0); // מלאי: לכל המשתמשים אותן הרשאות כמו למנהל (חוץ מתצוגה בלבד)
   // המלאי הכללי כולל גם את הציוד הייעודי של המחלקות (מסומן "ייעודי"), ובנוסף יש פירוט לפי מחלקה
   const general = items;
+  const mainCats = MAIN_CATEGORIES.map((c) => ({ ...c, items: items.filter((i) => i.category === c.name) }));
   const dedicatedCount = items.filter((i) => i.platoon_id).length;
   const units = platoons.map((p) => ({ ...p, items: items.filter((i) => i.platoon_id === p.id) }));
   const unitTotal = units.reduce((n, u) => n + u.items.length, 0);
@@ -2800,7 +2807,7 @@ async function renderInventory() {
 
   view.innerHTML = html`
     <h1>מלאי המחסן</h1>
-    <p class="sub">המלאי הזמין מתעדכן אוטומטית בכל חתימה וזיכוי. המלאי הכללי כולל את כל הציוד, וממנו נגזרות שאר הלשוניות: תפזורת (ציוד כללי בלי קטגוריה ובלי שיוך), בלאי וציוד מחלקתי.</p>
+    <p class="sub">המלאי הזמין מתעדכן אוטומטית בכל חתימה וזיכוי. המלאי הכללי כולל את כל הציוד, וממנו נגזרות שאר הלשוניות: ציוד לוחם, ציוד לוגיסטי, תפזורת (ציוד כללי בלי קטגוריה ובלי שיוך), בלאי וציוד מחלקתי.</p>
     <div class="panel inv-toolbar">
       <label style="flex:1 1 320px">חיפוש פריט
         <input id="inv-search" type="search" placeholder="הקלידו שם פריט, קטגוריה, מחלקה או מספר צ'" autocomplete="off">
@@ -2810,6 +2817,7 @@ async function renderInventory() {
     </div>
     <nav class="inv-tabs" role="tablist">
       <button type="button" role="tab" data-tab="inv-general">📦 מלאי כללי <span>${general.length}</span></button>
+      ${mainCats.map((c) => html`<button type="button" role="tab" data-tab="${c.tab}">${c.icon} ${c.name} <span>${c.items.length}</span></button>`)}
       <button type="button" role="tab" data-tab="inv-spread">🧺 תפזורת <span>${spread.length}</span></button>
       <button type="button" role="tab" data-tab="inv-wear">🔧 בלאי <span>${wearQty}</span></button>
       <button type="button" role="tab" data-tab="inv-units">🏷️ ציוד מחלקתי <span>${unitTotal}</span></button>
@@ -2821,6 +2829,16 @@ async function renderInventory() {
       ${general.length ? itemTable(general, 'inv-table', true) : raw('<div class="empty">אין פריטים במלאי</div>')}
       <div class="empty" data-none hidden>אין פריטים מתאימים במלאי הכללי</div>
     </section>
+
+    ${mainCats.map((c) => html`<section class="panel inv-section" id="${c.tab}" style="margin-top:16px">
+      <div class="actions" style="justify-content:space-between;align-items:center">
+        <h2 style="margin:0">${c.icon} ${c.name} <span class="sub inv-section-count" data-count-for="${c.tab}"></span></h2>
+        <button type="button" class="secondary small edit-only" data-add-to-cat="${c.name}">+ הוספת פריטים ל${c.name}</button>
+      </div>
+      <p class="sub">${c.text} כל פריט שהקטגוריה שלו "${c.name}". מוסיפים פריטים בכפתור למעלה, או ב"עריכה" של פריט.</p>
+      ${c.items.length ? itemTable(c.items, '', true) : raw(`<div class="empty">אין עדיין פריטים בקטגוריה ${c.name}</div>`)}
+      <div class="empty" data-none hidden>אין פריטים מתאימים ב${c.name}</div>
+    </section>`)}
 
     <section class="panel inv-section" id="inv-spread" style="margin-top:16px">
       <h2>🧺 תפזורת <span class="sub inv-section-count" data-count-for="inv-spread"></span></h2>
@@ -2865,7 +2883,7 @@ async function renderInventory() {
     </div>`;
   bindRowLinks();
   // לשוניות: מלאי כללי / תפזורת / בלאי / ציוד מחלקתי – כולן נגזרות מהמלאי הכללי
-  const tabs = ['inv-general', 'inv-spread', 'inv-wear', 'inv-units'];
+  const tabs = ['inv-general', ...MAIN_CATEGORIES.map((c) => c.tab), 'inv-spread', 'inv-wear', 'inv-units'];
   const showTab = (id) => {
     if (!tabs.includes(id)) id = 'inv-general';
     sessionStorage.setItem('maflag-inv-tab', id);
@@ -2918,6 +2936,7 @@ async function renderInventory() {
   bindNewItemForm(document.getElementById('add-item'), {}, renderInventory);
   bindWearActions(renderInventory);
   document.getElementById('cat-rename').addEventListener('click', () => renameCategoryDialog(items, renderInventory));
+  view.querySelectorAll('[data-add-to-cat]').forEach((b) => b.addEventListener('click', () => addToCategoryDialog(b.dataset.addToCat, items, renderInventory)));
   document.getElementById('inv-wear-add')?.addEventListener('click', () => {
     openModal(html`<h2>🔧 סימון בלאי</h2>
       <form id="wear-pick" class="stack"><label>פריט<select name="item" required><option value="">בחרו פריט…</option>
@@ -2928,6 +2947,40 @@ async function renderInventory() {
       e.preventDefault();
       try { reportWearDialog(await api('/items/' + e.target.item.value), renderInventory); } catch (err) { toast(err.message, true); }
     });
+  });
+}
+
+/** הוספת כמה פריטים בבת אחת לקטגוריה (למשל "ציוד לוחם"). */
+function addToCategoryDialog(category, items, done) {
+  const list = items.filter((i) => i.category !== category);
+  if (!list.length) return toast(`כל הפריטים כבר בקטגוריה ${category}`);
+  openModal(html`
+    <h2>הוספת פריטים ל${category}</h2>
+    <p class="sub" style="margin-top:0">סמנו את הפריטים שיעברו לקטגוריה "${category}". הקטגוריה הקודמת שלהם מוצגת ליד השם.</p>
+    <form id="cat-add-form" class="stack">
+      <input type="search" id="cat-add-search" placeholder="חיפוש פריט" autocomplete="off">
+      <div class="cat-add-list">
+        ${list.map((i) => html`<label class="cat-add-row" data-text="${normalize(`${i.name} ${i.category} ${i.platoon_name ?? ''}`)}">
+          <input type="checkbox" name="it" value="${i.id}"> <span>${i.name}</span>
+          <span class="sub" style="margin:0">${isLoose(i) ? '🧺 תפזורת' : i.category}${i.platoon_name ? ` · ${i.platoon_name}` : ''}</span></label>`)}
+      </div>
+      <div class="actions"><button type="submit">העברה ל${category}</button><button type="button" class="secondary" data-close>ביטול</button></div>
+    </form>`);
+  const form = document.getElementById('cat-add-form');
+  document.getElementById('cat-add-search').addEventListener('input', (e) => {
+    const words = normalize(e.target.value).split(' ').filter(Boolean);
+    form.querySelectorAll('.cat-add-row').forEach((r) => { r.hidden = !words.every((w) => r.dataset.text.includes(w)); });
+  });
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const ids = [...form.querySelectorAll('input[name=it]:checked')].map((b) => Number(b.value));
+    if (!ids.length) return toast('לא סומנו פריטים', true);
+    try {
+      const r = await api('/items/category', { method: 'POST', body: { ids, category } });
+      modal.close();
+      toast(`${r.changed} פריטים הועברו ל${category}`);
+      done();
+    } catch (err) { toast(err.message, true); }
   });
 }
 
@@ -2943,7 +2996,7 @@ function renameCategoryDialog(items, done) {
         ${cats.map((c) => html`<option value="${c}">${c} (${counts.get(c)} פריטים)</option>`)}
       </select></label>
       <label>שם חדש<input name="to" required maxlength="40" list="cat-names" autocomplete="off"></label>
-      <datalist id="cat-names">${cats.map((c) => html`<option value="${c}">`)}</datalist>
+      <datalist id="cat-names">${withMainCategories(cats).map((c) => html`<option value="${c}">`)}</datalist>
       <p class="sub" style="margin:0" id="cat-hint">השם יתעדכן בכל הפריטים שבקטגוריה. בחירת שם של קטגוריה קיימת תאחד את שתיהן.</p>
       <div class="actions"><button type="submit">שמירה</button><button type="button" class="secondary" data-close>ביטול</button></div>
     </form>`);

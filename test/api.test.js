@@ -1512,3 +1512,15 @@ test('inventory list carries serial numbers (with holder) so the inventory can b
   assert.ok(items.filter((i) => !i.serialized).every((i) => i.units === undefined));
   assert.ok(rifle.units.some((u) => !u.soldier_id));
 });
+
+test('main categories: several items move together into "ציוד לוחם"; journaled', async () => {
+  const items = (await operator('/items')).data.slice(0, 3);
+  const res = await operator('/items/category', { method: 'POST', body: { ids: items.map((i) => i.id), category: 'ציוד לוחם' } });
+  assert.equal(res.status, 200);
+  assert.equal(res.data.changed, 3);
+  const after = (await operator('/items')).data;
+  assert.equal(after.filter((i) => i.category === 'ציוד לוחם').length, 3);
+  assert.equal((await operator('/items/category', { method: 'POST', body: { ids: [], category: 'ציוד לוחם' } })).status, 400);
+  assert.ok((await admin('/audit')).data.some((a) => a.action === 'item_update' && a.details.includes('ציוד לוחם')));
+  for (const i of items) await operator(`/items/${i.id}`, { method: 'PUT', body: { category: i.category } });
+});

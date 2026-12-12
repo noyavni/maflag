@@ -234,6 +234,7 @@ export function createDemoApi({ confirmBase, shared = false, persistLocal = true
   add('GET', '/items/:id/available-serials', (ctx, b, id) => store.availableSerials(id));
   add('DELETE', '/items/:id', (ctx, b, id) => { store.deleteItem(ctx.user, id, b?.reason); return [204, null]; });
   add('PUT', '/items/:id', (ctx, b, id) => store.updateItem(ctx.user, id, b ?? {}));
+  add('POST', '/items/category', (ctx, b) => store.setItemsCategory(ctx.user, b?.ids, b?.category));
   add('POST', '/categories/rename', (ctx, b) => store.renameCategory(ctx.user, b?.from, b?.to));
   add('POST', '/items/:id/stock', (ctx, b, id) => store.adjustStock(ctx.user, id, b));
   add('GET', '/transactions', (ctx, b, _, qs) => store.listTransactions(Math.min(Number(qs.get('limit')) || 100, 500)));
