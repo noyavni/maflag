@@ -28,10 +28,10 @@ const CONFIRM_COLS = `
  * כל פעולה במערכת שייכת לקטגוריה אחת בדיוק.
  */
 export const AUDIT_CATEGORIES = [
-  { key: 'sign', label: 'החתמות', actions: ['sign'] },
+  { key: 'sign', label: 'החתמות', actions: ['sign', 'transfer'] },
   { key: 'return', label: 'זיכויים', actions: ['return'] },
   { key: 'add', label: 'הוספות', actions: ['soldier_create', 'soldier_import', 'item_create', 'user_create', 'user_register', 'user_approve'] },
-  { key: 'update', label: 'עדכונים', actions: ['soldier_update', 'item_update', 'user_update', 'password_change', 'schedule_update', 'kit_update', 'platoon_update', 'platoon_kit'] },
+  { key: 'update', label: 'עדכונים', actions: ['soldier_update', 'item_update', 'user_update', 'password_change', 'schedule_update', 'kit_update', 'platoon_update', 'platoon_kit', 'category_rename'] },
   { key: 'refill', label: 'מלא מחדש', actions: ['refill_sent', 'refill_answered', 'refill_decision', 'refill_closed', 'refill_shipped', 'refill_received'] },
   { key: 'payment', label: 'דרישות תשלום', actions: ['payment_request', 'payment_paid', 'payment_unpaid', 'payment_cancel', 'payment_message', 'bit_payee', 'payment_purchased', 'payment_delivered', 'payment_stage_undo', 'payment_undo'] },
   { key: 'wear', label: 'בלאי', actions: ['wear', 'wear_sent', 'wear_replaced', 'wear_written_off'] },
@@ -295,7 +295,7 @@ export function createStore(db) {
 
     soldierEquipment(soldierId) {
       return q(`
-        SELECT a.id AS assignment_id, a.item_id, i.name AS item_name, i.category, i.serialized,
+        SELECT a.id AS assignment_id, a.item_id, i.name AS item_name, i.category, i.serialized, i.platoon_id AS item_platoon_id,
                a.quantity, u.serial, a.signed_at, a.lost_at, a.lost_note, a.kit_name
         FROM assignments a JOIN items i ON i.id = a.item_id
         LEFT JOIN item_units u ON u.id = a.unit_id
@@ -611,6 +611,23 @@ export function createStore(db) {
       return [...audits, ...moves].sort((a, b) => (a.created_at < b.created_at ? 1 : -1)).slice(0, limit);
     },
 
+
+    /** שינוי שם קטגוריה – לכל הפריטים שבה. */
+    renameCategory(actor, from, to) {
+      const oldName = String(from ?? '').trim();
+      const newName = String(to ?? '').trim();
+      if (!oldName) throw new ValidationError('לא נבחרה קטגוריה');
+      if (!newName) throw new ValidationError('יש להזין שם קטגוריה חדש');
+      if (newName.length > 40) throw new ValidationError('שם הקטגוריה ארוך מדי (עד 40 תווים)');
+      if (newName === oldName) return { changed: 0, category: newName };
+      return tx(db, () => {
+        const changed = Number(q('UPDATE items SET category = ? WHERE category = ? AND deleted_at IS NULL').run(newName, oldName).changes);
+        if (!changed) throw new ValidationError(`הקטגוריה ${oldName} לא נמצאה במלאי`, 404);
+        audit(actor, 'category_rename', { details: `שינוי שם קטגוריה: ${oldName} ← ${newName} (${changed} פריטים)` });
+        return { changed, category: newName };
+      });
+    },
+
     /**
      * מחיקת פריט מהמלאי. רק פריט שאינו בחתימת אף חייל.
      * המחיקה "רכה": הפריט נעלם מהמלאי ומהחתימות, אך ההיסטוריה (חתימות קודמות ויומנים) נשמרת.
@@ -781,6 +798,39 @@ export function createStore(db) {
           details: `בלאי בזיכוי מ${soldierText(soldier)}: ${wornLines.map(lineText).join(', ')} – ממתין להחלפה` });
         checkStock(actor);
         return { transaction_id: trx, lines: returned };
+      });
+    },
+
+    /**
+     * החלפת חתימות: מעביר פריטים מחתימת חייל אחד לחתימת חייל אחר.
+     * lines: [{ assignment_id, quantity? }]. מתבצע כזיכוי מהחייל המוסר + החתמה רגילה על המקבל (באותה טרנזקציה).
+     */
+    transferAssignments(actor, fromId, toId, lines, note) {
+      const from = requireSoldier(fromId);
+      const to = requireSoldier(Number(toId));
+      if (from.id === to.id) throw new ValidationError('יש לבחור חייל אחר להעברת החתימה');
+      if (to.role === GUARDIAN_ROLE) throw new ValidationError('לא ניתן להחתים ציוד על מלאך שומר');
+      if (!Array.isArray(lines) || lines.length === 0) throw new ValidationError('לא נבחרו פריטים להעברה');
+      return tx(db, () => {
+        const returnLines = [];
+        const signLines = [];
+        for (const raw of lines) {
+          const a = q(`SELECT a.*, i.name AS item_name, u.serial FROM assignments a
+                       JOIN items i ON i.id = a.item_id LEFT JOIN item_units u ON u.id = a.unit_id
+                       WHERE a.id = ? AND a.soldier_id = ?`).get(Number(raw.assignment_id), from.id);
+          if (!a) throw new ValidationError('פריט להעברה לא נמצא בחתימת החייל', 404);
+          if (a.lost_at) throw new ValidationError(`${a.item_name} סומן כאבד ולא ניתן להעבירו`, 409);
+          const qty = raw.quantity == null ? a.quantity : positiveInt(raw.quantity, a.item_name);
+          if (qty > a.quantity) throw new ValidationError(`${a.item_name}: בחתימה רק ${a.quantity} יחידות`, 409);
+          returnLines.push({ assignment_id: a.id, quantity: qty });
+          signLines.push({ item_id: a.item_id, quantity: qty, serial: a.serial ?? undefined, kit_name: a.kit_name ?? undefined });
+        }
+        const text = String(note ?? '').trim().slice(0, 300);
+        const returned = store.returnItems(actor, from.id, returnLines, `החלפת חתימות – הועבר ל${soldierText(to)}${text ? ` – ${text}` : ''}`);
+        const signed = store.sign(actor, to.id, signLines, `החלפת חתימות – התקבל מ${soldierText(from)}${text ? ` – ${text}` : ''}`);
+        audit(actor, 'transfer', { soldier_id: to.id,
+          details: `החלפת חתימות: ${signed.lines.map(lineText).join(', ')} – מ${soldierText(from)} אל ${soldierText(to)}${text ? ` – ${text}` : ''}` });
+        return { from_soldier_id: from.id, to_soldier_id: to.id, returned, signed };
       });
     },
 

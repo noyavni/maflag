@@ -217,11 +217,22 @@ export function createApp({ db, notifier, secureCookies = false, publicUrl = '',
     res.status(201).json({ ...result, message, soldier: store.getSoldier(soldierId) });
   });
 
+  // החלפת חתימות – זיכוי מהחייל המוסר (הודעת זיכוי) והחתמה על המקבל (הודעת חתימה רגילה)
+  api.post('/soldiers/:id/transfer', async (req, res) => {
+    const fromId = id(req);
+    const result = store.transferAssignments(req.user, fromId, req.body.to_soldier_id, req.body.lines, req.body.note);
+    const from_message = await notifySoldier(req, fromId, 'return', result.returned);
+    const to_message = await notifySoldier(req, result.to_soldier_id, 'sign', result.signed);
+    res.status(201).json({ ...result, from_message, to_message,
+      soldier: store.getSoldier(fromId), to_soldier: store.getSoldier(result.to_soldier_id) });
+  });
+
   api.get('/items', (req, res) => res.json(store.listItems()));
   api.post('/items', (req, res) => res.status(201).json(store.createItem(req.user, req.body)));
   api.get('/items/:id', (req, res) => res.json(store.getItem(id(req))));
   api.get('/items/:id/available-serials', (req, res) => res.json(store.availableSerials(id(req))));
   api.delete('/items/:id', (req, res) => { store.deleteItem(req.user, id(req), req.body?.reason); res.status(204).end(); });
+  api.post('/categories/rename', (req, res) => res.json(store.renameCategory(req.user, req.body?.from, req.body?.to)));
   api.put('/items/:id', (req, res) => res.json(store.updateItem(req.user, id(req), req.body ?? {})));
   api.post('/items/:id/stock', (req, res) => res.json(store.adjustStock(req.user, id(req), req.body)));
 

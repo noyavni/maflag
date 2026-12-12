@@ -1424,3 +1424,82 @@ test('on the way ("בדרך אליך"): ready items go out to the platoon, the s
   assert.ok(rows.some((e) => e.action === 'refill_shipped'));
   assert.ok(rows.some((e) => e.action === 'refill_received' && e.details.includes('אישר בקישור שהציוד הגיע')));
 });
+
+test('signature transfer ("החלפת חתימות"): items move to another soldier; the giver gets a return message, the receiver a sign message', async () => {
+  const { data: units } = await admin('/platoons');
+  const drones = units.find((p) => p.name === 'רחפנים');
+  const snipers = units.find((p) => p.name === 'צלפים');
+  const dPage = (await operator(`/platoons/${drones.id}`)).data;
+  const mk = async (first, platoon) => (await operator('/soldiers', { method: 'POST',
+    body: { first_name: first, last_name: 'העברה', platoon_id: platoon.id, phone: '0521234567' } })).data;
+  const giver = await mk('מוסר', drones);
+  const receiver = await mk('מקבל', drones);
+  const outsider = await mk('זר', snipers);
+  const items = (await operator('/items')).data;
+  const rifle = items.find((i) => i.serialized && !i.platoon_id && i.available > 0);
+  const canteen = items.find((i) => i.name === 'מימייה');
+  const drone = dPage.equipment.find((i) => i.name === 'רחפן');
+  const [rs] = (await operator(`/items/${rifle.id}/available-serials`)).data;
+  const [ds] = (await operator(`/items/${drone.id}/available-serials`)).data;
+  assert.equal((await operator(`/soldiers/${giver.id}/sign`, { method: 'POST',
+    body: { lines: [{ item_id: rifle.id, serial: rs }, { item_id: canteen.id, quantity: 3 }, { item_id: drone.id, serial: ds }] } })).status, 201);
+  const eq = (await operator(`/soldiers/${giver.id}`)).data.equipment;
+  const aRifle = eq.find((e) => e.serial === rs);
+  const aCanteen = eq.find((e) => e.item_id === canteen.id);
+  const aDrone = eq.find((e) => e.serial === ds);
+  assert.equal(aDrone.item_platoon_id, drones.id);
+  const stockBefore = (await operator('/items')).data.find((i) => i.id === canteen.id).available;
+
+  // ציוד ייעודי לא עובר לחייל ממחלקה אחרת – וכלום לא זז
+  const wrong = await operator(`/soldiers/${giver.id}/transfer`, { method: 'POST',
+    body: { to_soldier_id: outsider.id, lines: [{ assignment_id: aRifle.assignment_id }, { assignment_id: aDrone.assignment_id }] } });
+  assert.equal(wrong.status, 409, JSON.stringify(wrong.data));
+  assert.equal((await operator(`/soldiers/${giver.id}`)).data.equipment.length, 3);
+  // לא לאותו חייל, ולא בלי פריטים
+  assert.equal((await operator(`/soldiers/${giver.id}/transfer`, { method: 'POST', body: { to_soldier_id: giver.id, lines: [{ assignment_id: aRifle.assignment_id }] } })).status, 400);
+  assert.equal((await operator(`/soldiers/${giver.id}/transfer`, { method: 'POST', body: { to_soldier_id: receiver.id, lines: [] } })).status, 400);
+
+  sent.length = 0;
+  const res = await operator(`/soldiers/${giver.id}/transfer`, { method: 'POST',
+    body: { to_soldier_id: receiver.id, note: 'החלפת עמדה', lines: [{ assignment_id: aRifle.assignment_id }, { assignment_id: aCanteen.assignment_id, quantity: 2 }, { assignment_id: aDrone.assignment_id }] } });
+  assert.equal(res.status, 201);
+  // החייל המוסר – הודעת זיכוי (בלי קישור אישור); המקבל – הודעת חתימה רגילה עם קישור אישור
+  assert.equal(sent.length, 2);
+  assert.match(res.data.from_message.body, /זוכית|זיכוי/);
+  assert.equal(res.data.from_message.confirm_url, null);
+  assert.ok(res.data.to_message.confirm_url);
+  assert.match(res.data.to_message.body, new RegExp(rs));
+  assert.equal(res.data.from_message.phone, sent[0].phone);
+
+  const g = res.data.soldier.equipment;
+  assert.equal(g.length, eq.length - 2);
+  assert.ok(!g.some((e) => e.serial === rs || e.serial === ds));
+  assert.equal(g.find((e) => e.item_id === canteen.id).quantity, aCanteen.quantity - 2);
+  const r = res.data.to_soldier.equipment;
+  assert.ok(r.some((e) => e.serial === rs));
+  assert.ok(r.some((e) => e.serial === ds));
+  assert.ok(r.find((e) => e.item_id === canteen.id).quantity >= 2);
+  // המלאי הזמין לא משתנה – הציוד עבר מיד ליד
+  assert.equal((await operator('/items')).data.find((i) => i.id === canteen.id).available, stockBefore);
+  // ביומן: זיכוי, חתימה והחלפת חתימות
+  const audit = (await admin('/audit')).data;
+  assert.ok(audit.some((a) => a.action === 'transfer' && a.details.includes('החלפת עמדה')));
+  assert.ok((await operator(`/soldiers/${giver.id}`)).data.journal.some((j) => j.action === 'return'));
+});
+
+test('category rename: renames the category on all its items; merging into an existing one; journaled', async () => {
+  const items = (await operator('/items')).data;
+  const cat = items.find((i) => i.category && i.category !== 'כללי').category;
+  const n = items.filter((i) => i.category === cat).length;
+  const res = await operator('/categories/rename', { method: 'POST', body: { from: cat, to: 'קטגוריה חדשה' } });
+  assert.equal(res.status, 200);
+  assert.equal(res.data.changed, n);
+  const after = (await operator('/items')).data;
+  assert.ok(!after.some((i) => i.category === cat));
+  assert.equal(after.filter((i) => i.category === 'קטגוריה חדשה').length, n);
+  assert.equal((await operator('/categories/rename', { method: 'POST', body: { from: 'אין כזו', to: 'x' } })).status, 404);
+  assert.equal((await operator('/categories/rename', { method: 'POST', body: { from: 'קטגוריה חדשה', to: '  ' } })).status, 400);
+  assert.ok((await admin('/audit')).data.some((a) => a.action === 'category_rename' && a.details.includes('קטגוריה חדשה')));
+  // החזרה לשם המקורי
+  assert.equal((await operator('/categories/rename', { method: 'POST', body: { from: 'קטגוריה חדשה', to: cat } })).status, 200);
+});

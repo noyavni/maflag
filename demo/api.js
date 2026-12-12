@@ -110,6 +110,12 @@ export function createDemoApi({ confirmBase, shared = false, persistLocal = true
     const result = store.returnItems(ctx.user, id, b.lines, b.note);
     return [201, { ...result, message: notify(ctx.user, id, 'return', result), soldier: store.getSoldier(id) }];
   });
+  add('POST', '/soldiers/:id/transfer', (ctx, b, id) => {
+    const result = store.transferAssignments(ctx.user, id, b.to_soldier_id, b.lines, b.note);
+    return [201, { ...result, from_message: notify(ctx.user, id, 'return', result.returned),
+      to_message: notify(ctx.user, result.to_soldier_id, 'sign', result.signed),
+      soldier: store.getSoldier(id), to_soldier: store.getSoldier(result.to_soldier_id) }];
+  });
   add('POST', '/soldiers/:id/lost', (ctx, b, id) => {
     const result = store.reportLoss(ctx.user, id, b.lines, b.note);
     const soldier = store.getSoldier(id);
@@ -228,6 +234,7 @@ export function createDemoApi({ confirmBase, shared = false, persistLocal = true
   add('GET', '/items/:id/available-serials', (ctx, b, id) => store.availableSerials(id));
   add('DELETE', '/items/:id', (ctx, b, id) => { store.deleteItem(ctx.user, id, b?.reason); return [204, null]; });
   add('PUT', '/items/:id', (ctx, b, id) => store.updateItem(ctx.user, id, b ?? {}));
+  add('POST', '/categories/rename', (ctx, b) => store.renameCategory(ctx.user, b?.from, b?.to));
   add('POST', '/items/:id/stock', (ctx, b, id) => store.adjustStock(ctx.user, id, b));
   add('GET', '/transactions', (ctx, b, _, qs) => store.listTransactions(Math.min(Number(qs.get('limit')) || 100, 500)));
   add('GET', '/messages', (ctx, b, _, qs) => store.listMessages(Math.min(Number(qs.get('limit')) || 100, 500)));

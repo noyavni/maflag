@@ -160,7 +160,7 @@ const fullName = (s) => `${s.first_name} ${s.last_name}`;
 const itemLabel = (r) => `${r.item_name}${r.serial ? ` (צ' ${r.serial})` : ''}`;
 const TYPE_LABEL = { sign: 'חתימה', return: 'זיכוי', stock: 'מלאי' };
 const ACTION_LABEL = {
-  sign: ['חתימה', 'sign'], return: ['זיכוי', 'return'], stock: ['עדכון מלאי', 'stock'],
+  sign: ['חתימה', 'sign'], transfer: ['🔄 החלפת חתימות', 'sign'], category_rename: ['✏️ שינוי שם קטגוריה', 'stock'], return: ['זיכוי', 'return'], stock: ['עדכון מלאי', 'stock'],
   soldier_create: ['הוספת חייל', ''], soldier_update: ['עדכון פרטים', ''], soldier_delete: ['מחיקת חייל', 'low'],
   item_create: ['פריט חדש', 'stock'], item_update: ['עריכת פריט', 'stock'], item_delete: ['מחיקת פריט', 'low'],
   schedule_update: ['יום גיוס/שחרור', 'confirm'], loss: ['אובדן ציוד', 'low'], loss_cancel: ['ביטול אובדן', ''], loss_judged: ['נשפט / לא נשפט', ''], loss_received: ['פריט שאבד התקבל', 'confirm'], loss_unreceived: ['ביטול קבלה', 'low'], platoon_kit: ['ערכה מחלקתית', ''], summon: ['זימון לחתימה', 'confirm'],
@@ -1959,6 +1959,7 @@ async function renderSoldier(soldierId) {
           <button type="submit">זיכוי הפריטים המסומנים</button>
           <button type="button" class="secondary danger-outline" id="return-all">זיכוי כל הציוד</button>
           <button type="button" class="secondary" id="resend">שלח שוב הודעה עם רשימת הציוד</button>
+          <button type="button" class="secondary transfer-btn" id="transfer-btn" title="העברת פריטים מחתימת החייל לחייל אחר">🔄 החלפת חתימות</button>
           <button type="button" class="lost-btn" id="lost-btn" title="סמנו את הפריטים שהחייל איבד">🚫 אובדן ציוד</button>
         </div>
       </form>` : raw('<div class="empty">אין ציוד בחתימת החייל</div>')}
@@ -2354,6 +2355,10 @@ async function renderSoldier(soldierId) {
         } catch (err) { toast(err.message, true); btn.disabled = false; }
       });
     });
+    document.getElementById('transfer-btn').addEventListener('click', () => {
+      const picked = new Set([...returnForm.querySelectorAll('input[name=ret]:checked')].map((b) => Number(b.value)));
+      transferDialog(s, picked, () => renderSoldier(soldierId));
+    });
     document.getElementById('resend').addEventListener('click', async () => {
       try {
         const { message } = await api(`/soldiers/${soldierId}/notify`, { method: 'POST' });
@@ -2407,8 +2412,96 @@ async function summonSoldier(s, after) {
   } catch (err) { toast(err.message, true); }
 }
 
-function showMessageResult(title, message, { commander } = {}) {
-  if (!message) return toast(title);
+/**
+ * החלפת חתימות: בוחרים פריטים מחתימת החייל ואת החייל המקבל.
+ * החייל המוסר מקבל הודעת זיכוי, והמקבל – הודעת חתימה רגילה עם קישור אישור.
+ */
+async function transferDialog(s, picked, done) {
+  const items = s.equipment.filter((e) => !e.lost_at);
+  if (!items.length) return toast('אין פריטים שאפשר להעביר (פריטים שאבדו לא מועברים)', true);
+  let all;
+  try { all = (await api('/soldiers?q=')).filter((x) => x.id !== s.id && !isGuardian(x)); } catch (err) { return toast(err.message, true); }
+  // החיפוש מחזיר עד 30 – לכן מחפשים מחדש בשרת לפי מה שמקלידים
+  openModal(html`
+    <h2>🔄 החלפת חתימות</h2>
+    <p class="sub" style="margin-top:0">מעבירים פריטים מחתימת <b>${fullName(s)}</b> לחייל אחר.
+      ${fullName(s)} יקבל הודעת זיכוי, והחייל המקבל יקבל הודעת חתימה רגילה עם קישור לאישור.</p>
+    <form id="transfer-form" class="stack">
+      <div class="tr-items">
+        <table><thead><tr><th style="width:36px"></th><th>פריט</th><th>מספר סידורי</th><th class="num">להעברה</th></tr></thead><tbody>
+        ${items.map((e) => html`<tr>
+          <td><input type="checkbox" name="tr" value="${e.assignment_id}" ${picked.has(e.assignment_id) ? 'checked' : ''}></td>
+          <td>${e.item_name}${e.kit_name ? html` <span class="kit-tag">🧰 ${e.kit_name}</span>` : ''}${e.item_platoon_id ? html` <span class="badge dedicated">ייעודי</span>` : ''}</td>
+          <td class="mono">${e.serial ?? '—'}</td>
+          <td class="num">${e.serialized || e.quantity === 1 ? '1' : raw(`<input type="number" name="tq-${e.assignment_id}" min="1" max="${e.quantity}" value="${e.quantity}" style="width:70px"> <span class="sub">מתוך ${e.quantity}</span>`)}</td>
+        </tr>`)}
+        </tbody></table>
+        <button type="button" class="secondary small" id="tr-all">סמן הכל</button>
+      </div>
+      <label>החייל המקבל<input type="search" id="tr-search" placeholder="חיפוש לפי שם, מ.א. או טלפון" autocomplete="off"></label>
+      <div class="tr-picked" id="tr-picked" hidden></div>
+      <div class="tr-results" id="tr-results"></div>
+      <label>הערה (לא חובה)<input name="note" maxlength="300" placeholder="למשל: החלפת עמדה"></label>
+      <div class="actions"><button type="submit">🔄 העברת החתימה</button><button type="button" class="secondary" data-close>ביטול</button></div>
+    </form>`);
+  const form = document.getElementById('transfer-form');
+  const results = document.getElementById('tr-results');
+  const pickedBox = document.getElementById('tr-picked');
+  const search = document.getElementById('tr-search');
+  let target = null;
+  const showList = (list) => {
+    results.innerHTML = list.length ? String(html`${list.slice(0, 30).map((x) => html`<button type="button" class="tr-option" data-to="${x.id}">
+      <b>${fullName(x)}</b> <span class="sub">${x.platoon_name}${x.personal_number ? ` · מ.א. ${x.personal_number}` : ''}${x.role ? ` · ${x.role}` : ''}</span></button>`)}`)
+      : '<div class="empty">לא נמצאו חיילים</div>';
+    results.querySelectorAll('[data-to]').forEach((b) => b.addEventListener('click', () => {
+      target = list.find((x) => x.id === Number(b.dataset.to));
+      pickedBox.hidden = false;
+      pickedBox.innerHTML = String(html`החייל המקבל: <b>${fullName(target)}</b> · ${target.platoon_name}
+        <button type="button" class="secondary small" id="tr-change">החלפה</button>`);
+      results.hidden = true; search.closest('label').hidden = true;
+      document.getElementById('tr-change').addEventListener('click', () => {
+        target = null; pickedBox.hidden = true; results.hidden = false; search.closest('label').hidden = false; search.focus();
+      });
+    }));
+  };
+  const samePlatoonFirst = (list) => [...list].sort((a, b) => (b.platoon_id === s.platoon_id) - (a.platoon_id === s.platoon_id));
+  showList(samePlatoonFirst(all));
+  let timer;
+  search.addEventListener('input', () => {
+    clearTimeout(timer);
+    timer = setTimeout(async () => {
+      try { showList(samePlatoonFirst((await api(`/soldiers?q=${encodeURIComponent(search.value)}`)).filter((x) => x.id !== s.id && !isGuardian(x)))); }
+      catch (err) { toast(err.message, true); }
+    }, 200);
+  });
+  document.getElementById('tr-all').addEventListener('click', () => {
+    const boxes = form.querySelectorAll('input[name=tr]');
+    const every = [...boxes].every((b) => b.checked);
+    boxes.forEach((b) => (b.checked = !every));
+  });
+  form.addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    const lines = [...form.querySelectorAll('input[name=tr]:checked')].map((b) => {
+      const qInput = form.querySelector(`[name="tq-${b.value}"]`);
+      return { assignment_id: Number(b.value), ...(qInput ? { quantity: Number(qInput.value) } : {}) };
+    });
+    if (!lines.length) return toast('סמנו את הפריטים להעברה', true);
+    if (!target) return toast('בחרו את החייל המקבל', true);
+    const btn = form.querySelector('button[type=submit]');
+    btn.disabled = true;
+    try {
+      const r = await api(`/soldiers/${s.id}/transfer`, { method: 'POST', body: { to_soldier_id: target.id, lines, note: form.note.value } });
+      await done();
+      showMessageResult(`🔄 החתימה הועברה · הודעת זיכוי ל${fullName(s)}`, r.from_message, {
+        next: { label: `המשך – הודעת חתימה ל${fullName(target)} ←`,
+          run: () => showMessageResult(`🔄 החתימה הועברה · הודעת חתימה ל${fullName(target)}`, r.to_message) },
+      });
+    } catch (err) { toast(err.message, true); btn.disabled = false; }
+  });
+}
+
+function showMessageResult(title, message, { commander, next } = {}) {
+  if (!message) { toast(title); return next?.run(); }
   const forCommander = commander !== undefined;
   const statusText = forCommander ? {
     sent: 'ההודעה נשלחה למפקד המחלקה.',
@@ -2449,8 +2542,9 @@ function showMessageResult(title, message, { commander } = {}) {
         ? html`<a class="btn" href="#/c/${message.confirm_url.split('/c/')[1]}" data-close>פתיחת ההודעה בטלפון של החייל (הדגמה)</a>`
         : message.status === 'no_phone' || message.status === 'no_commander' ? html`<button type="button" class="btn secondary" data-copy="${message.body}">העתקת ההודעה</button>`
         : message.status !== 'sent' && !window.MAFLAG_DEMO ? waButtons(message.whatsapp_url, message.body, false, forCommander ? 'שליחה בוואטסאפ למספר המפקד' : undefined) : ''}
-      <button class="secondary" data-close>סגירה</button>
+      ${next ? html`<button type="button" data-msg-next>${next.label}</button>` : html`<button class="secondary" data-close>סגירה</button>`}
     </div>`);
+  document.querySelector('[data-msg-next]')?.addEventListener('click', () => next.run());
   // בטלפון: וואטסאפ של המנהל נפתח מיד, עם החייל וההודעה מוכנים – נשאר רק ללחוץ "שלח"
   if (!['sent', 'no_phone', 'no_commander'].includes(message.status) && !window.MAFLAG_DEMO) openWhatsAppApp(message.whatsapp_url);
 }
@@ -2712,6 +2806,7 @@ async function renderInventory() {
         <input id="inv-search" type="search" placeholder="הקלידו שם פריט, קטגוריה או מחלקה" autocomplete="off">
       </label>
       <span class="sub" id="inv-count" style="margin:0;align-self:end"></span>
+      <button type="button" class="secondary small edit-only" id="cat-rename" style="align-self:end">✏️ שינוי שם קטגוריה</button>
     </div>
     <nav class="inv-tabs" role="tablist">
       <button type="button" role="tab" data-tab="inv-general">📦 מלאי כללי <span>${general.length}</span></button>
@@ -2808,6 +2903,7 @@ async function renderInventory() {
   filterInventory();
   bindNewItemForm(document.getElementById('add-item'), {}, renderInventory);
   bindWearActions(renderInventory);
+  document.getElementById('cat-rename').addEventListener('click', () => renameCategoryDialog(items, renderInventory));
   document.getElementById('inv-wear-add')?.addEventListener('click', () => {
     openModal(html`<h2>🔧 סימון בלאי</h2>
       <form id="wear-pick" class="stack"><label>פריט<select name="item" required><option value="">בחרו פריט…</option>
@@ -2818,6 +2914,41 @@ async function renderInventory() {
       e.preventDefault();
       try { reportWearDialog(await api('/items/' + e.target.item.value), renderInventory); } catch (err) { toast(err.message, true); }
     });
+  });
+}
+
+/** שינוי שם קטגוריה – מתעדכן בכל הפריטים שבה. שם של קטגוריה קיימת = איחוד הקטגוריות. */
+function renameCategoryDialog(items, done) {
+  const counts = new Map();
+  items.forEach((i) => counts.set(i.category, (counts.get(i.category) ?? 0) + 1));
+  const cats = [...counts.keys()].sort((a, b) => a.localeCompare(b, 'he'));
+  openModal(html`
+    <h2>✏️ שינוי שם קטגוריה</h2>
+    <form id="cat-form" class="stack">
+      <label>קטגוריה<select name="from" required>
+        ${cats.map((c) => html`<option value="${c}">${c} (${counts.get(c)} פריטים)</option>`)}
+      </select></label>
+      <label>שם חדש<input name="to" required maxlength="40" list="cat-names" autocomplete="off"></label>
+      <datalist id="cat-names">${cats.map((c) => html`<option value="${c}">`)}</datalist>
+      <p class="sub" style="margin:0" id="cat-hint">השם יתעדכן בכל הפריטים שבקטגוריה. בחירת שם של קטגוריה קיימת תאחד את שתיהן.</p>
+      <div class="actions"><button type="submit">שמירה</button><button type="button" class="secondary" data-close>ביטול</button></div>
+    </form>`);
+  const form = document.getElementById('cat-form');
+  form.to.value = form.from.value;
+  form.from.addEventListener('change', () => { form.to.value = form.from.value; form.to.select(); });
+  form.to.focus(); form.to.select();
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const from = form.from.value; const to = form.to.value.trim();
+    if (!to) return toast('יש להזין שם חדש', true);
+    if (to === from) return toast('השם לא השתנה', true);
+    if (counts.has(to) && !(await askConfirm(`הקטגוריה "${to}" כבר קיימת. לאחד את "${from}" (${counts.get(from)} פריטים) לתוכה?`, 'איחוד'))) return;
+    try {
+      const r = await api('/categories/rename', { method: 'POST', body: { from, to } });
+      modal.close();
+      toast(`הקטגוריה "${from}" שונתה ל"${to}" (${r.changed} פריטים)`);
+      done();
+    } catch (err) { toast(err.message, true); }
   });
 }
 
