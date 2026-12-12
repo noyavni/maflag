@@ -507,7 +507,16 @@ export function createStore(db) {
     listItems() {
       const items = q('SELECT id FROM items WHERE deleted_at IS NULL ORDER BY category, name').all()
         .map((r) => withAvailable(itemStock(r.id)));
-      return items;
+      // מספרי צ' של כל פריט סידורי – לחיפוש לפי מספר צ' בעמוד המלאי (עם מי שמחזיק ביחידה)
+      const units = new Map();
+      for (const u of q(`SELECT u.item_id, u.serial, a.soldier_id, s.first_name || ' ' || s.last_name AS holder,
+                                EXISTS (SELECT 1 FROM wear w WHERE w.unit_id = u.id AND ${PENDING_WEAR}) AS worn
+                         FROM item_units u LEFT JOIN assignments a ON a.unit_id = u.id LEFT JOIN soldiers s ON s.id = a.soldier_id
+                         ORDER BY u.serial`).all()) {
+        if (!units.has(u.item_id)) units.set(u.item_id, []);
+        units.get(u.item_id).push({ serial: u.serial, soldier_id: u.soldier_id ?? null, holder: u.holder ?? null, worn: !!u.worn });
+      }
+      return items.map((i) => (i.serialized ? { ...i, units: units.get(i.id) ?? [] } : i));
     },
 
     getItem(id) {

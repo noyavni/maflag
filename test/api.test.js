@@ -1503,3 +1503,12 @@ test('category rename: renames the category on all its items; merging into an ex
   // החזרה לשם המקורי
   assert.equal((await operator('/categories/rename', { method: 'POST', body: { from: 'קטגוריה חדשה', to: cat } })).status, 200);
 });
+
+test('inventory list carries serial numbers (with holder) so the inventory can be searched by serial', async () => {
+  const items = (await operator('/items')).data;
+  const rifle = items.find((i) => i.serialized && i.units.some((u) => u.soldier_id));
+  const held = rifle.units.find((u) => u.soldier_id);
+  assert.ok(held.serial && held.holder);
+  assert.ok(items.filter((i) => !i.serialized).every((i) => i.units === undefined));
+  assert.ok(rifle.units.some((u) => !u.soldier_id));
+});

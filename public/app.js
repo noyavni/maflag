@@ -2784,8 +2784,8 @@ async function renderInventory() {
       <thead><tr><th>פריט</th><th>קטגוריה</th>${withOwner ? html`<th>שיוך</th>` : ''}<th>ניהול</th><th class="num">סה"כ</th><th class="num">בחתימה</th><th class="num">בבלאי</th><th class="num">זמין</th>${isAdmin ? html`<th></th>` : ''}</tr></thead>
       <tbody>
       ${list.map((i) => html`
-        <tr class="clickable ${stockRowClass(i)}" data-href="#/item/${i.id}" data-text="${normalize(`${i.name} ${i.category} ${isLoose(i) ? 'תפזורת' : ''} ${i.platoon_name ?? 'כללי'} ${{ out: 'אזל', low: 'נמוך' }[stockLevelOf(i)] ?? ''}`)}">
-          <td>${i.platoon_id && withOwner ? html`<span class="badge dedicated">ייעודי</span> ` : ''}${i.name}</td><td>${isLoose(i) ? html`<span class="sub" style="margin:0">🧺 תפזורת</span>` : i.category}</td>
+        <tr class="clickable ${stockRowClass(i)}" data-href="#/item/${i.id}" data-item="${i.id}" data-text="${normalize(`${i.name} ${i.category} ${isLoose(i) ? 'תפזורת' : ''} ${i.platoon_name ?? 'כללי'} ${{ out: 'אזל', low: 'נמוך' }[stockLevelOf(i)] ?? ''}`)}">
+          <td>${i.platoon_id && withOwner ? html`<span class="badge dedicated">ייעודי</span> ` : ''}${i.name}${i.serialized ? html`<div class="serial-hits" hidden></div>` : ''}</td><td>${isLoose(i) ? html`<span class="sub" style="margin:0">🧺 תפזורת</span>` : i.category}</td>
           ${withOwner ? html`<td>${i.platoon_id ? html`<a href="#/platoon/${i.platoon_id}">${i.platoon_name}</a>` : html`<span class="sub" style="margin:0">כללי</span>`}</td>` : ''}
           <td>${i.serialized ? 'לפי מספר סידורי' : 'כמותי'}</td>
           <td class="num">${i.total}</td><td class="num">${i.assigned}</td>
@@ -2803,7 +2803,7 @@ async function renderInventory() {
     <p class="sub">המלאי הזמין מתעדכן אוטומטית בכל חתימה וזיכוי. המלאי הכללי כולל את כל הציוד, וממנו נגזרות שאר הלשוניות: תפזורת (ציוד כללי בלי קטגוריה ובלי שיוך), בלאי וציוד מחלקתי.</p>
     <div class="panel inv-toolbar">
       <label style="flex:1 1 320px">חיפוש פריט
-        <input id="inv-search" type="search" placeholder="הקלידו שם פריט, קטגוריה או מחלקה" autocomplete="off">
+        <input id="inv-search" type="search" placeholder="הקלידו שם פריט, קטגוריה, מחלקה או מספר צ'" autocomplete="off">
       </label>
       <span class="sub" id="inv-count" style="margin:0;align-self:end"></span>
       <button type="button" class="secondary small edit-only" id="cat-rename" style="align-self:end">✏️ שינוי שם קטגוריה</button>
@@ -2879,12 +2879,26 @@ async function renderInventory() {
   view.querySelectorAll('[data-edit-item]').forEach((b) => b.addEventListener('click', () =>
     editItemDialog(items.find((i) => i.id === Number(b.dataset.editItem)), renderInventory).catch((err) => toast(err.message, true))));
   const invSearch = document.getElementById('inv-search');
+  const byId = new Map(items.map((i) => [i.id, i]));
   const filterInventory = () => {
     const words = normalize(invSearch.value).split(' ').filter(Boolean);
     let shown = 0;
     view.querySelectorAll('.inv-table tbody tr[data-text]').forEach((tr) => {
-      const ok = words.every((w) => tr.dataset.text.includes(w));
+      const text = tr.dataset.text;
+      // חיפוש לפי מספר צ': יחידות שהמספר הסידורי שלהן (יחד עם שם הפריט) מתאים לכל המילים
+      const item = byId.get(Number(tr.dataset.item));
+      const hits = words.length && item?.units ? item.units.filter((u) => {
+        const sn = normalize(u.serial);
+        return words.some((w) => sn.includes(w)) && words.every((w) => sn.includes(w) || text.includes(w));
+      }) : [];
+      const ok = words.every((w) => text.includes(w)) || hits.length > 0;
       tr.hidden = !ok;
+      const box = tr.querySelector('.serial-hits');
+      if (box) {
+        box.hidden = !hits.length;
+        box.innerHTML = hits.length ? String(html`${hits.slice(0, 6).map((u) => html`<div>צ' <bdi class="mono">${u.serial}</bdi> · ${u.soldier_id
+          ? html`בחתימת <a href="#/soldier/${u.soldier_id}">${u.holder}</a>` : u.worn ? '🔧 בבלאי' : 'במחסן (זמין)'}</div>`)}${hits.length > 6 ? html`<div>ועוד ${hits.length - 6}…</div>` : ''}`) : '';
+      }
       if (tr.closest('#inv-general')) shown += ok;
     });
     // מסתירים קבוצות מחלקה ריקות בזמן חיפוש, ומעדכנים את המונה של כל חלק

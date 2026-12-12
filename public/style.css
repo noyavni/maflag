@@ -693,3 +693,7 @@ dialog.wide { width: min(860px, 96vw); }
 .tr-option { text-align: start; background: var(--surface); color: var(--ink); border: 1px solid var(--line); padding: 8px 10px; }
 .tr-option:hover { border-color: var(--accent); }
 .tr-picked { padding: 8px 10px; border-radius: 8px; background: #e8f5e9; border: 1px solid #9ccc9c; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+
+/* חיפוש לפי מספר צ' בעמוד המלאי */
+.serial-hits { margin-top: 4px; font-size: .86rem; color: var(--muted); }
+.serial-hits .mono { color: var(--ink); background: #fff3c4; padding: 0 4px; border-radius: 4px; }
