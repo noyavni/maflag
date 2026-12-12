@@ -510,6 +510,15 @@ export function createStore(db) {
       return items;
     },
 
+    /** תפזורת: הציוד שבחתימת חיילים – לפי פריט ומחלקה (נגזר מהמלאי הכללי). */
+    distribution() {
+      return q(`SELECT a.item_id, i.name AS item_name, i.category, i.platoon_id AS item_platoon_id,
+                       p.id AS platoon_id, p.name AS platoon_name, SUM(a.quantity) AS quantity, COUNT(DISTINCT a.soldier_id) AS soldiers
+                FROM assignments a JOIN items i ON i.id = a.item_id JOIN soldiers s ON s.id = a.soldier_id JOIN platoons p ON p.id = s.platoon_id
+                WHERE a.lost_at IS NULL AND i.deleted_at IS NULL
+                GROUP BY a.item_id, p.id ORDER BY i.category, i.name, p.id`).all();
+    },
+
     getItem(id) {
       const item = requireItem(id);
       const holders = q(`

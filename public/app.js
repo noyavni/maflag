@@ -2672,7 +2672,16 @@ function deleteItemFlow(item, after) {
 
 // ---------- מלאי ----------
 async function renderInventory() {
-  const [items, platoons, wear] = await Promise.all([api('/items'), api('/platoons'), api('/wear')]);
+  const [items, platoons, wear, dist] = await Promise.all([api('/items'), api('/platoons'), api('/wear'), api('/distribution').catch(() => [])]);
+  // תפזורת: מה בחתימת חיילים, לפי פריט ומחלקה
+  const spread = [];
+  for (const d of dist) {
+    let e = spread.find((x) => x.item_id === d.item_id);
+    if (!e) { e = { item_id: d.item_id, name: d.item_name, category: d.category, item_platoon_id: d.item_platoon_id, quantity: 0, soldiers: 0, by: [] }; spread.push(e); }
+    e.quantity += d.quantity; e.soldiers += d.soldiers;
+    e.by.push(d);
+  }
+  const spreadQty = spread.reduce((n, e) => n + e.quantity, 0);
   const isAdmin = !READ_ONLY;
   const wearQty = wear.items.reduce((n, w) => n + w.quantity, 0); // מלאי: לכל המשתמשים אותן הרשאות כמו למנהל (חוץ מתצוגה בלבד)
   // המלאי הכללי כולל גם את הציוד הייעודי של המחלקות (מסומן "ייעודי"), ובנוסף יש פירוט לפי מחלקה
@@ -2702,24 +2711,38 @@ async function renderInventory() {
 
   view.innerHTML = html`
     <h1>מלאי המחסן</h1>
-    <p class="sub">המלאי הזמין מתעדכן אוטומטית בכל חתימה וזיכוי. המלאי הכללי כולל את כל הציוד, גם את הציוד הייעודי של המחלקות (מסומן "ייעודי"). מתחתיו יש פירוט של הציוד הייעודי לפי מחלקה.</p>
+    <p class="sub">המלאי הזמין מתעדכן אוטומטית בכל חתימה וזיכוי. המלאי הכללי כולל את כל הציוד, וממנו נגזרות שאר הלשוניות: תפזורת (מה בחתימת חיילים), בלאי וציוד מחלקתי.</p>
     <div class="panel inv-toolbar">
       <label style="flex:1 1 320px">חיפוש פריט
         <input id="inv-search" type="search" placeholder="הקלידו שם פריט, קטגוריה או מחלקה" autocomplete="off">
       </label>
       <span class="sub" id="inv-count" style="margin:0;align-self:end"></span>
-      <nav class="inv-jump">
-        <a href="#inv-general" data-jump>מלאי כללי (${general.length})</a>
-        <a href="#inv-units" data-jump>ציוד מחלקתי (${unitTotal})</a>
-        <a href="#inv-wear" data-jump>🔧 ציוד בבלאי (${wearQty})</a>
-      </nav>
     </div>
+    <nav class="inv-tabs" role="tablist">
+      <button type="button" role="tab" data-tab="inv-general">📦 מלאי כללי <span>${general.length}</span></button>
+      <button type="button" role="tab" data-tab="inv-spread">📤 תפזורת <span>${spreadQty}</span></button>
+      <button type="button" role="tab" data-tab="inv-wear">🔧 בלאי <span>${wearQty}</span></button>
+      <button type="button" role="tab" data-tab="inv-units">🏷️ ציוד מחלקתי <span>${unitTotal}</span></button>
+    </nav>
 
     <section class="panel inv-section" id="inv-general" style="margin-top:16px">
       <h2>מלאי כללי <span class="sub inv-section-count" data-count-for="inv-general"></span></h2>
       <p class="sub" style="margin-top:0">כל הציוד של הפלוגה. ${dedicatedCount ? `${dedicatedCount} פריטים מסומנים "ייעודי": הם שייכים למחלקה, ורק חיילי המחלקה יכולים לחתום עליהם.` : 'על ציוד כללי כל חייל, מכל מחלקה, יכול לחתום.'}</p>
       ${general.length ? itemTable(general, 'inv-table', true) : raw('<div class="empty">אין פריטים במלאי</div>')}
       <div class="empty" data-none hidden>אין פריטים מתאימים במלאי הכללי</div>
+    </section>
+
+    <section class="panel inv-section" id="inv-spread" style="margin-top:16px">
+      <h2>📤 תפזורת <span class="sub inv-section-count" data-count-for="inv-spread"></span></h2>
+      <p class="sub" style="margin-top:0">הציוד שנמצא בחתימת חיילים, לפי פריט ומחלקה: סה"כ ${spreadQty} יחידות. לחצו על שורה כדי לראות אצל מי.</p>
+      ${spread.length ? html`<table class="inv-table">
+        <thead><tr><th>פריט</th><th>קטגוריה</th><th class="num">בחתימה</th><th class="num">חיילים</th><th>לפי מחלקה</th></tr></thead>
+        <tbody>${spread.map((e) => html`<tr class="clickable" data-href="#/item/${e.item_id}" data-text="${normalize(`${e.name} ${e.category} ${e.by.map((b) => b.platoon_name).join(' ')}`)}">
+          <td>${e.item_platoon_id ? html`<span class="badge dedicated">ייעודי</span> ` : ''}${e.name}</td><td>${e.category}</td>
+          <td class="num"><b>${e.quantity}</b></td><td class="num">${e.soldiers}</td>
+          <td><div class="spread-by">${e.by.map((b) => html`<a class="spread-chip" href="#/platoon/${b.platoon_id}">${b.platoon_name} <b>${b.quantity}</b></a>`)}</div></td>
+        </tr>`)}</tbody></table>` : raw('<div class="empty">אין ציוד בחתימת חיילים</div>')}
+      <div class="empty" data-none hidden>אין פריטים מתאימים בתפזורת</div>
     </section>
 
     <section class="panel inv-section" id="inv-units" style="margin-top:16px">
@@ -2738,7 +2761,7 @@ async function renderInventory() {
       <div class="empty" data-none hidden>אין ציוד מחלקתי מתאים</div>
     </section>
 
-    <section class="panel wear-panel" id="inv-wear" style="margin-top:16px">
+    <section class="panel wear-panel inv-tab-panel" id="inv-wear" style="margin-top:16px">
       <div class="actions" style="justify-content:space-between;align-items:center">
         <h2 style="margin:0">🔧 ציוד בבלאי (${wearQty})</h2>
         <button class="secondary small edit-only" id="inv-wear-add">+ סימון בלאי</button>
@@ -2757,10 +2780,16 @@ async function renderInventory() {
       </form>
     </div>`;
   bindRowLinks();
-  view.querySelectorAll('[data-jump]').forEach((a) => a.addEventListener('click', (e) => {
-    e.preventDefault(); // לא משנים את הכתובת (הניתוב משתמש בה)
-    document.querySelector(a.getAttribute('href')).scrollIntoView({ behavior: 'smooth', block: 'start' });
-  }));
+  // לשוניות: מלאי כללי / תפזורת / בלאי / ציוד מחלקתי – כולן נגזרות מהמלאי הכללי
+  const tabs = ['inv-general', 'inv-spread', 'inv-wear', 'inv-units'];
+  const showTab = (id) => {
+    if (!tabs.includes(id)) id = 'inv-general';
+    sessionStorage.setItem('maflag-inv-tab', id);
+    for (const t of tabs) document.getElementById(t).hidden = t !== id;
+    view.querySelectorAll('[data-tab]').forEach((b) => { const on = b.dataset.tab === id; b.classList.toggle('on', on); b.setAttribute('aria-selected', on); });
+  };
+  view.querySelectorAll('[data-tab]').forEach((b) => b.addEventListener('click', () => showTab(b.dataset.tab)));
+  showTab(sessionStorage.getItem('maflag-inv-tab') || 'inv-general');
   view.querySelectorAll('[data-del-item]').forEach((b) => b.addEventListener('click', () =>
     deleteItemFlow(items.find((i) => i.id === Number(b.dataset.delItem)), renderInventory)));
   view.querySelectorAll('[data-edit-item]').forEach((b) => b.addEventListener('click', () =>
@@ -2772,7 +2801,7 @@ async function renderInventory() {
     view.querySelectorAll('.inv-table tbody tr[data-text]').forEach((tr) => {
       const ok = words.every((w) => tr.dataset.text.includes(w));
       tr.hidden = !ok;
-      shown += ok;
+      if (tr.closest('#inv-general')) shown += ok;
     });
     // מסתירים קבוצות מחלקה ריקות בזמן חיפוש, ומעדכנים את המונה של כל חלק
     view.querySelectorAll('[data-unit-group]').forEach((g) => {
