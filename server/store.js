@@ -32,7 +32,7 @@ export const AUDIT_CATEGORIES = [
   { key: 'return', label: 'זיכויים', actions: ['return'] },
   { key: 'add', label: 'הוספות', actions: ['soldier_create', 'soldier_import', 'item_create', 'user_create', 'user_register', 'user_approve'] },
   { key: 'update', label: 'עדכונים', actions: ['soldier_update', 'item_update', 'user_update', 'password_change', 'schedule_update', 'kit_update', 'platoon_update', 'platoon_kit', 'category_rename'] },
-  { key: 'refill', label: 'מלא מחדש', actions: ['refill_sent', 'refill_answered', 'refill_decision', 'refill_closed', 'refill_shipped', 'refill_received'] },
+  { key: 'refill', label: 'מלא מחדש', actions: ['refill_sent', 'refill_answered', 'refill_decision', 'refill_closed', 'refill_shipped', 'refill_received', 'refill_deleted'] },
   { key: 'payment', label: 'דרישות תשלום', actions: ['payment_request', 'payment_paid', 'payment_unpaid', 'payment_cancel', 'payment_message', 'bit_payee', 'payment_purchased', 'payment_delivered', 'payment_stage_undo', 'payment_undo'] },
   { key: 'wear', label: 'בלאי', actions: ['wear', 'wear_sent', 'wear_replaced', 'wear_written_off'] },
   { key: 'loss', label: 'אובדן ציוד', actions: ['loss', 'loss_cancel', 'loss_judged', 'loss_received', 'loss_unreceived'] },
@@ -116,6 +116,13 @@ export function createStore(db) {
     const row = actor?.id ? q('SELECT password_hash FROM users WHERE id = ?').get(actor.id) : null;
     if (!password) throw new ValidationError('המצב נעול – יש להזין את הסיסמה שלך כדי לשנות אותו', 403);
     if (!row || !verifyPassword(password, row.password_hash)) throw new ValidationError('הסיסמה שגויה', 403);
+  };
+  /** פעולות רגישות (כמו מחיקת בקשת "מלא מחדש"): נדרש קוד הכניסה של המנהל המרכזי, גם כשמשתמש אחר מבצע. */
+  const requireAdminPassword = (password) => {
+    if (!password) throw new ValidationError('יש להזין את קוד הכניסה של המנהל המרכזי', 403);
+    const admins = q("SELECT password_hash FROM users WHERE role = 'admin' AND active = 1").all();
+    if (!admins.some((a) => verifyPassword(String(password), a.password_hash)))
+      throw new ValidationError('קוד הכניסה של המנהל המרכזי שגוי', 403);
   };
   const audit = createAudit(db);
   const utcStamp = (d) => d.toISOString().replace('T', ' ').replace('Z', '');
@@ -1568,6 +1575,30 @@ export function createStore(db) {
         throw new ValidationError('יש דרישת תשלום על השורה – בטלו אותה קודם בעמוד החייל', 409);
       q('DELETE FROM refill_lines WHERE id = ?').run(l.id);
       return store.getRefill(r.id);
+    },
+
+    /**
+     * מחיקת בקשת "מלא מחדש" מההיסטוריה – רק עם קוד הכניסה של המנהל המרכזי.
+     * נמחקים הבקשה, השורות והמשלוחים. דרישות תשלום שעוד לא שולמו מבוטלות; דרישות ששולמו נשארות בעמוד החייל.
+     */
+    deleteRefill(actor, id, password) {
+      requireAdminPassword(password);
+      const r = store._refillRow(id);
+      return tx(db, () => {
+        const lines = q('SELECT COUNT(*) AS n FROM refill_lines WHERE request_id = ?').get(r.id).n;
+        const now = new Date().toISOString().replace('T', ' ').replace('Z', '');
+        const cancelled = Number(q(`UPDATE payment_requests SET cancelled_at = ?, cancelled_by = ?
+                                    WHERE refill_id = ? AND paid_at IS NULL AND cancelled_at IS NULL`).run(now, actor?.id ?? null, r.id).changes);
+        q('UPDATE payment_requests SET refill_id = NULL, refill_line_id = NULL WHERE refill_id = ?').run(r.id);
+        q('DELETE FROM refill_shipments WHERE request_id = ?').run(r.id);
+        q('DELETE FROM refill_lines WHERE request_id = ?').run(r.id);
+        q('DELETE FROM notifications WHERE refill_id = ?').run(r.id);
+        q('DELETE FROM refill_requests WHERE id = ?').run(r.id);
+        const platoon = q('SELECT name FROM platoons WHERE id = ?').get(r.platoon_id)?.name ?? '';
+        audit(actor, 'refill_deleted', { details: `נמחקה בקשת "מלא מחדש" של ${platoon} מ-${israelStamp(new Date(`${String(r.created_at).replace(' ', 'T')}Z`))}`
+          + ` (${lines} שורות${cancelled ? `, ${cancelled} דרישות תשלום שלא שולמו בוטלו` : ''}) – באישור קוד המנהל המרכזי` });
+        return { deleted: r.id, lines, cancelled_payments: cancelled };
+      });
     },
 
     /** סגירת הבקשה (טופלה), או ביטול בקשה שעדיין לא נענתה. הקישור של הסמל מפסיק לקבל דרישות. */

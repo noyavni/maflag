@@ -200,6 +200,7 @@ export function createDemoApi({ confirmBase, shared = false, persistLocal = true
   add('GET', '/refills/:id', (ctx, b, id) => store.getRefill(id));
   add('POST', '/refills/:id/answer', (ctx, b, id) => store.answerRefill(ctx.user, id, b?.text, b?.kind));
   add('POST', '/refills/:id/decide-all', (ctx, b, id) => store.decideAllRefill(ctx.user, id, b?.decision));
+  add('POST', '/refills/:id/delete', (ctx, b, id) => store.deleteRefill(ctx.user, id, b?.password));
   add('POST', '/refills/:id/close', (ctx, b, id) => store.closeRefill(ctx.user, id));
   add('PUT', '/refill-lines/:id', (ctx, b, id) => store.updateRefillLine(ctx.user, id, b ?? {}));
   add('DELETE', '/refill-lines/:id', (ctx, b, id) => store.deleteRefillLine(ctx.user, id));

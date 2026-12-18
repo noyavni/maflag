@@ -1524,3 +1524,35 @@ test('main categories: several items move together into "ציוד לוחם"; jou
   assert.ok((await admin('/audit')).data.some((a) => a.action === 'item_update' && a.details.includes('ציוד לוחם')));
   for (const i of items) await operator(`/items/${i.id}`, { method: 'PUT', body: { category: i.category } });
 });
+
+test('refill delete: only with the central admin login code; lines, shipments and unpaid payments go, paid ones stay; journaled', async () => {
+  const platoon = (await admin('/platoons')).data[4];
+  const sgt = (await admin('/soldiers', { method: 'POST', body: { platoon_id: platoon.id, first_name: 'סמל', last_name: 'מחיקה', personal_number: '7300991', phone: '0529990011', role: 'סמל מחלקה' } })).data;
+  const buyer = (await admin('/soldiers', { method: 'POST', body: { platoon_id: platoon.id, first_name: 'רון', last_name: 'מוחק', personal_number: '7300992', phone: '0529990022' } })).data;
+  const r = (await operator(`/platoons/${platoon.id}/refill`, { method: 'POST', body: { soldier_id: sgt.id } })).data;
+  const token = r.message.body.match(/\/r\/([\w-]+)/)[1];
+  const req = (await operator(`/refills/${r.request.id}/answer`, { method: 'POST', body: { text: 'פנס מחיקה - רון מוחק\nכובע מחיקה - רון מוחק\nכפפות' } })).data;
+  const [a, b] = req.lines.filter((l) => l.for_soldier_id === buyer.id);
+  const p1 = (await operator(`/refill-lines/${a.id}/payment`, { method: 'POST', body: { amount: 30 } })).data.payment;
+  await operator(`/refill-lines/${b.id}/payment`, { method: 'POST', body: { amount: 20 } });
+  await operator(`/payments/${p1.id}/paid`, { method: 'POST', body: {} });
+
+  // בלי קוד / קוד שגוי / הסיסמה של המשתמש עצמו – לא נמחק
+  assert.equal((await operator(`/refills/${r.request.id}/delete`, { method: 'POST', body: {} })).status, 403);
+  assert.equal((await operator(`/refills/${r.request.id}/delete`, { method: 'POST', body: { password: 'nope' } })).status, 403);
+  assert.equal((await operator(`/refills/${r.request.id}/delete`, { method: 'POST', body: { password: 'david-pass' } })).status, 403);
+  assert.equal((await operator(`/refills/${r.request.id}`)).status, 200);
+
+  // משתמש רגיל מוחק עם קוד המנהל המרכזי
+  const del = await operator(`/refills/${r.request.id}/delete`, { method: 'POST', body: { password: 'admin-pass-1' } });
+  assert.equal(del.status, 200);
+  assert.equal(del.data.lines, 3);
+  assert.equal(del.data.cancelled_payments, 1);
+  assert.equal((await operator(`/refills/${r.request.id}`)).status, 404);
+  assert.ok(!(await operator(`/platoons/${platoon.id}`)).data.refills.some((x) => x.id === r.request.id));
+  assert.match(await (await fetch(base.replace(/\/api$/, '') + `/r/${token}`)).text(), /אינו תקף/);
+  const pays = (await admin(`/soldiers/${buyer.id}`)).data.payments;
+  assert.equal(pays.find((x) => x.id === p1.id).status, 'paid', 'הדרישה ששולמה נשארת');
+  assert.ok(pays.filter((x) => x.id !== p1.id).every((x) => x.status === 'cancelled'), 'דרישה שלא שולמה בוטלה');
+  assert.ok((await admin('/audit')).data.some((x) => x.action === 'refill_deleted' && x.details.includes(platoon.name)));
+});

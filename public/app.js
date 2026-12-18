@@ -165,7 +165,7 @@ const ACTION_LABEL = {
   item_create: ['פריט חדש', 'stock'], item_update: ['עריכת פריט', 'stock'], item_delete: ['מחיקת פריט', 'low'],
   schedule_update: ['יום גיוס/שחרור', 'confirm'], loss: ['אובדן ציוד', 'low'], loss_cancel: ['ביטול אובדן', ''], loss_judged: ['נשפט / לא נשפט', ''], loss_received: ['פריט שאבד התקבל', 'confirm'], loss_unreceived: ['ביטול קבלה', 'low'], platoon_kit: ['ערכה מחלקתית', ''], summon: ['זימון לחתימה', 'confirm'],
   refill_sent: ['🔄 מלא מחדש – נשלח', 'refill'], refill_answered: ['🔄 הסמל מילא', 'refill'], refill_decision: ['🔄 החלטה', 'refill'], refill_closed: ['🔄 מלא מחדש – נסגר', 'refill'],
-  refill_shipped: ['🚚 יצא למחלקה', 'refill'], refill_received: ['✅ הסמל אישר הגעה', 'confirm'],
+  refill_shipped: ['🚚 יצא למחלקה', 'refill'], refill_deleted: ['🗑️ בקשה נמחקה', 'low'], refill_received: ['✅ הסמל אישר הגעה', 'confirm'],
   payment_request: ['💳 דרישת תשלום', 'pay'], payment_paid: ['💳 שולם', 'confirm'], payment_unpaid: ['💳 ביטול "שולם"', ''], payment_cancel: ['💳 דרישה בוטלה', 'low'], payment_message: ['💳 הודעת תשלום', 'pay'], bit_payee: ['💳 מספר ביט', ''],
   payment_purchased: ['🛒 נקנה', 'stock'], payment_delivered: ['📦 הועבר למחלקה', 'confirm'], payment_stage_undo: ['↩ ביטול שלב', ''], payment_undo: ['↩ ביטול שלב', ''],
   wear: ['🔧 בלאי', 'wear'], wear_sent: ['🔧 נשלח להחלפה', 'wear'], wear_replaced: ['🔧 בלאי הוחלף', 'wear'], wear_written_off: ['🔧 בלאי נגרע', 'wear'],
@@ -1041,7 +1041,7 @@ function refillHistory(p) {
         <td data-label="נשלחה אל">${r.soldier_name ?? '—'}</td>
         <td data-label="הסמל מילא">${r.answered_at ? html`<b>${fmtDate(r.answered_at)}</b>${r.answered_by_name ? html`<div class="sub" style="margin:0">הוזן ידנית ע"י ${r.answered_by_name}</div>` : ''}` : html`<span class="sub" style="margin:0">טרם מולא</span>`}</td>
         <td data-label="מצב">${refillKind(r.kind)} <span class="${REFILL_STATUS[r.status][1]}">${REFILL_STATUS[r.status][0]}</span> ${refillCounts(r)} ${refillShipTag(r)}</td>
-        <td class="num"><button type="button" class="small secondary" data-refill="${r.id}">פירוט ›</button></td>
+        <td class="num rf-row-actions"><button type="button" class="small secondary" data-refill="${r.id}">פירוט ›</button><button type="button" class="small secondary danger-outline edit-only rf-del" data-refill-del="${r.id}" title="מחיקת הבקשה (נדרש קוד המנהל המרכזי)">🗑️ מחיקה</button></td>
       </tr>`)}</tbody></table>` : raw('<div class="empty">עדיין לא נשלחו בקשות "מלא מחדש" למחלקה</div>')}
   </div>`;
 }
@@ -1319,13 +1319,49 @@ async function refillDialog(id, after) {
   try { r = await api(`/refills/${id}`); } catch (err) { return toast(err.message, true); }
   render();
 }
+/** מחיקת בקשת "מלא מחדש" – רק עם קוד הכניסה של המנהל המרכזי. */
+function deleteRefillFlow(r, platoonName, after) {
+  if (!r) return;
+  openModal(html`
+    <h2>🗑️ מחיקת בקשת "מלא מחדש"</h2>
+    <p>הבקשה של <b>${platoonName}</b> מ-${fmtDate(r.created_at)} תימחק מההיסטוריה, עם כל הפריטים והמשלוחים שבה.
+      הקישור שנשלח לסמל יפסיק לעבוד. דרישות תשלום שעוד לא שולמו יבוטלו; דרישות ששולמו יישארו בעמוד החייל.</p>
+    <p class="sub" style="margin-top:0">המחיקה נרשמת ביומן הפעולות ואי אפשר לבטל אותה.</p>
+    <form id="rf-del-form" class="stack">
+      <label>קוד הכניסה של המנהל המרכזי
+        <input type="password" name="pw" required autocomplete="off"></label>
+      <div class="actions"><button type="submit" class="danger">מחיקת הבקשה</button><button type="button" class="secondary" data-close>ביטול</button></div>
+    </form>`);
+  const form = document.getElementById('rf-del-form');
+  form.pw.focus();
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const btn = form.querySelector('button[type=submit]');
+    btn.disabled = true;
+    try {
+      const res = await api(`/refills/${r.id}/delete`, { method: 'POST', body: { password: form.pw.value } });
+      modal.close();
+      toast(`הבקשה נמחקה${res.cancelled_payments ? ` · ${res.cancelled_payments} דרישות תשלום שלא שולמו בוטלו` : ''}`);
+      after();
+    } catch (err) {
+      toast(err.message, true);
+      btn.disabled = false;
+      form.pw.select();
+    }
+  });
+}
+
 /** מחבר את כפתורי "מלא מחדש" ואת שורות התיעוד בעמוד. */
 function bindRefills(p, after) {
   view.querySelectorAll('[data-refill-new]').forEach((b) => b.addEventListener('click', () => refillSendDialog(p, after)));
+  view.querySelectorAll('[data-refill-del]').forEach((b) => b.addEventListener('click', (e) => {
+    e.stopPropagation();
+    deleteRefillFlow(p.refills.find((r) => r.id === Number(b.dataset.refillDel)), p.name, after);
+  }));
   view.querySelector('[data-refill-pdf]')?.addEventListener('click', (e) => exportRefillPdf(p, e.currentTarget));
   view.querySelector('[data-refill-csv]')?.addEventListener('click', () => exportRefillCsv(p));
   view.querySelectorAll('tr[data-refill]').forEach((tr) => {
-    const open = (e) => { e.stopPropagation(); refillDialog(Number(tr.dataset.refill), after); };
+    const open = (e) => { if (e.target.closest('[data-refill-del]')) return; e.stopPropagation(); refillDialog(Number(tr.dataset.refill), after); };
     tr.addEventListener('click', open);
     tr.addEventListener('keydown', (e) => { if (e.key === 'Enter') open(e); });
   });
@@ -3391,7 +3427,7 @@ async function renderAlerts() {
           <td data-label="נשלחה ההודעה">${fmtDate(r.created_at)}</td>
           <td data-label="הסמל מילא">${r.answered_at ? fmtDate(r.answered_at) : html`<span class="sub" style="margin:0">טרם מולא</span>`}</td>
           <td data-label="מצב">${refillKind(r.kind)} <span class="${REFILL_STATUS[r.status][1]}">${REFILL_STATUS[r.status][0]}</span> ${refillCounts(r)}</td>
-          <td class="num"><button type="button" class="small secondary" data-refill="${r.id}">פירוט ›</button></td>
+          <td class="num rf-row-actions"><button type="button" class="small secondary" data-refill="${r.id}">פירוט ›</button><button type="button" class="small secondary danger-outline edit-only rf-del" data-refill-del="${r.id}" title="מחיקת הבקשה (נדרש קוד המנהל המרכזי)">🗑️ מחיקה</button></td>
         </tr>`)}</tbody></table>` : raw('<div class="empty">אין בקשות פתוחות</div>')}
     </div>
     <div class="panel wear-panel" id="alerts-wear" style="margin-top:16px">
@@ -3421,8 +3457,13 @@ async function renderAlerts() {
   bindPaymentActions(toFulfil, () => renderAlerts());
   if (sessionStorage.getItem('maflag-scroll') === 'buy') { sessionStorage.removeItem('maflag-scroll'); document.getElementById('alerts-buy').scrollIntoView({ block: 'start' }); }
   view.querySelectorAll('#alerts-refills tr[data-refill]').forEach((tr) => tr.addEventListener('click', (e) => {
-    if (e.target.closest('a')) return;
+    if (e.target.closest('a, [data-refill-del]')) return;
     refillDialog(Number(tr.dataset.refill), () => renderAlerts());
+  }));
+  view.querySelectorAll('#alerts-refills [data-refill-del]').forEach((b) => b.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const r = refills.find((x) => x.id === Number(b.dataset.refillDel));
+    deleteRefillFlow(r, r.platoon_name, () => renderAlerts());
   }));
   document.getElementById('wear-csv')?.addEventListener('click', () => exportWearCsv(data.wear));
   document.getElementById('wear-pdf')?.addEventListener('click', (e) => exportWearPdf(e.currentTarget));

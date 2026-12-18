@@ -307,6 +307,7 @@ export function createApp({ db, notifier, secureCookies = false, publicUrl = '',
   api.get('/refills/:id', (req, res) => res.json(store.getRefill(id(req))));
   api.post('/refills/:id/answer', (req, res) => res.json(store.answerRefill(req.user, id(req), req.body?.text, req.body?.kind)));
   api.post('/refills/:id/decide-all', (req, res) => res.json(store.decideAllRefill(req.user, id(req), req.body?.decision)));
+  api.post('/refills/:id/delete', (req, res) => res.json(store.deleteRefill(req.user, id(req), req.body?.password)));
   api.post('/refills/:id/close', (req, res) => res.json(store.closeRefill(req.user, id(req))));
   api.put('/refill-lines/:id', (req, res) => res.json(store.updateRefillLine(req.user, id(req), req.body ?? {})));
   api.delete('/refill-lines/:id', (req, res) => res.json(store.deleteRefillLine(req.user, id(req))));
